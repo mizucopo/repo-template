@@ -118,4 +118,4 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 - 製品のソース、依存関係、ロックファイル、バージョン・識別子、テストや公開の固有データは引き続き採用側で管理します。
 - 製品固有の workflow は `.github/repo-template-policy.json` の `local_workflows` に正確なパスを記載します。共通キーの例外は `local_managed_keys` に `pyproject.toml:tool.ruff.line-length` のような正確なキーを記載します。生成された workflow 自体は例外にできません。
 - 例外を使う前に、その理由を明記した別 PR でポリシーをレビュー・マージします。同じ PR に例外を追加しても、その PR の検証ルールは変わりません。最初の導入 PR ではポリシーと既存差分を人が確認します。
-- 判定はベース側チェックコードで行い、PR 側のスクリプト・Copier タスクは実行しません。これは通常の PR チェックであり、単独では管理者権限や改変されたワークフローに対する強制境界ではありません。マージを必ず止める運用は、レビューで保護されたベースと、権限を持つ管理者が設定した必須チェック／Ruleset が別途必要です。このテンプレートは GitHub 保護設定を変更しません。
+- 通常の `repo-template-policy` は差分を知らせる PR チェックです。チェック名だけを必須にしても、実行されたワークフロー定義までは保証されません。[信頼できるマージ条件の構成と導入手順](docs/repo-template-policy-trust.md)を参照してください。Copier は GitHub の管理設定を変更しません。
