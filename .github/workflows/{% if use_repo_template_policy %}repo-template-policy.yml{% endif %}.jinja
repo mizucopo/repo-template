@@ -1,26 +1,39 @@
-{% from "_action_pins.yml.jinja" import action %}name: Repository Template Policy
+{% from "_action_pins.yml.jinja" import action %}{% set ruleset = repo_template_policy_ruleset_source | default(false) %}name: Repository Template Policy{% if ruleset %} (Required){% endif %}
 
 on:
   pull_request:
-
+{% if ruleset %}  merge_group:
+{% endif %}
 permissions:
   contents: read
 
 jobs:
-  repo-template-policy:
-    runs-on: ubuntu-latest
+  repo-template-policy{% if ruleset %}-required{% endif %}:
+{% if ruleset %}    # Allow cross-repository ruleset use without disabling Actions on the source.
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+{% endif %}    runs-on: ubuntu-latest
     timeout-minutes: 12
-    steps:
-      - name: Check out trusted base
+{% if ruleset %}    env:
+      POLICY_BASE_SHA: {% raw %}${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}{% endraw %}
+      POLICY_CANDIDATE_SHA: {% raw %}${{ github.sha }}{% endraw %}
+{% endif %}    steps:
+{% if ruleset %}      - name: Require immutable event revisions
+        shell: bash
+        run: |
+          if ! [[ "$POLICY_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$POLICY_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub did not provide both exact policy input commits."
+            exit 1
+          fi
+{% endif %}      - name: Check out trusted base
         uses: {{ action('actions/checkout') }}
         with:
-          ref: {% raw %}${{ github.event.pull_request.base.sha }}{% endraw %}
+          ref: {% if ruleset %}{% raw %}${{ env.POLICY_BASE_SHA }}{% endraw %}{% else %}{% raw %}${{ github.event.pull_request.base.sha }}{% endraw %}{% endif %}
           path: trusted-base
           persist-credentials: false
       - name: Check out proposed merge tree as data
         uses: {{ action('actions/checkout') }}
         with:
-          ref: {% raw %}${{ github.sha }}{% endraw %}
+          ref: {% if ruleset %}{% raw %}${{ env.POLICY_CANDIDATE_SHA }}{% endraw %}{% else %}{% raw %}${{ github.sha }}{% endraw %}{% endif %}
           path: candidate
           persist-credentials: false
       - name: Check out canonical template history
@@ -40,9 +53,16 @@ jobs:
       - name: Check policy on committed files
         shell: bash
         run: |
-          if ! git -C trusted-base cat-file -e 'HEAD:.github/scripts/check-template-policy.py'; then
-            echo "Initial adoption: review the policy, then enable the check after merge."
-            exit 0
+{% if ruleset %}          if [[ "$(git -C trusted-base rev-parse HEAD)" != "$POLICY_BASE_SHA" ||
+                "$(git -C candidate rev-parse HEAD)" != "$POLICY_CANDIDATE_SHA" ]]; then
+            echo "::error::The checked-out policy inputs do not match the GitHub event."
+            exit 1
           fi
-          python trusted-base/.github/scripts/check-template-policy.py \
+{% endif %}          if ! git -C trusted-base cat-file -e 'HEAD:.github/scripts/check-template-policy.py'; then
+{% if ruleset %}            echo "::error::Bootstrap and review the policy on the target base branch before enabling the required workflow."
+            exit 1
+{% else %}            echo "Initial adoption: review the policy, then enable the check after merge."
+            exit 0
+{% endif %}          fi
+          python{% if ruleset %} -I{% endif %} trusted-base/.github/scripts/check-template-policy.py \
             --base trusted-base --head candidate --template canonical-template

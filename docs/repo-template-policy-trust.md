@@ -1,0 +1,46 @@
+# 共通ポリシーの信頼境界と導入手順
+
+`use_repo_template_policy=true` で生成する `repo-template-policy` は、候補のマージツリーをデータとして検査する通常の PR チェックです。検査コードと例外はベース側を使いますが、通常の `pull_request` ワークフロー定義は候補側の変更を含みます。チェック名や提供元の GitHub Actions App を必須にしても、実行するワークフローのファイルやリビジョンを固定することにはなりません。初回導入では、ポリシーがまだベースにない場合に人のレビューを促します。
+
+| 所有形態 | 選べる構成 |
+| --- | --- |
+| 個人所有 | 組織の必須ワークフローは使えません。通常チェックを残し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせます。独立したレビューを必須にできない場合は人の差分確認に依存し、自動強制とは扱いません。 |
+| 対応する組織／Enterprise | GitHub Team または GitHub Enterprise の対応する組織ルールセットで、対象リポジトリ内のチェック名ではなく、保護されたソースのワークフロー定義を必須にできます。利用可能なルールは管理画面で確認します。 |
+
+GitHub の資料: [pull_request の信頼モデル](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)、[チェック名と必須ワークフローの違い](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules)、[GitHub Team の組織ルールセット](https://github.blog/changelog/2025-06-16-organization-rulesets-now-available-for-github-team-plans/)。
+
+## 個人所有で独立したレビューを必須にする構成例
+
+GitHub Free の個人公開リポジトリでも CODEOWNERS と保護ブランチは利用できます。個人非公開リポジトリは GitHub Pro が必要です。次の例を `.github/CODEOWNERS` に追加する場合、`@trusted-reviewer` は書き込み権限を持つ実在のレビュアーに置き換え、同じパスへの既存ルールと順序を確認します。PR の作成者自身の承認は独立したレビューにならないため、単独管理ではこの要件を追加しても運用できません。
+
+```text
+/.github/workflows/ @trusted-reviewer
+/.github/scripts/check-template-policy.py @trusted-reviewer
+/.github/repo-template-policy.json @trusted-reviewer
+/.copier-answers.yml @trusted-reviewer
+/.github/CODEOWNERS @trusted-reviewer
+```
+
+レビュアーは通常チェックの結論だけでなく、ワークフロー全体、検査コード、ポリシーと例外、Copier の回答を確認します。管理者が対象ブランチに PR 経由・コード所有者の承認を必須化し、変更後の古い承認を無効化する手順は [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) と [保護ブランチ](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) を参照してください。実際の許可ユーザーやバイパス設定を確かめ、適切なレビューが期待できない場合は強制されていると見なしません。
+
+## 組織で保護された必須ワークフローを使う構成例
+
+1. 採用先に通常版のポリシーを先に導入し、対象のベースブランチに検査コード、回答ファイル、ポリシーが揃っていることをレビューします。
+2. レビュー済みの正本コミットから、一時ディレクトリにルールセット用のワークフローを生成します。採用先の回答を変更する作業ではありません。生成物のうち `.github/workflows/repo-template-policy.yml` だけを、同じ組織の管理されたソースリポジトリに設置します。必須版のジョブは `repo-template-policy-required` です。
+
+   ```sh
+   output="$(mktemp -d)"
+   copier copy --trust --skip-tasks --defaults --vcs-ref REVIEWED_UPSTREAM_SHA \
+     -d use_repo_template_policy=true -d repo_template_policy_ruleset_source=true \
+     https://github.com/mizucopo/repo-template.git "$output"
+   actionlint "$output/.github/workflows/repo-template-policy.yml"
+   ```
+
+3. ソースのブランチとワークフロー自体をレビュー・保護し、組織の **Require workflows to pass before merging** で、ソースリポジトリと承認済みブランチまたは固定版、およびワークフローを指定します。対象は採用済みのリポジトリと保護したいブランチだけに絞ります。公開のソースは組織内の公開・非公開に対応しますが、非公開のソースは公開リポジトリに使えません。内部・非公開では対象からソースへの Actions アクセス設定も必要です。
+4. Evaluate を利用できる場合はそこで、利用できない場合は本番以外のパイロットで、通常の PR で必須ワークフローが実行されることを確認します。マージキューがある場合は `merge_group` でも確認します。初回導入前の対象は必須版で失敗するため、先に含めないでください。既存の PR に新しいルールを適用する場合はランの再発火が必要です。ルールの有効化は、管理者が影響を確認してから別途実施します。
+
+必須版は GitHub のイベントが示すベースと候補のコミット SHA を照合し、ベース側の検査コードを実行します。候補側のスクリプト、依存関係、アクション、Copier タスクは実行しません。GitHub ホストランナーで `contents: read` のみを使い、チェックアウト後に認証情報を保存せず、シークレットは渡しません。`pull_request_target` は使いません。判定元となる正本テンプレートとベース側検査コードも、承認済み変更だけを入れる運用が前提です。
+
+必須ワークフローを課すルールは対象ブランチへの直接 push に影響します。採番コミットを `main` に直接 push する公開ジョブを含め、既存の公開・復旧・自動化の条件と両立するか確認してください。両立しない場合は有効化を保留し、公開の仕組みや権限をこの導入のために緩めないでください。Copier やこの設定例は管理設定、認証情報、公開条件を変更しません。
+
+参照: [必須ワークフローのルールと対象ブランチ](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-workflows-to-pass-before-merging)、[組織ルールの作成](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization)。
