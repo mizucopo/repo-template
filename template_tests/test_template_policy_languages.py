@@ -145,6 +145,46 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         record(head, "Add a shared tool constraint through a standard group include")
         self.verify(base, head, "pyproject.toml:dependency-groups.dev.ruff")
 
+    def test_python_optional_quality_values_use_declared_answers(self):
+        base, head = self.project("python-quality", "use_python=true")
+        path = head / "pyproject.toml"
+        original = path.read_text()
+        original_revision = git(head, "rev-parse", "HEAD").strip()
+        path.write_text(original.replace(
+            '    "pytest-mock>=3.15.1",',
+            '    "pytest-cov>=7.1.0",\n    "pytest-mock>=3.15.1",',
+        ).replace(
+            'testpaths = ["tests"]',
+            'testpaths = ["tests"]\naddopts = ["--cov=src"]\nmarkers = ["slow"]',
+        ).replace(
+            'package = false', 'package = true',
+        ))
+        record(head, "Attempt undeclared Python quality and packaging settings")
+        self.verify(base, head, "pyproject.toml:tool.pytest.ini_options.addopts")
+        self.verify(base, head, "pyproject.toml:dependency-groups.dev.pytest-cov")
+        self.verify(base, head, "pyproject.toml:tool.uv.package")
+
+        path.write_text(original.replace(
+            '"tests/**/*.py" = ["D"]',
+            '"tests/**/*.py" = ["D"]\n"src/adapter.py" = ["ARG001"]',
+        ))
+        record(head, "Retain a specific product-file exception")
+        self.verify(base, head)
+
+        git(head, "reset", "--hard", original_revision)
+        self.copier(
+            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
+            "-d", "python_pytest_coverage_minimum=80",
+            "-d", "python_pytest_strict_markers=true",
+            "-d", "python_pytest_markers=[slow]",
+            "-d", "python_mypy_explicit_package_bases=false",
+            "-d", "python_application_editable=true",
+            "-d", "python_ruff_extra_test_ignores=[ARG, SIM117]",
+            cwd=head,
+        )
+        record(head, "Select the canonical Python profiles")
+        self.verify(base, head)
+
     def test_canonical_copier_update_remains_accepted(self):
         python = self.project("python", "use_python=true")
         node = self.project("node", "use_tauri=true")
