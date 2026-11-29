@@ -27,6 +27,9 @@ _exclude:
   - "_release_rust_builds.yml"
   - "_native_targets.yml"
   - "_native_pr_job.yml"
+  - "_rust_quality_steps.yml"
+  - "_rust_verified_jobs.yml"
+  - "_rust_verified_steps.yml"
   - "_rust_distribution.py"
   - "_rust_distribution_support.py"
   - "_docker_image_owner_cleanup.yml"
@@ -417,6 +420,65 @@ use_gh_actions_native_pr:
     ネイティブ PR 検証には use_rust=true または use_tauri=true が必要です。
     {% endif %}
 
+rust_quality_ffmpeg:
+  type: bool
+  default: false
+  when: "{{ use_rust }}"
+  help: "Linux Rust 品質ゲートに FFmpeg/ffprobe を用意する"
+
+rust_quality_unittest:
+  type: bool
+  default: false
+  when: "{{ use_rust }}"
+  help: "Rust 品質ゲートに tests の Python 標準 unittest を追加する（アプリ用 Python 環境は不要）"
+
+rust_quality_gate:
+  type: str
+  choices:
+    - cargo
+    - project
+  default: cargo
+  when: "{{ use_rust }}"
+  help: "共通 Cargo チェック、または製品所有の tests/check.sh を品質ゲートに使う"
+
+rust_verified_distribution:
+  type: yaml
+  default: {}
+  when: "{{ use_rust and use_gh_actions_release and not use_gh_actions_docker_release }}"
+  help: "Rust CLI 配布を PR と Release で実証する共通パイプライン。製品テスト/証跡のフックを相対パスで指定"
+  validator: >-
+    {% if rust_verified_distribution is not mapping %}
+    Rust 配布構成は mapping で指定してください。
+    {% elif rust_verified_distribution %}
+    {% if not use_rust or not use_gh_actions_release or use_gh_actions_docker_release or use_python or use_chrome_extension or use_tauri %}
+    検証付き Rust 配布は単独の Rust Release で利用できます。
+    {% endif %}
+    {% if use_gh_actions_native_pr %}
+    検証付き Rust 配布はネイティブ PR の同等ゲートを含むため、use_gh_actions_native_pr を false にしてください。
+    {% endif %}
+    {% set shells = ['license_check', 'setup_posix', 'smoke_archive', 'stage'] %}
+    {% set keys = shells + ['compatibility', 'setup_windows', 'verify_artifacts', 'windows_test', 'windows_arm_repeat'] %}
+    {% for key, value in rust_verified_distribution.items() %}
+    {% if key not in keys %}
+    未対応の Rust 配布設定です: {{ key }}。
+    {% elif key in shells and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.sh$')) %}
+    {{ key }} は scripts 以下のシェルスクリプトを指定してください。
+    {% elif key == 'setup_windows' and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.ps1$')) %}
+    setup_windows は scripts 以下の PowerShell スクリプトを指定してください。
+    {% elif key == 'verify_artifacts' and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.py$')) %}
+    verify_artifacts は scripts 以下の Python スクリプトを指定してください。
+    {% elif key == 'compatibility' and value not in ['standard', 'linux-glibc-2.35-macos-14-static-msvc'] %}
+    対応する Rust 配布互換性プロファイルを指定してください。
+    {% elif key == 'windows_test' and (value is not string or not value | regex_search('^[A-Za-z0-9_-]+$')) %}
+    windows_test は Cargo のテストターゲット名を指定してください。
+    {% elif key == 'windows_arm_repeat' %}
+    {% if value is not mapping or 'target' not in value or 'name' not in value or value | length != 2 or value.target is not string or value.name is not string or not value.target | regex_search('^[A-Za-z0-9_-]+$') or not value.name | regex_search('^[A-Za-z0-9_:]+$') %}
+    windows_arm_repeat は target と name を指定してください。
+    {% endif %}
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+
 rust_release_targets:
   type: str
   multiselect: true
@@ -472,6 +534,29 @@ use_gh_actions_tauri_build:
   validator: >-
     {% if use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
+    {% endif %}
+
+tauri_distribution_licenses:
+  type: yaml
+  default: []
+  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  help: "Windows ZIP と macOS bundle の licenses/ に同梱するリポジトリ相対のライセンス・NOTICE ファイル"
+  validator: >-
+    {% if tauri_distribution_licenses is not sequence or tauri_distribution_licenses is string or tauri_distribution_licenses is mapping %}
+    同梱するファイルパスをリストで指定してください。
+    {% else %}
+    {% set files = [] %}
+    {% for path in tauri_distribution_licenses %}
+    {% if path is not string or not path | regex_search('^([A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.(txt|md)$') %}
+    ライセンスはリポジトリ相対の .txt または .md パスにしてください。
+    {% else %}
+    {% set leaf = path.split('/')[-1] | lower %}
+    {% if leaf in files %}
+    配布先で同名になるライセンスは指定できません。
+    {% endif %}
+    {% set _ = files.append(leaf) %}
+    {% endif %}
+    {% endfor %}
     {% endif %}
 
 use_gh_actions_tauri_homebrew_notify:
