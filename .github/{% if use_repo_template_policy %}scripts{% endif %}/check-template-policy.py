@@ -54,10 +54,11 @@ CONFIG = {
     "rust-toolchain.toml": (("toolchain", "channel"), ("toolchain", "components")),
     "package.json": (
         *(("scripts", key) for key in ("check", "format", "format:check", "lint", "test",
-                                       "test:run", "typecheck", "cargo:fmt", "cargo:clippy",
+                                       "test:run", "test:coverage", "typecheck", "cargo:fmt", "cargo:clippy",
                                        "cargo:test")),
-        *(("devDependencies", key) for key in ("@types/node", "oxlint", "oxlint-tsgolint", "prettier",
-                                               "typescript", "vitest")),
+        *(("devDependencies", key) for key in ("@types/chrome", "@types/node", "@vitest/coverage-v8",
+                                               "jsdom", "oxlint", "oxlint-tsgolint", "prettier",
+                                               "typescript", "vite", "vitest")),
     ),
 }
 EXACT = {CHECKER, WORKFLOW, DEPENDABOT, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
@@ -69,6 +70,9 @@ SOURCES = {
     "ssh://git@github.com/mizucopo/repo-template.git",
     "gh:mizucopo/repo-template",
 }
+
+# Vitest settings are rendered from validated Node profile answers.
+EXACT.add("vitest.config.ts")
 
 
 def git_result(repo, *parts, check=True):

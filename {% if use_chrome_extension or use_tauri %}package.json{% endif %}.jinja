@@ -34,6 +34,9 @@
     "tauri": "tauri",
 {%- endif %}
     "test": {{ tools.npm_scripts["test"] | tojson }},
+{%- if vitest_coverage %}
+    "test:coverage": {{ tools.npm_scripts["test:coverage"] | tojson }},
+{%- endif %}
     "test:run": {{ tools.npm_scripts["test:run"] | tojson }},
     "typecheck": {{ tools.npm_scripts["typecheck"] | tojson }}
   },
@@ -47,15 +50,21 @@
     "@tauri-apps/cli": "^2.11.4",
 {%- endif %}
 {%- if use_chrome_extension %}
-    "@types/chrome": "^0.2.5",
+    "@types/chrome": {{ tools.npm_dev_tools["@types/chrome"] | tojson }},
 {%- endif %}
-    "@types/node": {{ tools.npm_dev_tools["@types/node"] | tojson }},
+    "@types/node": {{ tools.npm_node_types_for(node_version) | tojson }},
+{%- if vitest_coverage %}
+    "@vitest/coverage-v8": {{ tools.npm_dev_tools["vitest"] | tojson }},
+{%- endif %}
+{%- if vitest_environment == "jsdom" %}
+    "jsdom": {{ tools.npm_dev_tools["jsdom"] | tojson }},
+{%- endif %}
     "oxlint": {{ tools.npm_dev_tools["oxlint"] | tojson }},
     "oxlint-tsgolint": {{ tools.npm_dev_tools["oxlint-tsgolint"] | tojson }},
     "prettier": {{ tools.npm_dev_tools["prettier"] | tojson }},
     "typescript": {{ tools.npm_dev_tools["typescript"] | tojson }},
 {%- if use_tauri %}
-    "vite": "^8.2.1",
+    "vite": {{ tools.npm_dev_tools["vite"] | tojson }},
 {%- endif %}
     "vitest": {{ tools.npm_dev_tools["vitest"] | tojson }}
   }
