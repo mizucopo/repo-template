@@ -62,17 +62,17 @@ docker_project_build:
       dockerfile: images/base/Dockerfile
       check: true
       args:
-        UPSTREAM_VERSION: {version: true}
+        UPSTREAM_VERSION: { version: true }
       dockerfile_contains: ["postgresql-client"]
       smoke: [[test, -x, /usr/bin/psql]]
     process:
       dockerfile: images/process/Dockerfile
       args:
-        BASE_IMAGE: {image: base}
+        BASE_IMAGE: { image: base }
       smoke: [[docker, --version]]
   notes:
     heading: Worker Images
-    labels: {base: Base Worker Image, process: Process Worker Image}
+    labels: { base: Base Worker Image, process: Process Worker Image }
 ```
 
 Declare both Dockerfiles in `docker_project_release_paths`, plus any other
