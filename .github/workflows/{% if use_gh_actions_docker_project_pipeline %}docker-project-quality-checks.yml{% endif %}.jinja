@@ -1,13 +1,14 @@
 {% from "_action_pins.yml.jinja" import action %}name: Docker Project Quality Checks
 
 on:
-  pull_request:
+  pull_request:{% if docker_project_build %}
+    types: [opened, synchronize, reopened, edited]{% endif %}
 
 permissions:
   contents: read
 
 jobs:
-  docker-project-quality-checks:
+  {{ 'docker-quality-checks' if docker_project_build else 'docker-project-quality-checks' }}:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,3 +28,26 @@ jobs:
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality
+
+{% if docker_project_build %}
+  check:
+    if: github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: {{ action('actions/checkout') }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Python
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version: "3.14"
+      - name: Verify release tags are available for publication changes
+        env:
+          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
+          PR_BASE_SHA: {{ '${{ github.event.pull_request.base.sha }}' }}
+          PR_HEAD_SHA: {{ '${{ github.event.pull_request.head.sha }}' }}
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python3 .github/scripts/docker-image-pipeline.py check-tags
+{% endif -%}
