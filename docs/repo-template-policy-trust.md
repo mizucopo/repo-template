@@ -1,13 +1,15 @@
 # 共通ポリシーの信頼境界と導入手順
 
-`use_repo_template_policy=true` で生成する `repo-template-policy` は、候補のマージツリーをデータとして検査する通常の PR チェックです。検査コードと例外はベース側を使いますが、通常の `pull_request` ワークフロー定義は候補側の変更を含みます。チェック名や提供元の GitHub Actions App を必須にしても、実行するワークフローのファイルやリビジョンを固定することにはなりません。初回導入では、ポリシーがまだベースにない場合に人のレビューを促します。
+`use_repo_template_policy=true` で生成する通常版は、既定ブランチにある `pull_request_target` のワークフローと検査コードで動きます。候補は Git オブジェクトとして読み取るだけで、チェックアウトや実行はしません。マージ候補がイベントの両コミットと一致しない場合は検査を失敗にします。新規導入 PR では既定ブランチにまだ定義がないため、既定ブランチに入れる前に人が差分をレビューしてください。
+
+通常版の実行は、候補コミットに結び付く必須ステータスチェックの代わりにはなりません。チェック名や GitHub Actions App の指定だけでマージを強制できるとは扱わず、以下の構成から選びます。
 
 | 所有形態 | 選べる構成 |
 | --- | --- |
 | 個人所有 | 組織の必須ワークフローは使えません。通常チェックを残し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせます。独立したレビューを必須にできない場合は人の差分確認に依存し、自動強制とは扱いません。 |
 | 対応する組織／Enterprise | GitHub Team または GitHub Enterprise の対応する組織ルールセットで、対象リポジトリ内のチェック名ではなく、保護されたソースのワークフロー定義を必須にできます。利用可能なルールは管理画面で確認します。 |
 
-GitHub の資料: [pull_request の信頼モデル](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)、[チェック名と必須ワークフローの違い](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules)、[GitHub Team の組織ルールセット](https://github.blog/changelog/2025-06-16-organization-rulesets-now-available-for-github-team-plans/)。
+GitHub の資料: [pull_request_target の安全な利用](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)、[チェック名と必須ワークフローの違い](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules)、[GitHub Team の組織ルールセット](https://github.blog/changelog/2025-06-16-organization-rulesets-now-available-for-github-team-plans/)。
 
 ## 個人所有で独立したレビューを必須にする構成例
 
