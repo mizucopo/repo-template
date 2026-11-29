@@ -11,19 +11,25 @@ Apply automatic Ruff fixes separately with `uv run task fix`, then rerun the non
 
 ## Ownership in pyproject.toml
 
-- **Template:** common Ruff rules and target version, mypy strictness/Python
-  version, pytest's starting configuration, Taskipy's `check`/`fix`/`test`
-  entry points, and shared development tool requirements. Change the common
-  baseline in repo-template, not by copying another quality gate downstream.
-  The PR policy compares the requirements for mypy, pytest, pytest-mock, Ruff,
-  Taskipy and Vulture from `dependency-groups.dev` by package name, including
-  group includes. Other development requirements and stubs remain project-owned.
-- **Project:** packaging and build backend, runtime dependencies, release
-  version and metadata (including README), `uv.lock`, tests/coverage/markers,
-  per-file exceptions, and type stubs for libraries used by the product.
-  Application projects may explicitly select `python_mypy_import_root=repository`
-  for qualified `src.*` imports. The default `src` supports flat imports.
-  Do not add both as mypy package bases: this can discover modules twice.
+- **Template:** Ruff, mypy, pytest and Taskipy quality configuration; the shared
+  tool requirements in `dependency-groups.dev` (including group includes). Make
+  changes to the baseline in repo-template, not by copying another QA configuration.
+- **Project:** runtime requirements and domain-specific development requirements
+  (including stubs), metadata, release version, build backend, and `uv.lock`.
+  Use Copier answers for the following existing quality and packaging choices,
+  rather than editing the managed keys.
+
+| Copier answer                                                        | Effect                                                                                                                |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `python_mypy_import_root`                                            | For applications, `src` (default) for flat modules or `repository` for qualified `src.*` imports.                     |
+| `python_mypy_explicit_package_bases=false`                           | Preserve normal mypy package discovery for an existing `__init__.py` layout that requires it.                         |
+| `python_application_editable=true`                                   | Set `tool.uv.package` for an existing editable application without changing the build backend.                        |
+| `python_pytest_coverage_minimum`                                     | An integer floor of 1–100 adds pytest-cov and terminal/HTML reports for `src`. Omit or set 0 for no coverage options. |
+| `python_pytest_strict_markers=true` / `python_pytest_markers`        | Require registered markers and supply a list of marker names with optional descriptions.                              |
+| `python_pytest_test_prefix_only=true` / `python_pytest_verbose=true` | Preserve an existing `test_*.py` discovery rule and/or verbose output.                                                |
+| `python_ruff_extra_test_ignores`                                     | Preserve selected test-only `ARG` or `SIM117` exceptions. They do not affect product code.                            |
+
+Do not use both import roots together: mypy can discover the same module twice.
 
 For a new project that doesn't use decouple or requests, set
 `python_include_legacy_stub_dependencies=false` on `copier copy`. The default

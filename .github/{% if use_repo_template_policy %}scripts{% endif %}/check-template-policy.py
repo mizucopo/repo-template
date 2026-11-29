@@ -33,16 +33,27 @@ TS_ROOT_OPTIONS = (
     "noUnusedLocals", "noUnusedParameters", "skipLibCheck", "strict", "target", "types",
 )
 TS_BUILD_OPTIONS = ("declaration", "noEmit", "sourceMap", "types")
-PYTHON_TOOLS = ("mypy", "pytest", "pytest-mock", "ruff", "taskipy", "vulture")
+PYTHON_TOOLS = ("mypy", "pytest", "pytest-cov", "pytest-mock", "ruff", "taskipy", "vulture")
 PYTHON_DEV = ("dependency-groups", "dev")
+PYTHON_PYTEST = ("tool", "pytest", "ini_options")
+# These optional managed keys may deliberately be absent from the generated manifest.
+PYTHON_OPTIONAL_KEYS = {
+    (*PYTHON_DEV, "pytest-cov"),
+    ("tool", "mypy", "explicit_package_bases"),
+    *((*PYTHON_PYTEST, key) for key in ("addopts", "markers", "python_files", "python_classes", "python_functions")),
+}
 JSON_STRING = r'"(?:[^"\\]|\\.)*"'
 JSONC_COMMENTS = re.compile(rf"{JSON_STRING}|//[^\r\n]*|/\*[\s\S]*?\*/")
 JSONC_TRAILING_COMMAS = re.compile(rf"{JSON_STRING}|,(?=\s*[}}\]])")
 CONFIG = {
     "pyproject.toml": (
         ("tool", "ruff", "line-length"), ("tool", "ruff", "target-version"),
-        ("tool", "ruff", "lint", "select"), ("tool", "mypy", "strict"),
-        ("tool", "mypy", "python_version"),
+        ("tool", "ruff", "lint", "select"),
+        ("tool", "ruff", "lint", "per-file-ignores", "tests/**/*.py"),
+        ("tool", "mypy", "strict"), ("tool", "mypy", "python_version"),
+        *(("tool", "mypy", key) for key in ("files", "exclude", "mypy_path", "explicit_package_bases")),
+        *((*PYTHON_PYTEST, key) for key in ("pythonpath", "testpaths", "python_files", "python_classes", "python_functions", "addopts", "markers")),
+        ("tool", "uv", "package"),
         *(("tool", "taskipy", "tasks", key) for key in ("check", "fix", "test")),
         *((*PYTHON_DEV, tool) for tool in PYTHON_TOOLS),
     ),
@@ -329,10 +340,15 @@ def differences(base, head, old, new, migration, rules):
             else:
                 values = managed_values(name, key, configs)
             before_value, after_value, old_value, expected_value, migration_value = values
-            if before_value == after_value or old_value is expected_value is MISSING:
+            if before_value == after_value:
                 continue
-            disabled = (old_value is not MISSING and expected_value is MISSING and
-                        migration_value is not MISSING)
+            optional_python = (
+                name == "pyproject.toml" and expected is not None and key in PYTHON_OPTIONAL_KEYS
+            )
+            if old_value is expected_value is MISSING and not optional_python:
+                continue
+            disabled = (not optional_python and old_value is not MISSING and
+                        expected_value is MISSING and migration_value is not MISSING)
             if disabled or after_value != expected_value:
                 failures.append(label)
     return failures

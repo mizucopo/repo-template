@@ -90,6 +90,79 @@ python_mypy_import_root:
     - repository
   help: "mypyのimport root（srcは平坦なmodule、repositoryはsrc.* import）"
 
+python_mypy_explicit_package_bases:
+  type: bool
+  default: true
+  when: "{{ use_python and python_project_kind == 'application' }}"
+  help: "mypyで明示的package basesを使う。既存のsrc packageの通常探索にはfalse"
+
+python_application_editable:
+  type: bool
+  default: false
+  when: "{{ use_python and python_project_kind == 'application' }}"
+  help: "uvで既存application自体をeditable installする（build方式は変えない）"
+
+python_pytest_coverage_minimum:
+  type: int
+  default: 0
+  when: "{{ use_python }}"
+  help: "srcのpytest coverage下限（1～100の整数%、0はcoverageを追加しない）"
+  validator: >-
+    {% if python_pytest_coverage_minimum < 0 or python_pytest_coverage_minimum > 100 %}
+    pytest coverage下限は0～100の整数を指定してください。
+    {% endif %}
+
+python_pytest_verbose:
+  type: bool
+  default: false
+  when: "{{ use_python }}"
+  help: "pytestに-vを追加する"
+
+python_pytest_strict_markers:
+  type: bool
+  default: false
+  when: "{{ use_python }}"
+  help: "pytestの未登録markerをエラーにする"
+
+python_pytest_test_prefix_only:
+  type: bool
+  default: false
+  when: "{{ use_python }}"
+  help: "既存pytestの収集対象をtest_*.pyだけに維持する（既定値はpytestの標準）"
+
+python_pytest_markers:
+  type: yaml
+  default: []
+  when: "{{ use_python }}"
+  help: "pytest markerの宣言（例: ['integration: Integration tests']）"
+  validator: >-
+    {% if python_pytest_markers is string or python_pytest_markers is mapping or python_pytest_markers is not sequence %}
+    pytest markerは文字列のリストを指定してください。
+    {% else %}
+      {% set checked = namespace(names=[]) %}
+      {% for marker in python_pytest_markers %}
+        {% if marker is not string or not (marker | regex_search('^[A-Za-z_][A-Za-z0-9_]*(?:: [^\r\n]+)?$')) or marker | regex_search('[\x00-\x1f\x7f]') %}
+    pytest markerは英数字・アンダースコアの名前と、任意の1行の説明を指定してください。
+        {% else %}
+          {% set name = marker.split(':')[0] %}
+          {% if name in checked.names %}
+    pytest marker名を重複させないでください。
+          {% endif %}
+          {% set checked.names = checked.names + [name] %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+
+python_ruff_extra_test_ignores:
+  type: str
+  multiselect: true
+  default: []
+  choices:
+    - ARG
+    - SIM117
+  when: "{{ use_python }}"
+  help: "既存の互換性のため、tests/**/*.pyに限って追加するRuff除外（製品コードには適用しない）"
+
 python_include_legacy_stub_dependencies:
   type: bool
   default: true
