@@ -15,6 +15,6 @@
 {% else %}          {{ tools.cargo_quality('fmt') }}
           {{ tools.cargo_quality('clippy') | replace('cargo clippy ', 'cargo clippy --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('clippy') }}
           {{ tools.cargo_quality('test') | replace('cargo test ', 'cargo test --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('test') }}
-{% if release_build %}          cargo build --release --locked
-{% endif %}{% endif %}{% if rust_quality_unittest | default(false) %}          python3 -m unittest discover -s tests -p 'test_*.py' -v
+{% endif %}{% if release_build %}          cargo build --release --locked
+{% endif %}{% if rust_quality_unittest | default(false) %}          python3 -m unittest discover -s tests -p 'test_*.py' -v
 {% endif %}{%- endmacro %}

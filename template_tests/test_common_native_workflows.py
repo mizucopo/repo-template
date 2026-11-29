@@ -181,6 +181,26 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         })
         self.lint(tauri_path)
 
+    def test_release_build_option_is_independent_of_project_quality_gate(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                root = self.copy(
+                    "use_rust=true",
+                    "rust_quality_gate=project",
+                    f"rust_quality_build_release={str(enabled).lower()}",
+                )
+                path, workflow = self.workflow(root, "rust-quality-checks")
+                gate = next(
+                    step["run"]
+                    for step in workflow["jobs"]["rust-quality-checks"]["steps"]
+                    if step.get("name") == "Run quality gate"
+                )
+                expected = ["sh tests/check.sh"]
+                if enabled:
+                    expected.append("cargo build --release --locked")
+                self.assertEqual(gate.splitlines(), expected)
+                self.lint(path)
+
     def test_packaged_pr_preserves_locked_gates_and_runs_product_check(self):
         target = {
             ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
