@@ -1879,8 +1879,11 @@ def main():
         elif args.action == "create":
             values = {
                 "release_id": create_release(
-                    gh, plan["publication"],
-                    target_sha=os.environ["RELEASE_SHA"] if args.verify_target_sha else None,
+                    gh,
+                    plan["publication"],
+                    target_sha=os.environ["RELEASE_SHA"]
+                    if args.verify_target_sha
+                    else None,
                 )
             }
         elif args.action == "rust-matrix":
