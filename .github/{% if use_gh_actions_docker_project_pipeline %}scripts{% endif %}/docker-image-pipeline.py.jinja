@@ -106,6 +106,10 @@ def declared_plan() -> dict:
             else None
         )
         publication = module.publication(policy, version, revision)
+    return publication_plan(publication)
+
+
+def publication_plan(publication):
     repositories = {image["repository"] for image in publication["images"]}
     if repositories != {repository()}:
         raise PipelineError("Image destination differs from the fixed declaration")
@@ -412,19 +416,10 @@ def source_publication(controller, git, tree, policy):
 
 
 def source_plan(publication):
-    if {image["repository"] for image in publication["images"]} != {repository()}:
-        raise PipelineError("Image destination differs from the fixed declaration")
-    return validate_plan(
-        {
-            "release_tag": publication["release_tag"],
-            "images": [
-                {"name": image["name"], "tag": image["tag"]}
-                for image in publication["images"]
-            ],
-            "latest_image": publication["latest_image"],
-            "release_paths": publication["release_paths"],
-        }
-    )
+    plan = validate_plan(publication_plan(publication))
+    if plan["latest_image"] is not None:
+        raise PipelineError("Authored source releases do not promote Latest")
+    return plan
 
 
 def checked_sha(value, name):
@@ -610,6 +605,23 @@ def source_notes(plan, spec):
     return "\n".join(group)
 
 
+def source_release_exists(tag):
+    api = required_env("GITHUB_API_URL")
+    repo = required_env("GITHUB_REPOSITORY")
+    url = f"{api}/repos/{repo}/releases/tags/{parse.quote(tag, safe='')}"
+    status, release = api_json(url, required_env("GH_TOKEN"))
+    if status == 404:
+        return False
+    if (
+        not isinstance(release, dict)
+        or release.get("tag_name") != tag
+        or release.get("draft") is not False
+        or release.get("prerelease") is not False
+    ):
+        raise PipelineError(f"Unexpected existing GitHub Release state for {tag}")
+    return True
+
+
 def source_release(plan, version, spec, tree):
     if required_env("GITHUB_REF") != "refs/heads/main":
         raise PipelineError("Docker project releases must run from main")
@@ -620,7 +632,7 @@ def source_release(plan, version, spec, tree):
     tag_commit = local_tag_commit(tag)
     if tag_commit is not None and tag_commit != commit:
         raise PipelineError(f"Git tag {tag} points to a different commit")
-    exists = github_release_exists(tag)
+    exists = source_release_exists(tag)
     if tag_commit is None and exists:
         raise PipelineError(f"Release {tag} exists without its Git tag")
     states = {i["name"]: image_exists(plan, i["tag"]) for i in plan["images"]}

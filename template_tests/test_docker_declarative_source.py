@@ -281,7 +281,7 @@ class DeclarativeSourceTest(unittest.TestCase):
         with (
             mock.patch.object(self.pipeline, "command", side_effect=record),
             mock.patch.object(self.pipeline, "local_tag_commit", return_value=tag_commit),
-            mock.patch.object(self.pipeline, "github_release_exists", return_value=exists),
+            mock.patch.object(self.pipeline, "source_release_exists", return_value=exists),
             mock.patch.object(self.pipeline, "image_exists", side_effect=lambda p, tag, verify=False: verify or tag in existing_tags),
             mock.patch.object(self.pipeline, "docker_login"),
         ):

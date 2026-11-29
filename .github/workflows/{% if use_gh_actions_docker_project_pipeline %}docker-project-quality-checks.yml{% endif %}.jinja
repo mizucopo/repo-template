@@ -28,7 +28,6 @@ jobs:
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality
-
 {% if docker_project_build %}
   check:
     if: github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == 'main'

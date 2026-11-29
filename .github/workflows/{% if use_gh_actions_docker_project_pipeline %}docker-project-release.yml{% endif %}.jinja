@@ -19,8 +19,7 @@ concurrency:
   queue: max
 
 jobs:
-{% if docker_project_build %}{% include '_docker_project_source_release.yml.jinja' %}
-{% else %}{% include '_release_prepare.yml.jinja' %}
+{% if docker_project_build %}{% include '_docker_project_source_release.yml.jinja' %}{% else %}{% include '_release_prepare.yml.jinja' %}
   release:
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
