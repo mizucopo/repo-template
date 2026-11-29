@@ -70,7 +70,10 @@ class SecurityTemplateTest(unittest.TestCase):
                 clean = scan()
                 self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
                 self.assertNotIn("not a test name or id", clean.stderr)
-                self.assertIn("2 Python files scanned", clean.stdout)
+                self.assertTrue(
+                    (root / ".github/scripts/check-template-policy.py").is_file()
+                )
+                self.assertIn("3 Python files scanned", clean.stdout)
                 # A reviewed shared script must not exclude new project findings.
                 (root / "src/unsafe.py").write_text(
                     "import pickle\npickle.loads(b'unsafe')\n"

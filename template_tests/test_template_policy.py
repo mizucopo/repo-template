@@ -77,6 +77,13 @@ class TemplatePolicyTests(unittest.TestCase):
             verify(False, "pyproject.toml:tool.ruff.line-length")
             git(head, "reset", "--hard", original)
 
+            (head / POLICY).write_text(json.dumps(
+                {"local_workflows": [".github/workflows/product.yml"], "local_managed_keys": []}
+            ))
+            record(head, "Attempt to authorize local workflow in advance")
+            verify(False, "new downstream exceptions are not allowed")
+            git(head, "reset", "--hard", original)
+
             custom = head / ".github/workflows/product.yml"
             custom.write_text("name: Product validation\non: push\njobs: {}\n")
             record(head, "Add a local workflow")
@@ -85,6 +92,12 @@ class TemplatePolicyTests(unittest.TestCase):
                 {"local_workflows": [".github/workflows/product.yml"], "local_managed_keys": []}
             ))
             record(base, "Previously approved explicit product workflow")
+            shutil.copyfile(base / POLICY, head / POLICY)
+            record(head, "Keep inherited product exception during migration")
+            verify(True)
+            (head / POLICY).write_text(json.dumps({"local_workflows": [], "local_managed_keys": []}))
+            custom.unlink()
+            record(head, "Remove inherited product exception and workflow")
             verify(True)
 
             dependabot = head / ".github/dependabot.yml"

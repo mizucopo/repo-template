@@ -1,6 +1,6 @@
 # 共通ポリシーの信頼境界と導入手順
 
-`use_repo_template_policy=true` で生成する通常版は、既定ブランチにある `pull_request_target` のワークフローと検査コードで動きます。候補は Git オブジェクトとして読み取るだけで、チェックアウトや実行はしません。マージ候補がイベントの両コミットと一致しない場合は検査を失敗にします。新規導入 PR では既定ブランチにまだ定義がないため、既定ブランチに入れる前に人が差分をレビューしてください。
+既定で生成する通常版は、既定ブランチにある `pull_request_target` のワークフローと検査コードで動きます。候補は Git オブジェクトとして読み取るだけで、チェックアウトや実行はしません。マージ候補がイベントの両コミットと一致しない場合は検査を失敗にします。新規導入 PR では既定ブランチにまだ定義がないため、既定ブランチに入れる前に人が差分をレビューしてください。
 
 通常版の実行は、候補コミットに結び付く必須ステータスチェックの代わりにはなりません。チェック名や GitHub Actions App の指定だけでマージを強制できるとは扱わず、以下の構成から選びます。
 
@@ -23,7 +23,7 @@ GitHub Free の個人公開リポジトリでも CODEOWNERS と保護ブラン�
 /.github/CODEOWNERS @trusted-reviewer
 ```
 
-レビュアーは通常チェックの結論だけでなく、ワークフロー全体、検査コード、ポリシーと例外、Copier の回答を確認します。管理者が対象ブランチに PR 経由・コード所有者の承認を必須化し、変更後の古い承認を無効化する手順は [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) と [保護ブランチ](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) を参照してください。実際の許可ユーザーやバイパス設定を確かめ、適切なレビューが期待できない場合は強制されていると見なしません。
+レビュアーは通常チェックの結論だけでなく、ワークフロー全体、検査コード、ポリシーと既存の例外、Copier の回答を確認します。新しい下流の例外は作らず、必要な変更は repo-template 側に加えます。管理者が対象ブランチに PR 経由・コード所有者の承認を必須化し、変更後の古い承認を無効化する手順は [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) と [保護ブランチ](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) を参照してください。実際の許可ユーザーやバイパス設定を確かめ、適切なレビューが期待できない場合は強制されていると見なしません。
 
 ## 組織で保護された必須ワークフローを使う構成例
 

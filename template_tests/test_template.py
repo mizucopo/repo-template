@@ -4071,6 +4071,7 @@ except m.PreparationError as exc:
                 self.assertEqual(result.returncode, 0, result.stdout)
 
                 workflow_directory = destination / ".github/workflows"
+                expected_workflows = expected_workflows | {"repo-template-policy.yml"}
                 if any("release" in workflow or "tauri-build" in workflow for workflow in expected_workflows):
                     expected_workflows = expected_workflows | {"release-classification.yml"}
                 self.assertEqual(

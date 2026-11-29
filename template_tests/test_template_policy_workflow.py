@@ -49,7 +49,8 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
 
     def test_render_advisory_and_required_workflows(self):
         self.assertIsNotNone(shutil.which("actionlint"), "actionlint required")
-        standard = render(self.trusted, "use_repo_template_policy=true")
+        # The plain profile gets the same guard without opting in.
+        standard = render(self.trusted)
         strict = render(
             self.required, "use_repo_template_policy=true",
             "repo_template_policy_ruleset_source=true",

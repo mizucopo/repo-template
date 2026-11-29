@@ -112,10 +112,9 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 
 ### 共通設定の逸脱を検出する
 
-`use_repo_template_policy=true` を指定すると、既定ブランチから動く共通の `repo-template-policy` ワークフローが生成されます。
+共通の `repo-template-policy` ワークフローは、言語・Docker・公開の有無に関係なく既定で生成されます。既存の回答で明示的に無効化している採用先は、初回の導入 PR で `use_repo_template_policy=true` に更新します。
 標準の生成ワークフローとCI補助スクリプト、ツールチェーンと、pyproject.toml／Cargo.toml／package.json の一部の共通キーを、正本の main から回答と固定リビジョンで再生成して照合します。通常の Copier 更新で生成結果と一致する変更は通過します。既存の差分を後から自動で消さず、新しく変更を加える箇所だけ検査します。回答だけを変更して既存の共通 workflow やチェック自体を削除する操作は拒否します。廃止が必要な場合は先に repo-template の管理方針を変更してください。
 
 - 製品のソース、依存関係、ロックファイル、バージョン・識別子、テストや公開の固有データは引き続き採用側で管理します。
-- 製品固有の workflow は `.github/repo-template-policy.json` の `local_workflows` に正確なパスを記載します。共通キーの例外は `local_managed_keys` に `pyproject.toml:tool.ruff.line-length` のような正確なキーを記載します。生成された workflow 自体は例外にできません。
-- 例外を使う前に、その理由を明記した別 PR でポリシーをレビュー・マージします。同じ PR に例外を追加しても、その PR の検証ルールは変わりません。最初の導入 PR ではポリシーと既存差分を人が確認します。
+- 下流で workflow や共通キーの例外を新設する PR は、例外リストだけを変更する場合も拒否します。必要な処理は repo-template 側で共通プロファイルや製品固有フックとして実装します。`.github/repo-template-policy.json` の既存の例外は移行のため読み取りますが、新しい例外は作らず、共通の実装に置き換えて削除します。最初の導入 PR ではポリシーと既存差分を人が確認します。
 - 通常版は既定ブランチの検査から PR 差分を読みます。初回導入には人のレビューが必要で、通常版だけではマージを強制しません。[信頼できるマージ条件の構成と導入手順](docs/repo-template-policy-trust.md)を参照してください。Copier は GitHub の管理設定を変更しません。

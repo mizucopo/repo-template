@@ -356,8 +356,14 @@ def differences(base, head, old, new, migration, rules):
 
 def check(base_path, head_path, canonical, head_commit=None):
     base, head = Tree(base_path), Tree(head_path, head_commit)
-    policy(head.read(POLICY))
     rules = policy(base.read(POLICY))
+    candidate_rules = policy(head.read(POLICY))
+    added_exceptions = sorted(set().union(*(
+        proposed - current for current, proposed in zip(rules, candidate_rules, strict=True)
+    )))
+    if added_exceptions:
+        raise ValueError("new downstream exceptions are not allowed; update repo-template first:\n- " +
+                         "\n- ".join(added_exceptions))
     before, old_values = answers(base)
     after, new_values = answers(head)
     old_sha, new_sha = sha_at(canonical, before), sha_at(canonical, after)
