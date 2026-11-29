@@ -1461,12 +1461,15 @@ class NumberMainTest(unittest.TestCase):
         self.assertEqual(m.prepare(self.git, self.gh, "61"), result)
         self.assertEqual(m.prepare(self.git, self.gh, "62"), {"publish": "false"})
 
-    def configure_upstream(self):
+    def configure_upstream(self, *, initial_zero=False, revision="r0"):
         policy = json.loads(json.dumps(POLICY))
         policy["version"].update(scheme="upstream-revision", revision_path="revision")
+        if initial_zero:
+            policy["version"]["initial_revision_zero"] = True
         policy["publication"]["release_tag"] = "{version}{revision_suffix}"
         (self.root / m.POLICY).write_text(json.dumps(policy))
-        (self.root / "revision").write_text("r0\n")
+        if revision is not None:
+            (self.root / "revision").write_text(f"{revision}\n")
 
     def unlabelled_merge(self, number, filename=None):
         source = self.merge_pr(number, filename=filename)
@@ -1519,6 +1522,52 @@ class NumberMainTest(unittest.TestCase):
         third = m.prepare(self.git, self.gh, "2183")
         self.assertEqual(third["release_tag"], "2.46.4-r1")
         self.assertEqual(m.prepare(self.git, self.gh, "2184"), {"publish": "false"})
+
+    def test_first_zero_profile_preserves_numbering_and_retries(self):
+        self.configure_upstream(initial_zero=True, revision=None)
+        self.unlabelled_merge(1)
+        first = m.prepare(self.git, self.gh, "4161")
+        self.assertEqual(first["release_tag"], "0.1.0")
+        self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
+
+        self.sync()
+        self.unlabelled_merge(2, filename="README.md")
+        second = m.prepare(self.git, self.gh, "4162")
+        self.assertEqual(second["release_tag"], "0.1.0-r1")
+        self.assertEqual(m.prepare(self.git, self.gh, "4161"), first)
+        self.assertEqual(m.prepare(self.git, self.gh, "4162"), second)
+        self.assertEqual(m.prepare(self.git, self.gh, "4163"), {"publish": "false"})
+
+        self.sync()
+        (self.root / "version").write_text("2.0.0\n")
+        (self.root / "revision").write_text("")
+        self.unlabelled_merge(3)
+        third = m.prepare(self.git, self.gh, "4164")
+        self.assertEqual(third["release_tag"], "2.0.0")
+        self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
+
+    def test_first_zero_profile_does_not_reuse_occupied_release(self):
+        self.configure_upstream(initial_zero=True)
+        prior = command(self.remote, "rev-parse", "main")
+        command(self.remote, "tag", "0.1.0", prior)
+        self.unlabelled_merge(1)
+        first = m.prepare(self.git, self.gh, "4165")
+        self.assertEqual(first["release_tag"], "0.1.0-r1")
+        self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.0"), prior)
+        self.assertEqual(command(self.remote, "show", "main:revision"), "r1")
+
+    def test_first_zero_profile_respects_existing_numbering_record(self):
+        self.configure_upstream()
+        self.unlabelled_merge(1)
+        old = m.prepare(self.git, self.gh, "4166")
+        self.assertEqual(old["release_tag"], "0.1.0-r1")
+        self.sync()
+
+        self.configure_upstream(initial_zero=True, revision="r1")
+        self.unlabelled_merge(2)
+        current = m.prepare(self.git, self.gh, "4167")
+        self.assertEqual(current["release_tag"], "0.1.0-r2")
+        self.assertEqual(m.prepare(self.git, self.gh, "4166"), old)
 
     def test_upstream_direct_commit_without_new_pr_does_not_renumber(self):
         self.configure_upstream()

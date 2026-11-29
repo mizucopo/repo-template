@@ -1,6 +1,5 @@
-{% from '_release_config_paths.yml.jinja' import prefix, version_sources, release_paths with context -%}
-{% set docker_upstream = use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' -%}
-{% set docker_multi = docker_upstream and docker_project_release_layout == 'base-process' -%}
+{% from '_release_config_paths.yml.jinja' import prefix, version_sources, release_paths, docker_upstream with context -%}
+{% set docker_multi = use_gh_actions_docker_project_pipeline and docker_upstream and docker_project_release_layout == 'base-process' -%}
 {% set docker_authored = docker_multi and docker_project_authored_revision -%}
 {% set docker_tag_prefix = docker_release_tag_prefix if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) else '' -%}
 {% set revision_suffix = '{revision_suffix}' if docker_upstream else '' -%}
@@ -10,6 +9,7 @@
     "scheme": {{ ('upstream-revision' if docker_upstream else ('chrome' if use_chrome_extension else 'semver')) | tojson }},
 {% if docker_upstream %}    "revision_path": {{ docker_project_revision_path | tojson }},
 {% endif %}{% if docker_authored %}    "revision_policy": "authored",
+{% elif docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
 {% endif %}    "sources": [
 {% for source in version_sources %}      {
         "path": {{ source.path | tojson }},

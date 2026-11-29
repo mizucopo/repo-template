@@ -4,8 +4,8 @@ name: Docker Release
 on:
   push:
     branches: [main]
-  workflow_dispatch:
-
+{% if not docker_release_push_only %}  workflow_dispatch:
+{% endif %}
 permissions:
   contents: write
   pull-requests: read
@@ -44,7 +44,10 @@ jobs:
 {% filter trim('\n') -%}
 {% include '_release_validate.yml.jinja' %}
 {% endfilter %}
-{% if use_aws_ecr %}
+{% if docker_release_unittest %}
+      - name: Validate project Python tests
+        run: python3 -B -m unittest discover -s tests -v
+{% endif %}{% if use_aws_ecr %}
       - name: Configure AWS credentials
         uses: {{ action('aws-actions/configure-aws-credentials') }}
         with:

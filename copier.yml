@@ -306,6 +306,18 @@ docker_release_smoke_offline:
   when: "{{ use_docker and use_version_management and use_gh_actions_docker_release }}"
   help: "Docker releaseの標準コンテナ内smokeのdocker runに--network noneを付ける"
 
+docker_release_push_only:
+  type: bool
+  default: false
+  when: "{{ use_gh_actions_docker_release }}"
+  help: "Docker releaseを従来どおりmainへのpushだけで開始する（手動起動なし）"
+
+docker_release_unittest:
+  type: bool
+  default: false
+  when: "{{ use_gh_actions_docker_release }}"
+  help: "Docker公開前にtests/のPython標準unittestを実行する（projectのPython runtime設定は不要）"
+
 use_gh_actions_docker_quality:
   type: bool
   default: false
@@ -598,17 +610,17 @@ docker_project_version_scheme:
     - semver
     - upstream-revision
   default: semver
-  when: "{{ use_gh_actions_docker_project_pipeline }}"
-  help: "project Docker releaseで上流のSemVerを保ち、revisionだけ採番するか"
+  when: "{{ use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release }}"
+  help: "Docker releaseで上流のSemVerを保ち、revisionだけ採番するか"
   validator: >-
     {% if docker_project_version_scheme == 'upstream-revision' and (use_chrome_extension or use_tauri) %}
-    upstream-revisionのDocker project pipelineはChrome/Tauriと組み合わせられません。
+    upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
 
 docker_project_revision_path:
   type: str
   default: revision
-  when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' }}"
+  when: "{{ (use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release) and docker_project_version_scheme == 'upstream-revision' }}"
   help: "repository rootを基準とした上流版に対応するrNのrevisionファイル（未存在ならr0）"
   validator: >-
     {% if not docker_project_revision_path | regex_search('^([a-zA-Z0-9_-]+/)*revision$') or docker_project_revision_path | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))') %}
@@ -629,6 +641,16 @@ docker_project_authored_revision:
   default: false
   when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' }}"
   help: "既存worker互換: version/revisionはプロジェクトで編集し、自動増分しない"
+
+docker_project_initial_revision_zero:
+  type: bool
+  default: false
+  when: "{{ (use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release) and docker_project_version_scheme == 'upstream-revision' and not (use_gh_actions_docker_project_pipeline and docker_project_authored_revision) }}"
+  help: "自動採番済みの履歴がなければ、既定の初回リビジョンをr0（無サフィックス）にする"
+  validator: >-
+    {% if docker_project_initial_revision_zero and (docker_project_version_scheme != 'upstream-revision' or (use_gh_actions_docker_project_pipeline and docker_project_authored_revision)) %}
+    初回r0は自動採番のupstream-revisionでのみ利用できます。
+    {% endif %}
 
 docker_project_build:
   type: yaml
