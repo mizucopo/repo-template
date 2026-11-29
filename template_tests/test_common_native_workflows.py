@@ -156,6 +156,43 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         (output / target).rename(output / ("rust-release-" + target))
         subprocess.run([*command, "verify"], cwd=root, env=environment, check=True, capture_output=True)
 
+    @unittest.skipUnless(shutil.which("bash"), "Bash is required for the workflow fixture")
+    def test_windows_archive_path_survives_bash_capture_without_carriage_return(self):
+        target = "x86_64-pc-windows-msvc"
+        root = self.copy(
+            "project_name=path-fixture", "project_version=1.2.3",
+            "use_rust=true", "use_gh_actions_release=true",
+            "rust_release_targets=" + json.dumps([target]),
+            'rust_verified_distribution={"compatibility":"standard"}',
+        )
+        for args in (
+            ("init",), ("add", "."), (
+                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--no-gpg-sign", "-m", "Generated fixture",
+            ),
+        ):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        output = root / "fixture archives"
+        archive = output / target / "path-fixture-1.2.3-windows-x86_64.zip"
+        archive.parent.mkdir(parents=True)
+        archive.touch()
+        env = dict(os.environ)
+        env.pop("RELEASE_SHA", None)
+        env.update(RUST_RELEASE_TARGET=target, RUST_RELEASE_DIR=str(output))
+        translated_stdout = (
+            "import runpy, sys; sys.stdout.reconfigure(newline='\\r\\n'); "
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        command = [
+            sys.executable, "-I", "-c", translated_stdout,
+            str(root / ".github/scripts/rust-verified-distribution.py"), "archive-path",
+        ]
+        captured = subprocess.check_output(
+            ["bash", "-c", 'archive="$("$@")" && printf "%s" "$archive"', "bash", *command],
+            cwd=root, env=env,
+        )
+        self.assertEqual(os.fsdecode(captured), str(archive))
+
     def test_tauri_uses_one_license_manifest_for_both_platforms(self):
         paths = ["src/assets/FONT-LICENSE.txt", "src/assets/NOTICE.md"]
         root = self.copy(

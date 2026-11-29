@@ -181,7 +181,8 @@ def main():
             name = control.rust_name(control.rust_package(git), plan["release_tag"], target)
             archive = source / target / name
             require(archive.is_file(), f"Verified Rust archive is missing: {archive}")
-            print(archive)
+            # Bash strips LF, but would retain CR from Windows text output.
+            sys.stdout.write(str(archive))
     elif args.action == "verify":
         with tempfile.TemporaryDirectory() as temporary:
             flatten(git, plan, commit, source, Path(temporary), version)
