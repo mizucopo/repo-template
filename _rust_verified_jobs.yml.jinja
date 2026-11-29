@@ -9,8 +9,7 @@
         with:
           ref: {{ '${{ github.event.pull_request.head.sha || github.sha }}' }}
           persist-credentials: false
-{{ license_check() }}
-{% endif %}
+{{ license_check() }}{% endif %}
   distribution-build:
 {% if rust_verified_distribution.license_check is defined %}    needs: license-supplements
 {% endif %}    strategy:
@@ -35,7 +34,6 @@
           ref: {{ '${{ github.event.pull_request.head.sha || github.sha }}' }}
           persist-credentials: false
 {{ native_steps(pr=true) }}
-
   distribution-verify:
     needs: distribution-build
     runs-on: {{ 'ubuntu-22.04' if compatibility else 'ubuntu-latest' }}
@@ -91,5 +89,4 @@
           git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
           git checkout --detach "$RELEASE_SHA"
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
-{{ native_steps() }}
-{% endmacro %}
+{{ native_steps() }}{% endmacro %}
