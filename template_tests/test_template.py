@@ -3932,14 +3932,83 @@ except m.PreparationError as exc:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Tauri と Chrome Extension", result.stdout)
 
-    def test_tauri_cannot_be_combined_with_root_rust_runtime_support(self) -> None:
-        result, _destination = self.copy_template(
-            "use_tauri=true",
+    def test_tauri_with_root_rust_generates_both_quality_gates(self) -> None:
+        result, destination = self.copy_template(
             "use_rust=true",
+            "use_tauri=true",
+            "rust_quality_ffmpeg=true",
+            "rust_quality_unittest=true",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+        answers = yaml.safe_load((destination / ".copier-answers.yml").read_text())
+        self.assertTrue(answers["use_rust"])
+        self.assertTrue(answers["use_tauri"])
+        for file in ("Cargo.toml", "src/main.rs", "src-tauri/Cargo.toml", "src/main.ts"):
+            self.assertTrue((destination / file).is_file(), file)
+
+        workflows = destination / ".github/workflows"
+        rust_gate = (workflows / "rust-quality-checks.yml").read_text()
+        self.assertIn("rust-quality-checks:", rust_gate)
+        self.assertIn("cargo test --all-targets --all-features", rust_gate)
+        self.assertIn("sudo apt-get install --yes --no-install-recommends ffmpeg", rust_gate)
+        self.assertIn("python3 -m unittest discover -s tests", rust_gate)
+        tauri_gate = (workflows / "tauri-quality-checks.yml").read_text()
+        self.assertIn("tauri-quality-checks:", tauri_gate)
+        self.assertIn("run: npm run check", tauri_gate)
+        scripts = json.loads((destination / "package.json").read_text())["scripts"]
+        self.assertIn("--manifest-path src-tauri/Cargo.toml", scripts["cargo:test"])
+
+        dependabot = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
+        self.assertEqual(
+            {
+                update["directory"]
+                for update in dependabot["updates"]
+                if update["package-ecosystem"] == "cargo"
+            },
+            {"/", "/src-tauri"},
         )
 
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Tauri は専用の src-tauri", result.stdout)
+    def test_copier_update_adds_tauri_to_existing_rust_cli(self) -> None:
+        template = self.copy_template_repository()
+        self.commit_repository(template, "template")
+        project = self.create_versioned_project(
+            template,
+            "use_rust=true",
+            "rust_quality_ffmpeg=true",
+            "rust_quality_unittest=true",
+        )
+        rust_source = project / "src/main.rs"
+        original_source = 'fn main() { println!("existing CLI"); }\n'
+        rust_source.write_text(original_source)
+        rust_workflow = project / ".github/workflows/rust-quality-checks.yml"
+        original_workflow = rust_workflow.read_bytes()
+        self.commit_repository(project, "custom CLI")
+
+        result = self.update_versioned_project(project, "use_tauri=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(rust_source.read_text(), original_source)
+        self.assertEqual(rust_workflow.read_bytes(), original_workflow)
+        self.assertTrue((project / "src/main.ts").is_file())
+        self.assertTrue((project / "src-tauri/Cargo.toml").is_file())
+        self.assertTrue((project / ".github/workflows/tauri-quality-checks.yml").is_file())
+
+    def test_tauri_with_root_rust_rejects_unsupported_workflows(self) -> None:
+        options = (
+            ("use_gh_actions_release",),
+            ("use_gh_actions_tauri_build",),
+            ("use_gh_actions_docker_release", "use_docker=true"),
+            ("use_gh_actions_docker_project_pipeline", "use_docker=true"),
+            ("use_gh_actions_native_pr",),
+            ("use_gh_actions_cargo_audit",),
+        )
+        for option, *arguments in options:
+            with self.subTest(option=option):
+                result, _destination = self.copy_template(
+                    "use_rust=true", "use_tauri=true", *arguments, f"{option}=true"
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{option}=false", result.stdout)
 
     def test_tauri_version_source_wins_when_python_is_enabled(self) -> None:
         result, destination = self.copy_template(
