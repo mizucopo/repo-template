@@ -17,10 +17,5 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-      - name: Run quality gate
-        timeout-minutes: 15
-        run: |
-          {{ tools.cargo_quality('fmt') }}
-          {{ tools.cargo_quality('clippy') }}
-          {{ tools.cargo_quality('test') }}
-{% if use_gh_actions_native_pr | default(false) %}{% include '_native_pr_job.yml.jinja' %}{% endif -%}
+{% from '_rust_quality_steps.yml.jinja' import quality_steps with context %}{{ quality_steps('Run quality gate', 15, linux_ffmpeg=true, release_build=(rust_quality_build_release | default(false))) }}{% if rust_verified_distribution | default({}) %}{% from '_rust_verified_jobs.yml.jinja' import pr_jobs with context %}{{ pr_jobs() }}{% elif use_gh_actions_native_pr | default(false) %}
+{% if rust_native_pr_packaged_smoke | default('') %}{% include '_rust_packaged_pr.yml.jinja' %}{% else %}{% include '_native_pr_job.yml.jinja' %}{% endif %}{% endif -%}

@@ -23,7 +23,10 @@
   },
   "bundle": {
     "active": true,
-    "icon": [
+{% if tauri_distribution_licenses | default([]) %}    "resources": {
+{% for path in tauri_distribution_licenses %}      {{ ("../" ~ path) | tojson }}: {{ ("licenses/" ~ path.split('/')[-1]) | tojson }}{{ ',' if not loop.last }}
+{% endfor %}    },
+{% endif %}    "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
