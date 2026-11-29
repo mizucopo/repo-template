@@ -125,7 +125,7 @@ docker_project_build:
       check: true
       args:
         UPSTREAM_VERSION: { version: true }
-      smoke: [[/bin/sh, -ec, 'runtime --version']]
+      smoke: [[/bin/sh, -ec, "runtime --version"]]
   notes:
     labels: { extended: Extended image }
 ```
