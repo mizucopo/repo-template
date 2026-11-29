@@ -157,9 +157,12 @@ class DeclarativeSourceTest(unittest.TestCase):
             capture("actionlint", str(quality), str(release), cwd=self.render)
 
     def test_legacy_revision_and_tag_length(self):
-        for revision, suffix in (("", ""), ("r0", "-r0"), ("r1", "-r1"), ("r01", "-r01")):
+        for revision, suffix in ((None, ""), ("", ""), ("r0", "-r0"), ("r1", "-r1"), ("r01", "-r01")):
             with self.subTest(revision=revision):
-                self.revision.write_text(revision + "\n")
+                if revision is None:
+                    self.revision.unlink()
+                else:
+                    self.revision.write_text(revision + "\n")
                 self.commit(f"revision {revision}")
                 version, plan = self.current_plan()
                 self.assertEqual(version, VERSION)
@@ -200,6 +203,7 @@ class DeclarativeSourceTest(unittest.TestCase):
             capture(sys.executable, ".github/scripts/docker-image-pipeline.py", "quality", cwd=self.root)
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertIn("--check", calls[1])
+        self.assertEqual(calls[1][3:5], ["--builder", "default"])
         self.assertIn(f"UPSTREAM_TAG={VERSION}", calls[2])
         self.assertEqual(calls[3][-3:], ["repo-template-base:pr", "-x", "/usr/bin/psql"])
         self.assertIn("BASE_IMAGE=repo-template-base:pr", calls[4])
@@ -214,12 +218,13 @@ class DeclarativeSourceTest(unittest.TestCase):
         spec["shellcheck"] = False
         spec["images"]["base"]["smoke"] = [["test", "-f", "/base-ready"]]
         spec["images"]["process"]["smoke"] = [["test", "-f", "/process-ready"]]
+        spec["images"]["process"]["check"] = True
         (self.root / ".github/docker-project-build.json").write_text(json.dumps(spec))
         (self.root / "images/base/Dockerfile").write_text(
             "ARG UPSTREAM_TAG=1.37.0\nFROM busybox:${UPSTREAM_TAG}\nRUN touch /base-ready\n"
         )
         (self.root / "images/process/Dockerfile").write_text(
-            "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n"
+            "ARG BASE_IMAGE=busybox:1.37.0\nFROM ${BASE_IMAGE}\n"
             "RUN test -f /base-ready && touch /process-ready\n"
         )
         self.version.write_text("1.37.0\n")

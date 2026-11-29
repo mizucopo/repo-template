@@ -389,9 +389,12 @@ def source_policy():
     return git, tree, policy
 
 
-def authored_value(git, tree, path):
+def authored_value(git, tree, path, *, optional=False):
+    blob = git.blob(tree, path, optional=optional)
+    if blob is None:
+        return ""
     try:
-        value = git.blob(tree, path).decode().rstrip("\n")
+        value = blob.decode().rstrip("\n")
     except UnicodeDecodeError as exc:
         raise PipelineError(f"Invalid UTF-8 in {path}") from exc
     if "\n" in value or "\r" in value:
@@ -416,7 +419,9 @@ def source_publication(controller, git, tree, policy):
         prefix and version.startswith(prefix)
     ):
         raise PipelineError("Invalid upstream image tag in version")
-    revision = authored_value(git, tree, policy["version"]["revision_path"]) or None
+    revision = authored_value(
+        git, tree, policy["version"]["revision_path"], optional=True
+    ) or None
     try:
         return version, controller.publication(policy, version, revision)
     except controller.PreparationError as exc:
@@ -569,10 +574,10 @@ def docker_build(entry, version, refs, image_ref, *, publish=False):
         args.extend(("--build-arg", f"{name}={value}"))
     args.extend(("--file", entry["dockerfile"], "--", entry.get("context", ".")))
     env = project_env()
+    build = ("docker", "buildx", "build", "--builder", "default")
     if not publish and entry.get("check", False):
-        command("docker", "buildx", "build", "--check", *args, env=env)
-    command("docker", "buildx", "build", "--builder", "default", "--load",
-            "--tag", image_ref, *args, env=env)
+        command(*build, "--check", *args, env=env)
+    command(*build, "--load", "--tag", image_ref, *args, env=env)
 
 
 def source_quality(plan, version, spec):

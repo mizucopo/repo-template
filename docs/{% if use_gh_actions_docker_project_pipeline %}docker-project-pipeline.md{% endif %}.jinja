@@ -87,7 +87,7 @@ The source-tag workflow runs on release-input changes on main or explicit main
 dispatch. A declaration added on migration by itself does not publish; later
 edits to the declaration are release inputs. Do not change version, revision or
 Dockerfiles in the migration PR if you do not intend to publish. The existing
-`version` and `revision` are authoritative. A blank revision has no suffix;
+`version` and `revision` are authoritative. A missing or blank revision has no suffix;
 an explicit `r0` retains its suffix. No changes are pushed to main and no
 Latest is promoted. Immutable images are built and pushed in declaration
 order before the annotated Git tag is created on the triggering commit.
