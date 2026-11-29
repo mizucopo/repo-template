@@ -47,6 +47,61 @@ Example plan for the automatically numbered upstream version with two images:
 }
 ```
 
+## Declarative build and source-tag release
+
+For an authored base/process project, set `docker_project_build` as Copier data to use
+the shared build, duplicate-tag and release workflows without a project hook.
+Keep the Dockerfiles and publication input paths as project data. Example:
+
+```yaml
+docker_project_build:
+  version_forbidden_prefix: upstream-
+  shellcheck: true
+  images:
+    base:
+      dockerfile: images/base/Dockerfile
+      check: true
+      args:
+        UPSTREAM_VERSION: { version: true }
+      dockerfile_contains: ["postgresql-client"]
+      smoke: [[test, -x, /usr/bin/psql]]
+    process:
+      dockerfile: images/process/Dockerfile
+      args:
+        BASE_IMAGE: { image: base }
+      smoke: [[docker, --version]]
+  notes:
+    heading: Worker Images
+    labels: { base: Base Worker Image, process: Process Worker Image }
+```
+
+Declare both Dockerfiles in `docker_project_release_paths`, plus any other
+product data that should trigger publication. The shared build verifies the
+declaration and populates build arguments using the committed plain version or
+an earlier image's reference. The quality check builds and tests images locally
+in order; it does not push and receives no registry credentials. The separate
+read-only tag check checks only PRs to main that change release inputs. It
+rejects occupied tags without taking ownership or allocating a fresh value.
+
+The source-tag workflow runs on release-input changes on main or explicit main
+dispatch. A declaration added on migration by itself does not publish; later
+edits to the declaration are release inputs. Do not change version, revision or
+Dockerfiles in the migration PR if you do not intend to publish. The existing
+`version` and `revision` are authoritative. A missing or blank revision has no suffix;
+an explicit `r0` retains its suffix. No changes are pushed to main and no
+Latest is promoted. Immutable images are built and pushed in declaration
+order before the annotated Git tag is created on the triggering commit.
+
+A partial run may be rerun with the same commit and revision. Existing image
+tags before Git tagging must have ownership markers for that exact source;
+a different owner is rejected without replacing any image. After the exact
+Git tag exists, the workflow verifies both immutable images before completing a
+missing GitHub Release. A completed release is never rebuilt or rewritten. If
+a legacy release is running, finish it before switching the workflow. Repair a
+stale partial legacy release via its original run first. The migration replaces
+local build, PR tag and publication workflows; remove their old exception
+entries rather than carrying them over.
+
 ## Project hook
 
 Add .github/scripts/docker-image-project.sh. It remains project-owned. The current PR hook is used by read-only PR CI; the exact numbering commit's hook is used for release.

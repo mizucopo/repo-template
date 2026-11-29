@@ -1,0 +1,22 @@
+{% from "_action_pins.yml.jinja" import action %}{% from '_dockerhub_auth.yml.jinja' import dockerhub_token with context %}  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release source
+        uses: {{ action('actions/checkout') }}
+        with:
+          fetch-depth: 0
+      - name: Set up Docker Buildx
+        uses: {{ action('docker/setup-buildx-action') }}
+      - name: Set up Python
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version: "3.14"
+      - name: Publish source images and GitHub Release
+        env:
+          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
+          DOCKERHUB_USERNAME: {{ docker_project_login_username | tojson }}
+          DOCKERHUB_TOKEN: {{ dockerhub_token() }}
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          SOURCE_BEFORE: {{ '${{ github.event.before }}' }}
+          RELEASE_SHA: {{ '${{ github.sha }}' }}
+        run: python3 .github/scripts/docker-image-pipeline.py release-source

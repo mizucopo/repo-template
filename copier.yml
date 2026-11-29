@@ -31,6 +31,7 @@ _exclude:
   - "_rust_distribution_support.py"
   - "_docker_image_owner_cleanup.yml"
   - "_dockerhub_auth.yml"
+  - "_docker_project_source_release.yml"
   # Preserve project-owned branding assets after their initial generation.
   - "{% if (repo_template_tauri_branding_assets_created | default(false)) %}src-tauri/icons/**{% endif %}"
   # Match the policy basename so Copier's Unicode pattern normalization cannot hide it.
@@ -628,6 +629,18 @@ docker_project_authored_revision:
   default: false
   when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' }}"
   help: "既存worker互換: version/revisionはプロジェクトで編集し、自動増分しない"
+
+docker_project_build:
+  type: yaml
+  default: {}
+  when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' and docker_project_authored_revision }}"
+  help: "authored base/processのDockerfile・ビルド引数・スモークを宣言し、独自hookやmainの採番commitなしで公開する"
+  validator: >-
+    {% if docker_project_build is not mapping %}
+    docker_project_buildはmappingを指定してください。
+    {% elif docker_project_build and (not (use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' and docker_project_authored_revision) or use_rust or use_python or use_chrome_extension or use_tauri) %}
+    docker_project_buildにはプレーンなversionファイルとauthored base/processが必要です。
+    {% endif %}
 
 docker_project_release_paths:
   type: yaml
