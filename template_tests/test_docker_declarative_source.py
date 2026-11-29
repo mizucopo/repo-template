@@ -314,6 +314,18 @@ class DeclarativeSourceTest(unittest.TestCase):
         with self.assertRaisesRegex(self.pipeline.PipelineError, "missing"):
             self.publish(tag_commit=self.sha, existing_tags=tags[0:1])
 
+    def test_existing_github_release_must_be_regular_and_public(self):
+        tag = f"{VERSION}-r1"
+        regular = {"tag_name": tag, "draft": False, "prerelease": False}
+        with mock.patch.object(self.pipeline, "api_json", return_value=(200, regular)):
+            self.assertTrue(self.pipeline.source_release_exists(tag))
+        draft = {**regular, "draft": True}
+        with (
+            mock.patch.object(self.pipeline, "api_json", return_value=(200, draft)),
+            self.assertRaisesRegex(self.pipeline.PipelineError, "Unexpected existing"),
+        ):
+            self.pipeline.source_release_exists(tag)
+
     def test_invalid_forward_dependency_does_not_reach_docker(self):
         _, plan = self.current_plan()
         file = self.root / ".github/docker-project-build.json"

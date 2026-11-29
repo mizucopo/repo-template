@@ -571,8 +571,8 @@ def docker_build(entry, version, refs, image_ref, *, publish=False):
     env = project_env()
     if not publish and entry.get("check", False):
         command("docker", "buildx", "build", "--check", *args, env=env)
-    build = ("build",) if publish else ("buildx", "build", "--builder", "default", "--load")
-    command("docker", *build, "--tag", image_ref, *args, env=env)
+    command("docker", "buildx", "build", "--builder", "default", "--load",
+            "--tag", image_ref, *args, env=env)
 
 
 def source_quality(plan, version, spec):
