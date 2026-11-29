@@ -20,6 +20,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         git(self.root, "clone", "--quiet", "--no-local", str(REPO), str(self.canonical))
         self.env = {
             **os.environ,
+            "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": f"url.{self.canonical.as_uri()}.insteadOf",
             "GIT_CONFIG_VALUE_0": CANONICAL_SOURCE,
