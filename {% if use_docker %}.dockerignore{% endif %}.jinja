@@ -14,6 +14,11 @@
 {% if use_rust or use_python -%}
 !src/
 !src/**
+{% endif -%}
+{% for rule in docker_build_context_rules | default([]) -%}
+{{ rule }}
+{% endfor -%}
+{% if use_rust or use_python or docker_build_context_rules | default([]) -%}
 **/.git
 **/.env
 **/.env.*

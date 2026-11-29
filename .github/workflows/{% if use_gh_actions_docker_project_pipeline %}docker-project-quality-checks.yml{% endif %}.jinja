@@ -1,7 +1,8 @@
+{% set source_build = docker_project_build and docker_project_authored_revision | default(false) -%}
 {% from "_action_pins.yml.jinja" import action %}name: Docker Project Quality Checks
 
 on:
-  pull_request:{% if docker_project_build %}
+  pull_request:{% if source_build %}
     types: [opened, synchronize, reopened, edited]{% endif %}
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality
-{% if docker_project_build %}
+{% if source_build %}
   check:
     if: github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
