@@ -19,15 +19,15 @@ Apply automatic Ruff fixes separately with `uv run task fix`, then rerun the non
   Use Copier answers for the following existing quality and packaging choices,
   rather than editing the managed keys.
 
-| Copier answer | Effect |
-| --- | --- |
-| `python_mypy_import_root` | For applications, `src` (default) for flat modules or `repository` for qualified `src.*` imports. |
-| `python_mypy_explicit_package_bases=false` | Preserve normal mypy package discovery for an existing `__init__.py` layout that requires it. |
-| `python_application_editable=true` | Set `tool.uv.package` for an existing editable application without changing the build backend. |
-| `python_pytest_coverage_minimum` | An integer floor of 1–100 adds pytest-cov and terminal/HTML reports for `src`. Omit or set 0 for no coverage options. |
-| `python_pytest_strict_markers=true` / `python_pytest_markers` | Require registered markers and supply a list of marker names with optional descriptions. |
-| `python_pytest_test_prefix_only=true` / `python_pytest_verbose=true` | Preserve an existing `test_*.py` discovery rule and/or verbose output. |
-| `python_ruff_extra_test_ignores` | Preserve selected test-only `ARG` or `SIM117` exceptions. They do not affect product code. |
+| Copier answer                                                        | Effect                                                                                                                |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `python_mypy_import_root`                                            | For applications, `src` (default) for flat modules or `repository` for qualified `src.*` imports.                     |
+| `python_mypy_explicit_package_bases=false`                           | Preserve normal mypy package discovery for an existing `__init__.py` layout that requires it.                         |
+| `python_application_editable=true`                                   | Set `tool.uv.package` for an existing editable application without changing the build backend.                        |
+| `python_pytest_coverage_minimum`                                     | An integer floor of 1–100 adds pytest-cov and terminal/HTML reports for `src`. Omit or set 0 for no coverage options. |
+| `python_pytest_strict_markers=true` / `python_pytest_markers`        | Require registered markers and supply a list of marker names with optional descriptions.                              |
+| `python_pytest_test_prefix_only=true` / `python_pytest_verbose=true` | Preserve an existing `test_*.py` discovery rule and/or verbose output.                                                |
+| `python_ruff_extra_test_ignores`                                     | Preserve selected test-only `ARG` or `SIM117` exceptions. They do not affect product code.                            |
 
 Do not use both import roots together: mypy can discover the same module twice.
 
