@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
@@ -203,6 +204,30 @@ class DeclarativeSourceTest(unittest.TestCase):
         self.assertEqual(calls[3][-3:], ["repo-template-base:pr", "-x", "/usr/bin/psql"])
         self.assertIn("BASE_IMAGE=repo-template-base:pr", calls[4])
         self.assertEqual(calls[5][-2:], ["repo-template-process:pr", "--version"])
+
+    @unittest.skipUnless(
+        os.environ.get("REPO_TEMPLATE_DOCKER_ENGINE") == "1",
+        "Real Docker engine smoke is opt-in",
+    )
+    def test_quality_entry_point_on_real_docker(self):
+        spec = deepcopy(SPEC)
+        spec["shellcheck"] = False
+        spec["images"]["base"]["smoke"] = [["test", "-f", "/base-ready"]]
+        spec["images"]["process"]["smoke"] = [["test", "-f", "/process-ready"]]
+        (self.root / ".github/docker-project-build.json").write_text(json.dumps(spec))
+        (self.root / "images/base/Dockerfile").write_text(
+            "ARG UPSTREAM_TAG=1.37.0\nFROM busybox:${UPSTREAM_TAG}\nRUN touch /base-ready\n"
+        )
+        (self.root / "images/process/Dockerfile").write_text(
+            "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n"
+            "RUN test -f /base-ready && touch /process-ready\n"
+        )
+        self.version.write_text("1.37.0\n")
+        self.commit("runnable two-image quality fixture")
+        capture(
+            sys.executable, ".github/scripts/docker-image-pipeline.py", "quality",
+            cwd=self.root,
+        )
 
     def test_adoption_and_product_inputs(self):
         git, _, policy = self.pipeline.source_policy()
