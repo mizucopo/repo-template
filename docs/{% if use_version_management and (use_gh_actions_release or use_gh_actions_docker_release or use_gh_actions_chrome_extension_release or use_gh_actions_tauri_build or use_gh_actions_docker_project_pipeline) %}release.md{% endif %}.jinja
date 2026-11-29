@@ -3,8 +3,9 @@
 ## 設定
 
 - squash merge を使う。方式別公開方針、分類基準と投稿者・メンテナーの手順は [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類) に従う。通常のテスト・lint は公開の選択にかかわらず実行する。
-- 手動公開では main branch を指定する。main 以外の branch・tag を指定すると、checkout・認証設定・採番の前に失敗し、main を指定する案内を表示する。
-- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
+{% if use_gh_actions_docker_release and docker_release_push_only %}- 公開は main への push から起動する。失敗した公開は元の Actions run を再実行する。
+{% else %}- 手動公開では main branch を指定する。main 以外の branch・tag を指定すると、checkout・認証設定・採番の前に失敗し、main を指定する案内を表示する。
+{% endif %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
 - Docker Hub は DOCKERHUB_TOKEN、ECR は AWS_ROLE_ARN と OIDC の権限を設定する。採番時にも公開先を照会するため、image の照会権限が必要。
 - version source、lockfile、公開タグ・画像は .github/release.json の version と publication に宣言する。専用 App、署名鍵、CI 登録、初回移行 helper は不要。
 
@@ -55,6 +56,10 @@ Docker Hub の共通 image 照会は、repository-level の権限・可視性確
 採番時の未使用判定と公開前の `image-state` は単発照会のまま維持する。確認中に image を再 build/push・上書きしない。部分公開後は元 run を再実行し、同じ commit/tag の所有権を検証した既存 image と完成済み native assets を再利用して、不足工程だけを続ける。公開直後の不在は反映遅延の可能性があるが、再試行成功だけで原因を断定しない。
 
 ## upstream-revision への更新
+
+単一イメージを公開する標準の `Docker Release` でも、`docker_project_version_scheme: upstream-revision` を選ぶと、上流バージョンを変えずに revision だけを自動採番します。既存運用の最初のタグが無サフィックスなら、`docker_project_initial_revision_zero: true` を指定してください。採番済みの履歴がなく、明示的な後続 revision もなければ、初回は `r0`（タグは上流バージョンのまま）から検査します。すでに同じタグがあれば次の未使用 revision を選びます。採番済みの同じ上流バージョンを再公開するときは前の revision から続け、新しい上流バージョンへ更新すると r0 に戻ります。この設定を使わないプロジェクトや、revision をコミットで指定する方式の挙動は変わりません。
+
+標準の `Docker Release` を既存運用と同じ main push のみに限定するには `docker_release_push_only: true` を指定します。公開前に標準ライブラリのテストを実行する既存プロジェクトは `docker_release_unittest: true` を指定できます。この設定は CI 内で `python3 -B -m unittest discover -s tests -v` を実行し、アプリケーションの Python 設定を有効にしません。
 
 upstream-revision は文書のみ・テストのみを含む、新しい squash-merged PR があれば現在の main 全体を公開する。分類ラベルを要求せず、`publication.release_paths` の差分でも公開を抑止しない。既存の `release_paths` は公開入力の宣言として保持できる。上流 version の採番規則、同じ上流 version の revision 更新、衝突検査、squash 確認と Latest 保護は変わらない。
 

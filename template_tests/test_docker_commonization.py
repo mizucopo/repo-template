@@ -160,6 +160,45 @@ class DockerCommonizationTest(unittest.TestCase):
         self.assertEqual(plan["latest_image"], "extended")
         self.assertIn(".github/scripts/docker-image-project.sh", plan["release_paths"])
 
+    def test_standard_docker_can_adopt_legacy_upstream_revisions(self):
+        common = {
+            "use_gh_actions_docker_release": True,
+            "use_version_management": True,
+        }
+        default = self.render(**common)
+        _, default_policy = self.release(default)
+        default_workflow = self.workflows(default, "docker-release").read_text()
+        self.assertEqual(default_policy["version"]["scheme"], "semver")
+        self.assertNotIn("initial_revision_zero", default_policy["version"])
+        self.assertIn("  workflow_dispatch:", default_workflow)
+        self.assertNotIn("-m unittest", default_workflow)
+
+        project = self.render(
+            **common, docker_project_version_scheme="upstream-revision",
+            docker_project_initial_revision_zero=True,
+            docker_release_push_only=True, docker_release_unittest=True,
+        )
+        controller, policy = self.release(project)
+        self.assertEqual(policy["version"]["scheme"], "upstream-revision")
+        self.assertEqual(policy["version"]["revision_path"], "revision")
+        self.assertTrue(policy["version"]["initial_revision_zero"])
+        self.assertNotIn("revision_policy", policy["version"])
+        workflow_path = self.workflows(project, "docker-release")
+        workflow = workflow_path.read_text()
+        self.assertIn("    branches: [main]", workflow)
+        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertNotIn("    paths:", workflow)
+        self.assertIn("run: python3 -B -m unittest discover -s tests -v", workflow)
+        self.assertLess(workflow.index("-m unittest"), workflow.index("push: true"))
+        self.assertEqual(policy["publication"]["release_paths"], ["version", "Dockerfile", "revision"])
+        for revision, suffix in (("r0", ""), ("r3", "-r3")):
+            plan = controller.publication(policy, "0.41.3", revision)
+            self.assertEqual(plan["release_tag"], "0.41.3" + suffix)
+            self.assertEqual(plan["images"][0]["tag"], "0.41.3" + suffix)
+            self.assertEqual(plan["latest_image"], "extended")
+            self.assertFalse(plan["is_prerelease"])
+        self.lint(workflow_path, queue=True)
+
     def test_worker_compatible_authored_plan_and_push_scope(self):
         project = self.render(
             use_gh_actions_docker_project_pipeline=True,
