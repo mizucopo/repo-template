@@ -22,4 +22,7 @@
 {% set release_paths = (version_sources | map(attribute='path') | list) + (['Dockerfile'] if use_gh_actions_docker_release else [])
   + ([docker_project_revision_path] if docker_upstream else [])
   + (docker_project_release_paths if use_gh_actions_docker_project_pipeline else []) -%}
+{% if use_gh_actions_docker_project_pipeline and docker_project_build -%}
+{% set release_paths = release_paths + ['.github/docker-project-build.json'] -%}
+{% endif -%}
 {% set release_paths = release_paths | unique | list -%}

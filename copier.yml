@@ -31,6 +31,7 @@ _exclude:
   - "_rust_distribution_support.py"
   - "_docker_image_owner_cleanup.yml"
   - "_dockerhub_auth.yml"
+  - "_docker_project_source_release.yml"
   # Preserve project-owned branding assets after their initial generation.
   - "{% if (repo_template_tauri_branding_assets_created | default(false)) %}src-tauri/icons/**{% endif %}"
   # Match the policy basename so Copier's Unicode pattern normalization cannot hide it.

@@ -388,22 +388,27 @@ def authored_value(git, tree, path):
 
 
 def version_forbidden_prefix():
-    prefix = json.loads(BUILD_SPEC.read_text()).get("version_forbidden_prefix", "")
-    if prefix and not string_value(prefix):
+    data = json.loads(BUILD_SPEC.read_text())
+    if not isinstance(data, dict):
+        raise PipelineError("Invalid image build declaration")
+    prefix = data.get("version_forbidden_prefix", "")
+    if prefix != "" and not string_value(prefix):
         raise PipelineError("Invalid forbidden upstream version prefix")
     return prefix
 
 
 def source_publication(controller, git, tree, policy):
     version = authored_value(git, tree, policy["version"]["sources"][0]["path"])
-    if (
-        not UPSTREAM_TAG.fullmatch(version)
-        or version == "latest"
-        or (prefix := version_forbidden_prefix()) and version.startswith(prefix)
+    prefix = version_forbidden_prefix()
+    if not UPSTREAM_TAG.fullmatch(version) or version == "latest" or (
+        prefix and version.startswith(prefix)
     ):
         raise PipelineError("Invalid upstream image tag in version")
     revision = authored_value(git, tree, policy["version"]["revision_path"]) or None
-    return version, controller.publication(policy, version, revision)
+    try:
+        return version, controller.publication(policy, version, revision)
+    except controller.PreparationError as exc:
+        raise PipelineError(str(exc)) from exc
 
 
 def source_plan(publication):
@@ -428,17 +433,30 @@ def checked_sha(value, name):
     return value
 
 
+def release_inputs_changed(git, paths, before, after, *, from_pr):
+    checked_sha(before, "Before")
+    checked_sha(after, "After")
+    if before == "0" * 40:
+        raise PipelineError("New release branch requires manual dispatch")
+    base = git.text("merge-base", before, after) if from_pr else before
+    # In the adoption commit the generated build declaration replaces old
+    # workflows, not product code. Future declaration edits affect publication.
+    active = [
+        path for path in paths
+        if path != BUILD_SPEC.as_posix() or git.blob(base, path, optional=True)
+    ]
+    return bool(git.command("diff", "--name-only", "-z", base, after, "--", *(
+        f":(literal){path}" for path in active
+    )))
+
+
 def check_tags():
     git, tree, policy = source_policy()
     paths = policy["publication"]["release_paths"]
-    base = checked_sha(required_env("PR_BASE_SHA"), "PR base")
-    head = checked_sha(required_env("PR_HEAD_SHA"), "PR head")
-    # Use the same changed-input contract as the push trigger. A docs-only PR
-    # should not be asked to allocate a fresh version/revision.
-    names = git.command("diff", "--name-only", "-z", f"{base}...{head}", "--", *(
-        f":(literal){path}" for path in paths
-    ))
-    if not names:
+    if not release_inputs_changed(
+        git, paths, required_env("PR_BASE_SHA"), required_env("PR_HEAD_SHA"),
+        from_pr=True,
+    ):
         report(["No release inputs changed; skipping duplicate tag checks."])
         return
     _, publication = source_publication(release_controller(), git, tree, policy)
@@ -456,9 +474,10 @@ def check_tags():
 
 
 def build_path(value, *, directory=False):
-    if not isinstance(value, str) or (
-        value != "." or not directory
-    ) and not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", value):
+    if not isinstance(value, str) or not (
+        value == "." and directory
+        or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", value)
+    ):
         raise PipelineError("Invalid build path")
     path = Path(value)
     if (
@@ -494,7 +513,9 @@ def read_build_spec(plan):
             "dockerfile", "context", "args", "check", "smoke", "dockerfile_contains"
         }:
             raise PipelineError(f"Invalid build fields for {name}")
-        build_path(entry.get("dockerfile"))
+        dockerfile = build_path(entry.get("dockerfile"))
+        if dockerfile not in plan["release_paths"]:
+            raise PipelineError(f"Declare {dockerfile} in docker_project_release_paths")
         build_path(entry.get("context", "."), directory=True)
         args = entry.get("args", {})
         if not isinstance(args, dict):
@@ -653,15 +674,20 @@ def source_release(plan, version, spec, tree):
 {% if docker_project_build %}    if action == "check-tags":
         check_tags()
         return
-    if action == "release-source" or (action == "quality" and BUILD_SPEC.is_file()):
+    if action == "release-source" or action == "quality":
         git, tree, policy = source_policy()
         version, publication = source_publication(release_controller(), git, tree, policy)
         plan = source_plan(publication)
         spec = read_build_spec(plan)
         if action == "quality":
             source_quality(plan, version, spec)
-        else:
+        elif os.environ.get("GITHUB_EVENT_NAME") != "push" or release_inputs_changed(
+            git, plan["release_paths"], required_env("SOURCE_BEFORE"), tree,
+            from_pr=False,
+        ):
             source_release(plan, version, spec, tree)
+        else:
+            report(["No existing release inputs changed; skipping publication."])
         return
 {% endif %}    if action == "release":
         if not os.environ.get("RELEASE_PLAN_OUTPUT"):
