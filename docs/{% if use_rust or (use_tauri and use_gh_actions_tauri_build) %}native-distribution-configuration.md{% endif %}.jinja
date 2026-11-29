@@ -13,7 +13,7 @@
 - `rust_quality_locked: true` は共通 Clippy とテストにも `--locked` を付けます。
 - `rust_quality_build_release: true` は Linux 品質ゲートに `cargo build --release --locked` を追加します。Linux 以外の追加 quality job と重複させません。
 - `use_gh_actions_native_pr: true` と `rust_native_pr_packaged_smoke` を指定すると、Rust 配布の `distribution-targets` と `native-distribution` を共通化します。既存の Cargo version を使って共通 builder が1度だけ配布アーカイブを作成し、製品スモークが通った成果物だけを保持します。
-- スモークは Python 3.14 で `--target TARGET --output DIRECTORY --verify-existing` を受け取り、作成済みアーカイブを読み取るテストです。 `rust_native_pr_packaged_smoke: release` なら共通公開設定 `rust_release_verify_existing_script` の同じテストを使います。PR 専用なら `tests/` または `.github/scripts/` 内の Python テストを指定します。一般 native hook とは併用しません。
+- スモークは Python 3.14 で `--target TARGET --output DIRECTORY --verify-existing` を受け取り、作成済みアーカイブを読み取るテストです。`tests/` または `.github/scripts/` 内の Python ファイルを `rust_native_pr_packaged_smoke` で指定します。公開側も同じ契約を提供する構成では、同一の製品テストファイルを使えます。一般 native hook とは併用しません。
 
 ## 証跡付き Rust CLI 配布
 

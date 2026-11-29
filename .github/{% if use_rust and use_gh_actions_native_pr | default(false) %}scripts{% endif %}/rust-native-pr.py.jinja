@@ -20,8 +20,7 @@ from urllib import parse
 {% include '_rust_distribution_support.py.jinja' %}
 {% include '_rust_distribution.py.jinja' %}
 CONFIGURED_TARGETS = {{ rust_release_targets | tojson }}
-{% set packaged = rust_native_pr_packaged_smoke | default('') -%}
-PACKAGED_SMOKE = {{ ((rust_release_verify_existing_script | default('')) if packaged == 'release' else packaged) | tojson }}
+PACKAGED_SMOKE = {{ rust_native_pr_packaged_smoke | default('') | tojson }}
 
 
 def configured_spec(root):

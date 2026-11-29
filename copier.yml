@@ -543,15 +543,11 @@ rust_native_pr_packaged_smoke:
   type: str
   default: ""
   when: "{{ use_rust and use_gh_actions_native_pr }}"
-  help: "実versionのRust配布PRに既存アーカイブのPython製品スモークを追加。release で共通公開と同じスクリプトを使う"
+  help: "実versionのRust配布PRに、既存アーカイブを検査するPython製品スモークを追加"
   validator: >-
     {% if rust_native_pr_packaged_smoke %}
     {% if not use_rust or not use_gh_actions_native_pr or use_native_pr_hook %}
     配布PRモードはRust native PRで利用し、一般native hookを併用しないでください。
-    {% elif rust_native_pr_packaged_smoke == 'release' %}
-    {% if not rust_release_verify_existing_script | default('') %}
-    release を選ぶ場合は rust_release_verify_existing_script を指定してください。
-    {% endif %}
     {% elif not rust_native_pr_packaged_smoke | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
     配布PRの検査は tests/ または .github/scripts/ 以下の Python スクリプトを指定してください。
     {% endif %}

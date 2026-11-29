@@ -248,6 +248,10 @@ assert data['release_tag'] == '0.1.0' and (artifact / data['archive']).is_file()
                     "use_tauri=true", "use_gh_actions_tauri_build=true",
                     "tauri_distribution_licenses=" + json.dumps(licenses), ok=False,
                 )
+        self.copy(
+            "use_rust=true", "use_gh_actions_native_pr=true",
+            "rust_native_pr_packaged_smoke=release", ok=False,
+        )
         for profile in ({"license_check": "scripts/../other.sh"}, {"verify_artifacts": "arbitrary"}):
             with self.subTest(profile=profile):
                 self.copy(
