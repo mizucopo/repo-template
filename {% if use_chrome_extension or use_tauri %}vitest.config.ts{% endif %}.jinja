@@ -2,7 +2,14 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    environment: "node",
+    environment: {{ vitest_environment | tojson }},
     globals: false,
-  },
+{% if vitest_setup_files %}    setupFiles: {{ vitest_setup_files | tojson }},
+{% endif %}{% if vitest_coverage %}    coverage: {
+      provider: "v8",
+      reporter: ["text", "html"],
+      include: ["src/**/*.ts"],
+      exclude: ["src/**/*.test.ts"],
+    },
+{% endif %}  },
 });

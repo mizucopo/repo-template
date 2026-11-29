@@ -2030,10 +2030,10 @@ except m.PreparationError as exc:
                 dev_dependencies = package["devDependencies"]
 
                 self.assertEqual(dev_dependencies["typescript"], "^7.0.2")
-                self.assertEqual(dev_dependencies["oxlint"], "^1.78.0")
+                self.assertEqual(dev_dependencies["oxlint"], "^1.91.0")
                 self.assertEqual(
                     dev_dependencies["oxlint-tsgolint"],
-                    "^7.0.2001",
+                    "^7.0.2006",
                 )
                 for obsolete_dependency in (
                     "@eslint/js",

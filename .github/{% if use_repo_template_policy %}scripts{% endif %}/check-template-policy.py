@@ -53,13 +53,15 @@ CONFIG = {
     "rust-toolchain.toml": (("toolchain", "channel"), ("toolchain", "components")),
     "package.json": (
         *(("scripts", key) for key in ("check", "format", "format:check", "lint", "test",
-                                       "test:run", "typecheck", "cargo:fmt", "cargo:clippy",
+                                       "test:run", "test:coverage", "typecheck", "cargo:fmt", "cargo:clippy",
                                        "cargo:test")),
-        *(("devDependencies", key) for key in ("@types/node", "oxlint", "oxlint-tsgolint", "prettier",
-                                               "typescript", "vitest")),
+        *(("devDependencies", key) for key in ("@types/chrome", "@types/node", "@vitest/coverage-v8",
+                                               "jsdom", "oxlint", "oxlint-tsgolint", "prettier",
+                                               "typescript", "vite", "vitest")),
     ),
 }
-EXACT = {CHECKER, WORKFLOW, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
+EXACT = {CHECKER, WORKFLOW, ".node-version", ".python-version", ".oxlintrc.json",
+         ".prettierrc.json", "vitest.config.ts"}
 SUPPORTED_KEYS = {f"{name}:{'.'.join(key)}" for name, keys in CONFIG.items() for key in keys}
 SOURCES = {
     "https://github.com/mizucopo/repo-template.git",

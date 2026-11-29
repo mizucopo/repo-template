@@ -10,17 +10,28 @@
   "format:check": "prettier --check .",
   "lint": "oxlint --type-aware --deny-warnings .",
   "test": "vitest",
+  "test:coverage": "vitest run --coverage",
   "test:run": "vitest run",
   "typecheck": "tsc --noEmit -p tsconfig.json",
 } %}
 {% set npm_dev_tools = {
-  "@types/node": "^24.13.3",
-  "oxlint": "^1.78.0",
-  "oxlint-tsgolint": "^7.0.2001",
-  "prettier": "^3.9.6",
+  "@types/chrome": "^0.3.7",
+  "jsdom": "^31.0.1",
+  "oxlint": "^1.91.0",
+  "oxlint-tsgolint": "^7.0.2006",
+  "prettier": "^3.9.10",
   "typescript": "^7.0.2",
-  "vitest": "^4.1.10",
+  "vite": "^8.3.6",
+  "vitest": "^5.1.0",
 } %}
+
+{# Keep Node 24 and 26 types aligned with the supported runtime selections. #}
+{% set npm_node_types = {"24": "^24.13.3", "26": "^26.6.6"} %}
+
+{% macro npm_node_types_for(version) -%}
+  {%- set major = (version | trim).split(".")[0].lstrip("v") -%}
+  {{ npm_node_types.get(major, npm_node_types["24"]) }}
+{%- endmacro %}
 
 {% macro npm_check(extra_steps=[]) -%}
   {%- for step in npm_check_steps + extra_steps -%}
