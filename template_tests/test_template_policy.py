@@ -87,6 +87,12 @@ class TemplatePolicyTests(unittest.TestCase):
             record(base, "Previously approved explicit product workflow")
             verify(True)
 
+            dependabot = head / ".github/dependabot.yml"
+            dependabot.write_text(dependabot.read_text().replace('"weekly"', '"daily"'))
+            record(head, "Make a local dependency schedule change")
+            verify(False, ".github/dependabot.yml")
+            git(head, "reset", "--hard", original)
+
             managed = head / ".github/workflows/pr-quality-checks.yml"
             managed.write_text(managed.read_text() + "\n# local duplicate step\n")
             record(head, "Modify managed workflow")

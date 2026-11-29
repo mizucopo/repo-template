@@ -19,6 +19,7 @@ from packaging.utils import canonicalize_name
 POLICY = ".github/repo-template-policy.json"
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
+DEPENDABOT = ".github/dependabot.yml"
 WORKFLOW_PATH = re.compile(r"\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml\Z")
 MISSING = object()
 TS_ROOT = "tsconfig.json"
@@ -59,7 +60,7 @@ CONFIG = {
                                                "typescript", "vitest")),
     ),
 }
-EXACT = {CHECKER, WORKFLOW, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
+EXACT = {CHECKER, WORKFLOW, DEPENDABOT, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
 SUPPORTED_KEYS = {f"{name}:{'.'.join(key)}" for name, keys in CONFIG.items() for key in keys}
 SOURCES = {
     "https://github.com/mizucopo/repo-template.git",
@@ -297,7 +298,9 @@ def differences(base, head, old, new, migration, rules):
         elif expected is not None or expected_before is not None:
             if after != expected:
                 failures.append(name)
-        elif after is not None and name not in local_workflows and name not in EXACT:
+        elif after is not None and name not in local_workflows and (
+            name == DEPENDABOT or name not in EXACT
+        ):
             failures.append(name)
     for name, keys in CONFIG.items():
         before, after = base.read(name), head.read(name)

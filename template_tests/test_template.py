@@ -4148,6 +4148,17 @@ except m.PreparationError as exc:
                 ("use_python=false", "use_docker=true"),
                 (("docker", "/"),),
             ),
+            "compose_only": (
+                ("use_python=false", "use_dependabot_docker_compose=true"),
+                (("docker-compose", "/"),),
+            ),
+            "compose_with_python_and_docker": (
+                ("use_python=true", "use_docker=true", "use_dependabot_docker_compose=true"),
+                (
+                    ("uv", "/"), ("docker", "/"), ("docker-compose", "/"),
+                    ("github-actions", "/"),
+                ),
+            ),
             "docker_dependabot_disabled": (
                 (
                     "use_python=false",
