@@ -280,6 +280,11 @@ use_dependabot_docker:
   when: "{{ use_docker }}"
   help: "Dependabot で Docker image の更新を監視"
 
+use_dependabot_docker_compose:
+  type: bool
+  default: false
+  help: "Dependabot で Docker Compose の参照 image の更新を監視"
+
 use_gh_actions_docker_release:
   type: bool
   default: false
