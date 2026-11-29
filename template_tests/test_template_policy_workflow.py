@@ -54,7 +54,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             self.required, "use_repo_template_policy=true",
             "repo_template_policy_ruleset_source=true",
         )
-        self.assertEqual({"pull_request"}, set(standard["on"]))
+        self.assertEqual({"pull_request_target"}, set(standard["on"]))
         self.assertEqual({"pull_request", "merge_group"}, set(strict["on"]))
         self.assertEqual(["repo-template-policy"], list(standard["jobs"]))
         self.assertEqual(["repo-template-policy-required"], list(strict["jobs"]))
@@ -71,13 +71,20 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 self.assertEqual("ubuntu-latest", job["runs-on"])
                 self.assertFalse(any("secrets." in str(step) for step in job["steps"]))
                 self.assertEqual(
-                    ["trusted-base", "candidate", "canonical-template"],
+                    (["trusted-base", "candidate", "canonical-template"] if directory == self.required
+                     else ["trusted-base", "canonical-template"]),
                     [step["with"]["path"] for step in job["steps"]
                      if step.get("uses", "").startswith("actions/checkout@")],
                 )
                 checkouts = [step["with"] for step in job["steps"]
                              if step.get("uses", "").startswith("actions/checkout@")]
                 self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
+        standard_job = standard["jobs"]["repo-template-policy"]
+        self.assertIn("github.event.repository.default_branch", standard_job["if"])
+        self.assertIn("--head-commit", standard_job["steps"][-1]["run"])
+        self.assertNotIn("cache:", str(standard_job))
+        self.assertTrue(all("POLICY_READ_TOKEN" not in str(step)
+                            for index, step in enumerate(standard_job["steps"]) if index != 2))
         job = strict["jobs"]["repo-template-policy-required"]
         self.assertEqual(
             "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
@@ -90,6 +97,57 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual("${{ github.sha }}", job["env"]["POLICY_CANDIDATE_SHA"])
         self.assertEqual("${{ env.POLICY_BASE_SHA }}", job["steps"][1]["with"]["ref"])
         self.assertEqual("${{ env.POLICY_CANDIDATE_SHA }}", job["steps"][2]["with"]["ref"])
+
+    def test_advisory_fetches_and_validates_exact_merge_without_checkout(self):
+        standard = render(self.trusted, "use_repo_template_policy=true")
+        steps = standard["jobs"]["repo-template-policy"]["steps"]
+        answers = self.trusted / ".copier-answers.yml"
+        answers.write_text(answers.read_text().replace(str(REPO), "gh:mizucopo/repo-template"))
+        git(self.trusted, "init", "--quiet", "-b", "main")
+        base = record(self.trusted, "Install common policy")
+        source = self.root / "pull-source"
+        git(self.root, "clone", "--quiet", str(self.trusted), str(source))
+        git(source, "switch", "-c", "topic")
+        (source / "product-note.txt").write_text("Candidate data only.\n")
+        head = record(source, "Update product data")
+        git(source, "switch", "main")
+        git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "merge", "--no-ff", "topic", "-m", "Simulate GitHub merge ref")
+        merge = git(source, "rev-parse", "HEAD")
+        git(source, "update-ref", "refs/pull/17/merge", merge)
+        git(self.trusted, "remote", "add", "origin", source.as_uri())
+        git(self.root, "clone", "--quiet", "--no-local", str(REPO), "canonical-template")
+        env = {
+            **os.environ,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+            "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
+            "GITHUB_SHA": base,
+            "POLICY_BASE_SHA": base,
+            "POLICY_HEAD_SHA": head,
+            "POLICY_PR_NUMBER": "17",
+        }
+
+        def step_result(step, **overrides):
+            return subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", step["run"]], cwd=self.root,
+                env={**env, **overrides}, text=True, capture_output=True, timeout=240,
+            )
+
+        for index, overrides in ((0, {}), (2, {"POLICY_READ_TOKEN": "test-only"}), (-1, {})):
+            result = step_result(steps[index], **overrides)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(base, git(self.trusted, "rev-parse", "HEAD"))
+        self.assertFalse((self.trusted / "product-note.txt").exists())
+        self.assertFalse((self.root / "candidate").exists())
+        self.assertIn("no unapproved managed changes", result.stdout)
+
+        wrong_source = step_result(steps[-1], POLICY_HEAD_SHA=base)
+        self.assertNotEqual(0, wrong_source.returncode)
+        self.assertIn("does not match this event", wrong_source.stdout)
+        wrong_base = step_result(steps[0], GITHUB_SHA=head)
+        self.assertNotEqual(0, wrong_base.returncode)
+        missing_ref = step_result(steps[2], POLICY_PR_NUMBER="18", POLICY_READ_TOKEN="test-only")
+        self.assertNotEqual(0, missing_ref.returncode)
 
     def test_required_job_runs_checker_and_fails_closed(self):
         render(self.trusted, "use_repo_template_policy=true")
