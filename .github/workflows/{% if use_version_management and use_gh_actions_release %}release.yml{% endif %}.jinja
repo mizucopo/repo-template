@@ -17,8 +17,8 @@ concurrency:
 
 jobs:
 {% include '_release_prepare.yml.jinja' %}
-{% if verified %}{{ license_check("steps.prepare.outputs.publish == 'true'") }}
-{{ release_job() }}
+{% if verified %}{% if rust_verified_distribution.license_check is defined %}{{ license_check("steps.prepare.outputs.publish == 'true'") }}
+{% endif %}{{ release_job() }}
 {% elif use_rust %}{% include '_release_rust_builds.yml.jinja' %}
 {% endif %}  release:
     needs: {% if use_rust %}[prepare, rust-builds]{% else %}prepare{% endif %}
