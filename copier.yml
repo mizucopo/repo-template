@@ -30,6 +30,7 @@ _exclude:
   - "_rust_quality_steps.yml"
   - "_rust_verified_jobs.yml"
   - "_rust_verified_steps.yml"
+  - "_rust_packaged_pr.yml"
   - "_rust_distribution.py"
   - "_rust_distribution_support.py"
   - "_docker_image_owner_cleanup.yml"
@@ -432,6 +433,18 @@ rust_quality_unittest:
   when: "{{ use_rust }}"
   help: "Rust 品質ゲートに tests の Python 標準 unittest を追加する（アプリ用 Python 環境は不要）"
 
+rust_quality_locked:
+  type: bool
+  default: false
+  when: "{{ use_rust }}"
+  help: "共通 Rust Clippy・test に --locked を付ける"
+
+rust_quality_build_release:
+  type: bool
+  default: false
+  when: "{{ use_rust }}"
+  help: "Linux の共通 Rust 品質ゲートに cargo build --release --locked を追加する"
+
 rust_quality_gate:
   type: str
   choices:
@@ -524,6 +537,24 @@ use_native_pr_hook:
   validator: >-
     {% if use_native_pr_hook and not use_gh_actions_native_pr %}
     製品固有 hook にはネイティブ PR 検証の有効化が必要です。
+    {% endif %}
+
+rust_native_pr_packaged_smoke:
+  type: str
+  default: ""
+  when: "{{ use_rust and use_gh_actions_native_pr }}"
+  help: "実versionのRust配布PRに既存アーカイブのPython製品スモークを追加。release で共通公開と同じスクリプトを使う"
+  validator: >-
+    {% if rust_native_pr_packaged_smoke %}
+    {% if not use_rust or not use_gh_actions_native_pr or use_native_pr_hook %}
+    配布PRモードはRust native PRで利用し、一般native hookを併用しないでください。
+    {% elif rust_native_pr_packaged_smoke == 'release' %}
+    {% if not rust_release_verify_existing_script | default('') %}
+    release を選ぶ場合は rust_release_verify_existing_script を指定してください。
+    {% endif %}
+    {% elif not rust_native_pr_packaged_smoke | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
+    配布PRの検査は tests/ または .github/scripts/ 以下の Python スクリプトを指定してください。
+    {% endif %}
     {% endif %}
 
 use_gh_actions_tauri_build:

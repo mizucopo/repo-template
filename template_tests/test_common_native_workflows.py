@@ -181,6 +181,66 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         })
         self.lint(tauri_path)
 
+    def test_packaged_pr_preserves_locked_gates_and_runs_product_check(self):
+        target = {
+            ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+            ("Darwin", "arm64"): "aarch64-apple-darwin",
+        }.get((platform.system(), platform.machine().lower()))
+        if not target or not shutil.which("cargo"):
+            self.skipTest("No supported native fixture on this runner")
+        root = self.copy(
+            "use_rust=true", "use_gh_actions_native_pr=true",
+            "rust_quality_locked=true", "rust_quality_build_release=true",
+            "rust_release_targets=" + json.dumps([target]),
+            "rust_native_pr_packaged_smoke=tests/smoke.py",
+        )
+        path, workflow = self.workflow(root, "rust-quality-checks")
+        jobs = workflow["jobs"]
+        self.assertEqual(set(jobs), {"rust-quality-checks", "distribution-targets", "native-distribution"})
+        text = path.read_text()
+        self.assertIn("cargo clippy --locked --all-targets --all-features", text)
+        self.assertIn("cargo test --locked --all-targets --all-features", text)
+        self.assertEqual(text.count("cargo build --release --locked"), 1)
+        self.assertIn("matrix.target != 'x86_64-unknown-linux-gnu'", text)
+        self.assertIn("native-distribution-{0}", text)
+        self.assertIn("native-distribution/${{ matrix.target }}", text)
+        self.lint(path)
+        (root / "tests").mkdir(exist_ok=True)
+        (root / "tests/smoke.py").write_text("""import argparse, json
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument('--target', required=True)
+parser.add_argument('--output', required=True, type=Path)
+parser.add_argument('--verify-existing', required=True, action='store_true')
+args = parser.parse_args()
+artifact = args.output / args.target
+data = json.loads((artifact / 'manifest.json').read_text())
+assert data['release_tag'] == '0.1.0' and (artifact / data['archive']).is_file()
+""")
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True, capture_output=True)
+        for args in (
+            ("init",), ("add", "."), (
+                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--no-gpg-sign", "-m", "Generated fixture",
+            ),
+        ):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        output = root / "native-artifacts"
+        environment = dict(os.environ, NATIVE_PR_TARGET=target, NATIVE_PR_ARTIFACT_DIR=str(output))
+        environment["GITHUB_OUTPUT"] = str(root / "fixture-output")
+        command = [sys.executable, "-I", str(root / ".github/scripts/rust-native-pr.py")]
+        subprocess.run([*command, "matrix"], cwd=root, env=environment, check=True, capture_output=True)
+        selected = json.loads((root / "fixture-output").read_text().partition("=")[2])
+        self.assertEqual([entry["target"] for entry in selected], [target])
+        subprocess.run(command, cwd=root, env=environment, check=True, capture_output=True)
+        self.assertTrue((output / target / "manifest.json").is_file())
+        (root / "tests/smoke.py").write_text("raise SystemExit('Product smoke failed')\n")
+        rejected = root / "rejected-artifacts"
+        environment["NATIVE_PR_ARTIFACT_DIR"] = str(rejected)
+        result = subprocess.run(command, cwd=root, env=environment, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(rejected.exists())
+
     def test_native_path_options_reject_invalid_values(self):
         for licenses in (["../LICENSE.txt"], ["assets/LICENSE.txt", "src/license.txt"]):
             with self.subTest(licenses=licenses):
