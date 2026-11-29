@@ -19,17 +19,17 @@
 
 `use_rust: true`、`use_gh_actions_release: true` で `rust_verified_distribution` に空でない mapping を指定します。これは PR の4種までのネイティブ配布検証を含むため、簡易 `use_gh_actions_native_pr` と併用しません。ターゲットは `rust_release_targets` を使い、PR と Release で揃えます。公開ラベルや main での採番方式は共通版の既存ルールを維持します。
 
-| 設定 | 契約 |
-|---|---|
-| `compatibility` | `standard`（既定）または `linux-glibc-2.35-macos-14-static-msvc`（Ubuntu 22.04、macOS 15 ランナー上で 14 向け、Windows static CRT） |
-| `license_check` | `sh scripts/…`。ロック済み配布依存のライセンス確認。PR と配布ビルドより先に実行 |
-| `setup_posix` | `sh scripts/… "$RUNNER_TEMP/ffmpeg"`。Linux/macOS で追加の動画ツールを用意し `bin/` を PATH に登録 |
-| `setup_windows` | `scripts/….ps1 -Prefix …`。Windows の対応ツールを用意 |
-| `stage` | 共通ビルダーが `RUST_RELEASE_STAGE_DIR`、`RUST_RELEASE_TARGET`、`RUST_RELEASE_TAG` を渡す。製品固有の配布ファイルを追加 |
-| `smoke_archive` | `sh scripts/… TARGET ARCHIVE`。公開をせず製品固有の実行時・実データ検査 |
-| `verify_artifacts` | `python -I scripts/… verify DIRECTORY VERSION COMMIT`。共通の対象・由来・checksum 検査に製品固有の配布証跡検査を追加 |
-| `windows_test` | Windows で `tests/distribution.sh` と指定 Cargo integration test を先に実行 |
-| `windows_arm_repeat` | Windows ARM に限り `{target: "integration-test", name: "test_name"}` で指定のテストを3回実行 |
+| 設定                 | 契約                                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `compatibility`      | `standard`（既定）または `linux-glibc-2.35-macos-14-static-msvc`（Ubuntu 22.04、macOS 15 ランナー上で 14 向け、Windows static CRT） |
+| `license_check`      | `sh scripts/…`。ロック済み配布依存のライセンス確認。PR と配布ビルドより先に実行                                                     |
+| `setup_posix`        | `sh scripts/… "$RUNNER_TEMP/ffmpeg"`。Linux/macOS で追加の動画ツールを用意し `bin/` を PATH に登録                                  |
+| `setup_windows`      | `scripts/….ps1 -Prefix …`。Windows の対応ツールを用意                                                                               |
+| `stage`              | 共通ビルダーが `RUST_RELEASE_STAGE_DIR`、`RUST_RELEASE_TARGET`、`RUST_RELEASE_TAG` を渡す。製品固有の配布ファイルを追加             |
+| `smoke_archive`      | `sh scripts/… TARGET ARCHIVE`。公開をせず製品固有の実行時・実データ検査                                                             |
+| `verify_artifacts`   | `python -I scripts/… verify DIRECTORY VERSION COMMIT`。共通の対象・由来・checksum 検査に製品固有の配布証跡検査を追加                |
+| `windows_test`       | Windows で `tests/distribution.sh` と指定 Cargo integration test を先に実行                                                         |
+| `windows_arm_repeat` | Windows ARM に限り `{target: "integration-test", name: "test_name"}` で指定のテストを3回実行                                        |
 
 公開時は番号 commit とタグ、全ネイティブ成果物、各アーカイブの checksum と必要な証跡を確認します。既存のアップロード済みファイルとバイトが違う場合は停止し、上書きしません。途中失敗で残った空の draft プレースホルダーだけを再検証の上で取り除けます。公開と Latest 昇格の前に、アップロード済みファイルをダウンロードして再検証します。
 
