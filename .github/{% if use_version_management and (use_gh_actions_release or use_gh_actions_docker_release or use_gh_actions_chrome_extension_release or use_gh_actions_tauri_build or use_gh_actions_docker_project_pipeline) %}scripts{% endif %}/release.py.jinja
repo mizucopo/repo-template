@@ -726,7 +726,7 @@ def policy_at(git, commit):
             and version["scheme"] == "upstream-revision"
             and version.get("revision_path")
             and version.get("revision_policy") != "authored",
-            "initial_revision_zero requires an automatically numbered upstream-revision path",
+            "initial_revision_zero requires a numbered upstream-revision path",
         )
     if "github_release_prerelease" in policy["publication"]:
         require(
@@ -1298,7 +1298,8 @@ def prepare(git, gh, run_id, control_commit=None):
             # The seed revision is not a release record. For projects that
             # formerly reserved the bare tag, probe r0 first on the initial run
             # while retaining an explicitly seeded rN and any prior history.
-            initial = last is None and policy["version"].get("initial_revision_zero", False)
+            zero_seed = policy["version"].get("initial_revision_zero", False)
+            initial = last is None and zero_seed
             version, revision, plan = choose(
                 policy,
                 base_version,
