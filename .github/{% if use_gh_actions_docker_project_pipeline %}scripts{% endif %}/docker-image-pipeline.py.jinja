@@ -1,3 +1,5 @@
+{% set source_build = docker_project_build and docker_project_authored_revision | default(false) -%}
+{% set numbered_build = docker_project_build and not source_build -%}
 #!/usr/bin/env python3
 """Shared Docker Hub release protocol for project-owned image hooks."""
 
@@ -326,7 +328,7 @@ def publish_images(plan, states, publish):
         refs[name] = ref
 
 
-def release(plan: dict, *, is_prerelease: bool) -> None:
+def release(plan: dict, *, is_prerelease: bool{% if numbered_build %}, spec, version{% endif %}) -> None:
     if required_env("GITHUB_REF") != "refs/heads/main":
         raise PipelineError("Docker project releases must run from main")
     tag = plan["release_tag"]
@@ -345,12 +347,19 @@ def release(plan: dict, *, is_prerelease: bool) -> None:
         raise PipelineError(
             "Published release is missing images; refusing to change it"
         )
-    publish_images(
+{% if numbered_build %}    def publish(name, ref, refs):
+        docker_build(spec["images"][name], version, refs, ref, publish=True)
+        command("docker", "push", ref, env=project_env())
+
+    publish_images(plan, states, publish)
+    if not release_exists:
+        notes = source_notes(plan, spec)
+{% else %}    publish_images(
         plan, states, lambda name, ref, _refs: hook("publish", plan, name, ref)
     )
     if not release_exists:
         notes = hook("notes", plan, capture=True)
-        if not notes.strip():
+{% endif %}        if not notes.strip():
             raise PipelineError("Project release notes must not be empty")
         with tempfile.TemporaryDirectory() as directory:
             notes_file = Path(directory) / "release-notes.md"
@@ -374,8 +383,8 @@ def release(plan: dict, *, is_prerelease: bool) -> None:
 
 
 {% if docker_project_build %}BUILD_SPEC = Path(".github/docker-project-build.json")
-SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 BUILD_ARG = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+{% if source_build %}SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 UPSTREAM_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
@@ -481,7 +490,7 @@ def check_tags():
     )])
 
 
-def build_path(value, *, directory=False):
+{% endif %}def build_path(value, *, directory=False):
     if not isinstance(value, str) or not (
         value == "." and directory
         or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", value)
@@ -508,8 +517,14 @@ def string_value(value):
 
 def read_build_spec(plan):
     spec = json.loads(BUILD_SPEC.read_text())
-    if not isinstance(spec, dict) or set(spec) - {"images", "notes", "shellcheck", "version_forbidden_prefix"}:
+    if not isinstance(spec, dict) or set(spec) - {"images", "notes", "shellcheck", "version_forbidden_prefix", "verify_script"}:
         raise PipelineError("Unexpected fields in the image build declaration")
+{% if numbered_build %}    if "version_forbidden_prefix" in spec:
+        raise PipelineError("version_forbidden_prefix is only used by authored releases")
+{% endif %}    if "verify_script" in spec:
+        script = build_path(spec["verify_script"])
+        if not script.endswith(".sh") or script not in plan["release_paths"]:
+            raise PipelineError("Declare a repository shell validation script in docker_project_release_paths")
     images = spec.get("images")
     names = [image["name"] for image in plan["images"]]
     if not isinstance(images, dict) or set(images) != set(names):
@@ -518,13 +533,15 @@ def read_build_spec(plan):
     for name in names:
         entry = images[name]
         if not isinstance(entry, dict) or set(entry) - {
-            "dockerfile", "context", "args", "check", "smoke", "dockerfile_contains"
+            "dockerfile", "context", "args", "check", "smoke", "dockerfile_contains", "platform"
         }:
             raise PipelineError(f"Invalid build fields for {name}")
         dockerfile = build_path(entry.get("dockerfile"))
         if dockerfile not in plan["release_paths"]:
             raise PipelineError(f"Declare {dockerfile} in docker_project_release_paths")
         build_path(entry.get("context", "."), directory=True)
+        if "platform" in entry and entry["platform"] not in ("linux/amd64", "linux/arm64"):
+            raise PipelineError(f"Unsupported build platform for {name}")
         args = entry.get("args", {})
         if not isinstance(args, dict):
             raise PipelineError(f"Invalid build arguments for {name}")
@@ -568,6 +585,8 @@ def read_build_spec(plan):
 
 def docker_build(entry, version, refs, image_ref, *, publish=False):
     args = []
+    if "platform" in entry:
+        args.extend(("--platform", entry["platform"]))
     for name, value in entry.get("args", {}).items():
         if isinstance(value, dict):
             value = refs[value["image"]] if "image" in value else version
@@ -581,6 +600,8 @@ def docker_build(entry, version, refs, image_ref, *, publish=False):
 
 
 def source_quality(plan, version, spec):
+    if "verify_script" in spec:
+        command("bash", "--", spec["verify_script"], version, env=project_env())
     if spec.get("shellcheck", False):
         scripts = sorted(
             str(path)
@@ -600,7 +621,8 @@ def source_quality(plan, version, spec):
         image_ref = f"repo-template-{name}:pr"
         docker_build(entry, version, refs, image_ref)
         for program, *args in entry.get("smoke", []):
-            command("docker", "run", "--rm", "--entrypoint", program, "--",
+            platform = (("--platform", entry["platform"]) if "platform" in entry else ())
+            command("docker", "run", "--rm", *platform, "--entrypoint", program, "--",
                     image_ref, *args, env=project_env())
         refs[name] = image_ref
 
@@ -618,7 +640,7 @@ def source_notes(plan, spec):
     return "\n".join(group)
 
 
-def source_release_exists(tag):
+{% if source_build %}def source_release_exists(tag):
     api = required_env("GITHUB_API_URL")
     repo = required_env("GITHUB_REPOSITORY")
     url = f"{api}/repos/{repo}/releases/tags/{parse.quote(tag, safe='')}"
@@ -679,11 +701,11 @@ def source_release(plan, version, spec, tree):
                 "--title", f"Release {tag}", "--notes-file", str(notes_file))
 
 
-{% endif %}def main() -> None:
-    if len(sys.argv) != 2 or sys.argv[1] not in {"quality", "release"{% if docker_project_build %}, "check-tags", "release-source"{% endif %}}:
-        raise PipelineError("Usage: docker-image-pipeline.py {quality|release{% if docker_project_build %}|check-tags|release-source{% endif %}}")
+{% endif %}{% endif %}def main() -> None:
+    if len(sys.argv) != 2 or sys.argv[1] not in {"quality", "release"{% if source_build %}, "check-tags", "release-source"{% endif %}}:
+        raise PipelineError("Usage: docker-image-pipeline.py {quality|release{% if source_build %}|check-tags|release-source{% endif %}}")
     action = sys.argv[1]
-{% if docker_project_build %}    if action == "check-tags":
+{% if source_build %}    if action == "check-tags":
         check_tags()
         return
     if action == "release-source" or action == "quality":
@@ -709,10 +731,29 @@ def source_release(plan, version, spec, tree):
         if json.loads(Path(os.environ["RELEASE_PLAN_OUTPUT"]).read_text()) != recorded:
             raise PipelineError("Publication data differs from the numbered commit")
     plan = resolve_plan()
+{% if numbered_build %}    spec = read_build_spec(plan)
     if action == "quality":
+        if os.environ.get("RELEASE_PLAN_OUTPUT"):
+            # Use the same validated numbered checkout as the publication step.
+            numbering = release_controller()
+            recorded = numbering.checkout_plan(numbering.Git())
+            if json.loads(Path(os.environ["RELEASE_PLAN_OUTPUT"]).read_text()) != recorded:
+                raise PipelineError("Publication data differs from the numbered commit")
+            version = recorded["generated_version"]
+        else:
+            numbering = release_controller()
+            git = numbering.Git()
+            tree = git.text("rev-parse", "HEAD")
+            version = numbering.read_version(git, tree, numbering.policy_at(git, tree))
+        source_quality(plan, version, spec)
+    else:
+        release(plan, is_prerelease=recorded["publication"]["is_prerelease"],
+                spec=spec, version=recorded["generated_version"])
+{% else %}    if action == "quality":
         hook("quality", plan)
     else:
         release(plan, is_prerelease=recorded["publication"]["is_prerelease"])
+{% endif %}
 
 
 if __name__ == "__main__":

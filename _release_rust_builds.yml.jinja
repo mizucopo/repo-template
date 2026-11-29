@@ -32,7 +32,12 @@
           RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python -I .github/scripts/release.py rust-build
-      - name: Retain verified Rust distribution
+{% if rust_release_verify_existing_script | default('') %}      - name: Verify packaged product behavior
+        env:
+          RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
+          RUST_RELEASE_VERIFY_SCRIPT: {{ rust_release_verify_existing_script | tojson }}
+        run: python -I "./$RUST_RELEASE_VERIFY_SCRIPT" --target "$RUST_RELEASE_TARGET" --output "$RUST_RELEASE_DIR" --verify-existing
+{% endif %}      - name: Retain verified Rust distribution
         uses: {{ action('actions/upload-artifact') }}
         with:
           name: {{ "${{ format('rust-release-{0}', matrix.target) }}" }}

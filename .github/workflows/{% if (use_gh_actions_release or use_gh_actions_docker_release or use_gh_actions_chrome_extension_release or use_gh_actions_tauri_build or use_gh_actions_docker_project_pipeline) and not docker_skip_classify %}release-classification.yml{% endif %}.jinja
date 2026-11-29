@@ -9,7 +9,7 @@ permissions:
   pull-requests: read
 
 jobs:
-  release-classification:
+  {{ docker_release_classification_job | default('release-classification') }}:
     if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:

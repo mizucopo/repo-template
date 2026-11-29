@@ -37,7 +37,7 @@
       - name: Validate Rust release
         run: |
           cargo fmt --all --check
-          cargo clippy --all-targets --all-features -- -D warnings
-          cargo test --all-targets --all-features
+          cargo clippy{% if release_rust_locked_quality | default(false) %} --locked{% endif %} --all-targets --all-features -- -D warnings
+          cargo test{% if release_rust_locked_quality | default(false) %} --locked{% endif %} --all-targets --all-features
           cargo build --release --locked
 {% endif %}

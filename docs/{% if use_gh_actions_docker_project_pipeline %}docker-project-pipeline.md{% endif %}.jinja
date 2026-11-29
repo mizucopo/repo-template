@@ -102,6 +102,42 @@ stale partial legacy release via its original run first. The migration replaces
 local build, PR tag and publication workflows; remove their old exception
 entries rather than carrying them over.
 
+## Declarative build with automatic numbering
+
+For an existing single-image project with automatic upstream-revision numbering,
+use `docker_project_build` with the `extended` image. The same builder uses the
+numbered checkout and frozen plan, without changing numbering, main push,
+manual dispatch, immutable tags, recovery, or the stable Latest promotion.
+Do not opt into authored revision or release-input filtering just to migrate
+build logic; a docs-only squash merge must still publish if that is the existing
+policy.
+
+```yaml
+docker_release_classification_job: check # Optional: preserve a legacy check name.
+docker_project_release_paths: [Dockerfile, scripts/verify-image-inputs.sh]
+docker_project_build:
+  shellcheck: true
+  verify_script: scripts/verify-image-inputs.sh
+  images:
+    extended:
+      dockerfile: Dockerfile
+      platform: linux/amd64
+      check: true
+      args:
+        UPSTREAM_VERSION: { version: true }
+      smoke: [[/bin/sh, -ec, "runtime --version"]]
+  notes:
+    labels: { extended: Extended image }
+```
+
+The common pipeline checks and builds the image, runs the smoke argv entries,
+publishes and verifies the immutable tag, and renders release notes. A thin
+optional `verify_script` may assert product inputs that cannot be represented as
+a fixed Dockerfile line; it receives the exact version as its first argument and
+runs before quality builds without publication tokens. Declare it and the
+Dockerfile in `docker_project_release_paths`. It must not build or publish images.
+Once migrated, remove the former full build/publish hook from the project.
+
 ## Project hook
 
 Add .github/scripts/docker-image-project.sh. It remains project-owned. The current PR hook is used by read-only PR CI; the exact numbering commit's hook is used for release.

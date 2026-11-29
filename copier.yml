@@ -354,6 +354,60 @@ docker_release_unittest:
   when: "{{ use_gh_actions_docker_release }}"
   help: "Docker公開前にtests/のPython標準unittestを実行する（projectのPython runtime設定は不要）"
 
+docker_release_rust_locked_quality:
+  type: bool
+  default: false
+  when: "{{ use_gh_actions_docker_release and use_rust }}"
+  help: "Docker公開のRust Clippy・テストも既存のCargo.lockで検査する"
+
+docker_release_additional_smokes:
+  type: yaml
+  default: []
+  when: "{{ use_gh_actions_docker_release }}"
+  help: "公開前に標準smokeに続けて実行するコンテナ内コマンドのargv配列"
+  validator: >-
+    {% if docker_release_additional_smokes is not sequence or docker_release_additional_smokes is string or docker_release_additional_smokes is mapping %}
+    Docker release smokeはargv配列の一覧を指定してください。
+    {% else %}
+    {% for argv in docker_release_additional_smokes %}
+    {% if not argv or argv is not sequence or argv is string or argv is mapping %}
+    各smokeに空でないargv配列を指定してください。
+    {% else %}
+    {% for arg in argv %}
+    {% if arg is not string or not arg or arg | regex_search('[\x00\r\n]') %}
+    argvには空でない単行の文字列を指定してください。
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+
+docker_release_smoke_script:
+  type: str
+  default: ""
+  when: "{{ use_gh_actions_docker_release }}"
+  help: "公開前にrelease-checkイメージを検証する製品固有シェルテスト"
+  validator: >-
+    {% if docker_release_smoke_script and (not docker_release_smoke_script | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*[.]sh$') or docker_release_smoke_script | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))')) %}
+    Docker smokeテストには安全なrepository相対シェルファイルを指定してください。
+    {% endif %}
+
+docker_build_context_rules:
+  type: yaml
+  default: []
+  when: "{{ use_docker }}"
+  help: "Docker buildに必要な追加include/exclude。既定の秘密情報除外は上書きできない"
+  validator: >-
+    {% if docker_build_context_rules is not sequence or docker_build_context_rules is string or docker_build_context_rules is mapping %}
+    Docker build contextのルールは単行文字列の配列を指定してください。
+    {% else %}
+    {% for rule in docker_build_context_rules %}
+    {% if rule is not string or not rule | regex_search('^!?[A-Za-z0-9_.-][A-Za-z0-9_./*?-]*$') or rule | regex_search('(^|!|/)\.{1,2}(/|$)|(?i:(^|!|/)\.git(/|$))') %}
+    Docker build contextのルールには安全なrepository相対パターンを指定してください。
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+
 use_gh_actions_docker_quality:
   type: bool
   default: false
@@ -488,6 +542,16 @@ tauri_native_pr_targets:
   validator: >-
     {% if not tauri_native_pr_targets or (tauri_native_pr_targets | unique | list | length) != (tauri_native_pr_targets | length) %}
     Tauri のネイティブ PR 対象を一つ以上、重複なしで選択してください。
+    {% endif %}
+
+rust_release_verify_existing_script:
+  type: str
+  default: ""
+  when: "{{ use_rust and (use_gh_actions_release or use_gh_actions_docker_release) }}"
+  help: "作成済みRust配布を製品テストするPythonファイル（--target、--output、--verify-existing）"
+  validator: >-
+    {% if rust_release_verify_existing_script and (not rust_release_verify_existing_script | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*[.]py$') or rust_release_verify_existing_script | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))')) %}
+    Rust検証テストには安全なrepository相対Pythonファイルを指定してください。
     {% endif %}
 
 use_native_pr_hook:
@@ -653,6 +717,23 @@ docker_project_version_scheme:
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
 
+docker_release_classification_job:
+  type: str
+  choices: [release-classification, check]
+  default: release-classification
+  when: "{{ use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline }}"
+  help: "分類workflowの既存チェック名を維持する"
+
+docker_skip_classify:
+  type: bool
+  default: false
+  when: "{{ (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and docker_project_version_scheme == 'upstream-revision' }}"
+  help: "分類が不要なupstream-revisionで、既存どおり分類workflowを生成しない"
+  validator: >-
+    {% if docker_skip_classify and (not (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) or docker_project_version_scheme != 'upstream-revision') %}
+    分類workflowを省略できるのは、Dockerのupstream-revision方式だけです。
+    {% endif %}
+
 docker_project_revision_path:
   type: str
   default: revision
@@ -691,13 +772,13 @@ docker_project_initial_revision_zero:
 docker_project_build:
   type: yaml
   default: {}
-  when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' and docker_project_authored_revision }}"
-  help: "authored base/processのDockerfile・ビルド引数・スモークを宣言し、独自hookやmainの採番commitなしで公開する"
+  when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and (docker_project_release_layout == 'single' or docker_project_authored_revision) }}"
+  help: "自動採番の単一イメージまたはauthored base/processのDockerfile・引数・スモークを宣言する"
   validator: >-
     {% if docker_project_build is not mapping %}
     docker_project_buildはmappingを指定してください。
-    {% elif docker_project_build and (not (use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' and docker_project_authored_revision) or use_rust or use_python or use_chrome_extension or use_tauri) %}
-    docker_project_buildにはプレーンなversionファイルとauthored base/processが必要です。
+    {% elif docker_project_build and (not (use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and (docker_project_release_layout == 'single' or docker_project_authored_revision)) or use_rust or use_python or use_chrome_extension or use_tauri) %}
+    docker_project_buildにはプレーンなversionファイルを使う単一イメージかauthored base/processが必要です。
     {% endif %}
 
 docker_project_release_paths:
