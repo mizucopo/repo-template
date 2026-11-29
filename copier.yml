@@ -763,7 +763,7 @@ author_email:
 
 use_repo_template_policy:
   type: bool
-  default: false
+  default: true
   help: "Copier生成の共通設定と独自workflowの差分をPR CIで検査する"
 
 repo_template_policy_ruleset_source:
