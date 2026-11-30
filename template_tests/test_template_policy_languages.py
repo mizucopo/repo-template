@@ -2,15 +2,19 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_template_policy import CHECKER, REPO, git, record
+from test_template_policy import CHECKER, POLICY, REPO, WORKFLOW, git, record
 
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
+TAURI_QUALITY = ".github/workflows/tauri-quality-checks.yml"
+TAURI_RELEASE = ".github/workflows/tauri-build.yml"
+CHROME_RELEASE = ".github/workflows/chrome-extension-release.yml"
 
 
 class TemplateLanguagePolicyTests(unittest.TestCase):
@@ -18,6 +22,8 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.canonical = self.root / "canonical"
         git(self.root, "clone", "--quiet", "--no-local", str(REPO), str(self.canonical))
+        # Copier refreshes named refs in its mirror. CI checks out a detached commit.
+        git(self.canonical, "switch", "-c", "canonical-fixture")
         self.env = {
             **os.environ,
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
@@ -207,6 +213,156 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                     self.assertIn('"target": "ES2024"', (head / "tsconfig.json").read_text())
                 record(head, "Apply a regular Copier update")
                 self.verify(base, head)
+
+    def migrate_to_tauri(
+        self, head, *answers, revision="HEAD", release=True, codeql=True, coverage=True, native=True,
+    ):
+        arguments = [part for answer in answers for part in ("-d", answer)]
+        self.copier(
+            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", revision,
+            "-d", "use_chrome_extension=false", "-d", "use_gh_actions_chrome_extension_release=false",
+            "-d", "use_tauri=true", "-d", f"use_gh_actions_native_pr={str(native).lower()}",
+            "-d", f"use_gh_actions_tauri_build={str(release).lower()}",
+            "-d", f"use_gh_actions_codeql={str(codeql).lower()}",
+            "-d", f"vitest_coverage={str(coverage).lower()}", *arguments, cwd=head,
+        )
+        record(head, "Apply the canonical Tauri profile")
+
+    def test_chrome_to_tauri_migration_at_same_and_new_revisions(self):
+        for update_revision in (False, True):
+            with self.subTest(update_revision=update_revision):
+                base, head = self.project(
+                    f"profile-{update_revision}", "use_chrome_extension=true",
+                    "use_gh_actions_chrome_extension_release=true", "use_gh_actions_codeql=true",
+                    "vitest_coverage=true",
+                )
+                if update_revision:
+                    workflow = next((self.canonical / ".github/workflows").glob("*tauri-quality-checks*"))
+                    workflow.write_text(workflow.read_text() + "\n# Canonical revision update\n")
+                    record(self.canonical, "Revise the Tauri workflow at the source")
+                revision = git(self.canonical, "rev-parse", "HEAD").strip()
+                self.migrate_to_tauri(head, revision=revision)
+                if update_revision:
+                    self.assertIn("# Canonical revision update", (head / TAURI_QUALITY).read_text())
+                self.assertFalse((head / CHROME_RELEASE).exists())
+                self.assertNotIn("@types/chrome", (head / "package.json").read_text())
+                manifest = head / "package.json"
+                values = json.loads(manifest.read_text())
+                values["dependencies"]["example-product-dependency"] = "^1.0.0"
+                manifest.write_text(json.dumps(values))
+                record(head, "Keep an app-specific dependency in the Tauri migration")
+                self.verify(base, head)
+
+    def test_chrome_to_tauri_migration_requires_canonical_replacements(self):
+        base, head = self.project(
+            "migration", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
+            "use_gh_actions_codeql=true", "vitest_coverage=true",
+        )
+        original = git(head, "rev-parse", "HEAD").strip()
+        self.migrate_to_tauri(head, "tauri_release_commit=tag")
+        migrated = git(head, "rev-parse", "HEAD").strip()
+        for name in (
+            TAURI_QUALITY, TAURI_RELEASE, WORKFLOW, ".github/workflows/release-classification.yml",
+            "src-tauri/Cargo.toml", "tsconfig.build.json", ".github/release.json",
+        ):
+            with self.subTest(missing=name):
+                (head / name).unlink()
+                record(head, f"Omit {name}")
+                self.verify(base, head, name)
+                git(head, "reset", "--hard", migrated)
+
+        for name in (TAURI_QUALITY, TAURI_RELEASE, WORKFLOW, ".github/workflows/release-classification.yml"):
+            with self.subTest(modified=name):
+                path = head / name
+                path.write_text(path.read_text() + "\n# Downstream alteration\n")
+                record(head, f"Alter {name}")
+                self.verify(base, head, name)
+                git(head, "reset", "--hard", migrated)
+
+        for name, failure in (
+            ("tsconfig.json", "tsconfig.json:compilerOptions.moduleResolution"),
+            ("package.json", "package.json:scripts.build"),
+            (".github/release.json", ".github/release.json:version.sources"),
+            (CHROME_RELEASE, CHROME_RELEASE),
+        ):
+            with self.subTest(retained=name):
+                shutil.copyfile(base / name, head / name)
+                record(head, f"Retain the old {name} instead of applying the Tauri profile")
+                self.verify(base, head, failure)
+                git(head, "reset", "--hard", migrated)
+
+        tauri_config = head / "src-tauri/tauri.conf.json"
+        values = json.loads(tauri_config.read_text())
+        del values["build"]["frontendDist"]
+        del values["version"]
+        tauri_config.write_text(json.dumps(values))
+        record(head, "Omit the Tauri frontend build directory and version field")
+        self.verify(base, head, "src-tauri/tauri.conf.json:build.frontendDist")
+        self.verify(base, head, "src-tauri/tauri.conf.json:version")
+        git(head, "reset", "--hard", migrated)
+
+        release = head / ".github/release.json"
+        values = json.loads(release.read_text())
+        values["publication"]["tauri_tag_numbering"] = 1
+        release.write_text(json.dumps(values))
+        record(head, "Supply a number instead of a release boolean")
+        self.verify(base, head, ".github/release.json:publication.tauri_tag_numbering")
+        git(head, "reset", "--hard", migrated)
+
+        (head / POLICY).write_text(json.dumps({
+            "local_workflows": [], "local_managed_keys": ["package.json:scripts.check"],
+        }))
+        record(head, "Add a downstream exception as part of the migration")
+        self.verify(base, head, "new downstream exceptions are not allowed")
+
+        for option, failure in (
+            ("release", TAURI_RELEASE), ("codeql", "use_gh_actions_codeql"),
+            ("coverage", "vitest_coverage"),
+        ):
+            with self.subTest(disabled=option):
+                git(head, "reset", "--hard", original)
+                self.migrate_to_tauri(head, **{option: False})
+                self.verify(base, head, failure)
+
+    def test_chrome_without_distribution_can_migrate_to_tauri_without_distribution(self):
+        base, head = self.project("quality-only", "use_chrome_extension=true")
+        self.migrate_to_tauri(head, release=False, codeql=False, coverage=False)
+        self.verify(base, head)
+
+    def test_chrome_release_workflow_still_requires_tauri_distribution_if_old_answer_drifted(self):
+        base, head = self.project(
+            "release-answer-drift", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
+        )
+        answers = base / ".copier-answers.yml"
+        answers.write_text(answers.read_text().replace(
+            "use_gh_actions_chrome_extension_release: true", "use_gh_actions_chrome_extension_release: false",
+        ))
+        self.assertTrue((base / CHROME_RELEASE).exists())
+        record(base, "Change the answer while the Chrome release workflow remains active")
+        self.migrate_to_tauri(head, release=False, codeql=False, coverage=False)
+        self.verify(base, head, TAURI_RELEASE)
+
+    def test_chrome_to_tauri_migration_preserves_checks_inside_continuing_workflows(self):
+        base, head = self.project(
+            "shared-checks", "use_chrome_extension=true", "use_rust=true",
+            "rust_quality_unittest=true", "use_gh_actions_codeql=true",
+            "codeql_languages=[actions, javascript-typescript]",
+        )
+        self.migrate_to_tauri(
+            head, "rust_quality_unittest=false", "codeql_languages=[actions]",
+            native=False, release=False, coverage=False,
+        )
+        self.verify(base, head, ".copier-answers.yml:rust_quality_unittest")
+        self.verify(base, head, ".copier-answers.yml:codeql_languages")
+
+    def test_disabling_chrome_without_selecting_tauri_is_still_rejected(self):
+        base, head = self.project("disable-chrome", "use_chrome_extension=true")
+        self.copier(
+            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
+            "-d", "use_chrome_extension=false", cwd=head,
+        )
+        record(head, "Disable the Chrome profile without a replacement")
+        self.verify(base, head, ".github/workflows/chrome-extension-quality-checks.yml")
 
 
 if __name__ == "__main__":

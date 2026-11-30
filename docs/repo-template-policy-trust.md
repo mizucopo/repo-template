@@ -25,6 +25,12 @@ GitHub Free の個人公開リポジトリでも CODEOWNERS と保護ブラン�
 
 レビュアーは通常チェックの結論だけでなく、ワークフロー全体、検査コード、ポリシーと既存の例外、Copier の回答を確認します。新しい下流の例外は作らず、必要な変更は repo-template 側に加えます。管理者が対象ブランチに PR 経由・コード所有者の承認を必須化し、変更後の古い承認を無効化する手順は [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) と [保護ブランチ](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) を参照してください。実際の許可ユーザーやバイパス設定を確かめ、適切なレビューが期待できない場合は強制されていると見なしません。
 
+## Chrome 拡張から Tauri に切り替える
+
+1. Chrome 拡張のプロファイルと既存の検査を有効にしたまま、移行対応のチェッカーを含む repo-template の revision に Copier で更新します。この更新を独立した PR としてレビューし、採用先の `main` にマージします。
+2. 更新済みの `main` から移行用ブランチを作ります。`use_chrome_extension` と `use_gh_actions_chrome_extension_release` を `false`、`use_tauri` を `true` にして Copier で更新します。Chrome 拡張を配布していた場合は `use_gh_actions_tauri_build=true` が必要です。Windows・macOS のネイティブ PR 検証を追加する場合は `use_gh_actions_native_pr=true` も指定します。既に有効な任意検査は引き継ぎます。
+3. Tauri の品質・配布ワークフローと共通設定を承認済みの revision の生成結果に揃え、Chrome 拡張専用のワークフローと設定を削除します。リリース分類と Template Policy を含む共有設定は引き続き検査されます。移行 PR の検査には `main` に取り込まれたチェッカーが使われます。
+
 ## 組織で保護された必須ワークフローを使う構成例
 
 1. 採用先に通常版のポリシーを先に導入し、対象のベースブランチに検査コード、回答ファイル、ポリシーが揃っていることをレビューします。
