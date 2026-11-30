@@ -36,7 +36,12 @@ def print_attempt(repo, run_id, attempt):
     print(f"Created {created}. Total through last job: {format_seconds(seconds(created, completed))}.\n")
     print("| Job | Result | From attempt creation to start | From dependency completion to start | Execution | Longest steps |")
     print("| --- | --- | ---: | ---: | ---: | --- |")
-    fixture = jobs.get("rust-release-fixture") or jobs.get("template-quality-checks")
+    fixture = jobs.get("rust-release-fixture")
+    original_main = jobs.get("template-quality-checks")
+    if fixture is None and original_main and any(
+        step["name"] == "Export generated Rust distribution fixture" for step in original_main["steps"]
+    ):
+        fixture = original_main
     for name, job in jobs.items():
         # The API can populate started_at on a queued job before it has a runner.
         started = job["started_at"] if job.get("runner_name") else None
