@@ -33,7 +33,7 @@ SemVer の core を増やす場合、その core の prerelease も明示でき�
 
 Git tag、draft を含む Release、設定した image tag の未使用を確認する。衝突は次の番号へ進むが、認証・通信・照会の失敗を未作成と扱わない。latest は衝突対象にしない。version/manifest と既存 lockfile の version 項目だけを更新する。{% if use_rust and use_tauri and use_gh_actions_tauri_build %}
 
-Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI がルート crate をパス依存として使う場合は、`src-tauri/Cargo.lock` にあるそのバージョンも更新する。配布する ZIP には GUI を収録する。{% endif %}
+Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI からルート crate を参照するには、依存関係を `path = ".."` で指定すると次の採番にも追随できる。採番時には `src-tauri/Cargo.lock` 内のルート crate のバージョンも更新する。配布する ZIP には GUI を収録する。{% endif %}
 
 採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID を trailer に記録する。main とタグを一度に push する。競合したら最新 main のマージ済み PR を選び直し、最大三回まで再計算する。保護設定や認証の拒否では停止する。
 

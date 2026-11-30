@@ -35,7 +35,9 @@
       {
         "path": "src-tauri/Cargo.lock",
         "format": "toml-lock",
-        "package": {{ tauri_package_name | tojson }},
+{% if use_rust and use_gh_actions_tauri_build %}        "package_manifest": "src-tauri/Cargo.toml",
+{% else %}        "package": {{ tauri_package_name | tojson }},
+{% endif %}
         "optional": true
       }{% if use_rust and use_gh_actions_tauri_build %},
       {
