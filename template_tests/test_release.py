@@ -281,12 +281,13 @@ class NumberMainTest(unittest.TestCase):
             self.git.blob(third["release_sha"], "src-tauri/Cargo.lock").decode(),
         )
 
-    def test_release_can_add_a_version_source_after_the_first_numbering(self):
+    def test_release_can_opt_in_to_adding_a_version_source_after_numbering(self):
         self.merge_pr(1)
         self.assertEqual(m.prepare(self.git, self.gh, "101")["release_tag"], "0.1.1")
         self.sync()
 
         policy = json.loads((self.root / m.POLICY).read_text())
+        policy["version"]["use_recorded_version_sources"] = True
         policy["version"]["sources"].append(
             {"path": "Cargo.toml", "format": "toml", "key": ["package", "version"]}
         )

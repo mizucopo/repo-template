@@ -1319,7 +1319,7 @@ def prepare(git, gh, run_id, control_commit=None):
             level, last = candidate["level"], candidate["last"]
             baseline = candidate["baseline"]
             baseline_policy = policy
-            if last:
+            if last and policy["version"].get("use_recorded_version_sources") is True:
                 recorded_policy = policy_at(git, baseline)
                 if recorded_policy["version"]["scheme"] == policy["version"]["scheme"]:
                     baseline_policy = recorded_policy

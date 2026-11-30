@@ -7,6 +7,8 @@
 {
   "version": {
     "scheme": {{ ('upstream-revision' if docker_upstream else ('chrome' if use_chrome_extension else 'semver')) | tojson }},
+{% if use_rust and use_tauri and use_gh_actions_tauri_build %}    "use_recorded_version_sources": true,
+{% endif %}
 {% if docker_upstream %}    "revision_path": {{ docker_project_revision_path | tojson }},
 {% endif %}{% if docker_authored %}    "revision_policy": "authored",
 {% elif docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
