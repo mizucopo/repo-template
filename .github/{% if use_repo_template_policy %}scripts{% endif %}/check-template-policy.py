@@ -85,6 +85,31 @@ SOURCES = {
 # Vitest settings are rendered from validated Node profile answers.
 EXACT.add("vitest.config.ts")
 
+CHROME_QUALITY = ".github/workflows/chrome-extension-quality-checks.yml"
+CHROME_RELEASE = ".github/workflows/chrome-extension-release.yml"
+CHROME_WORKFLOWS = {CHROME_QUALITY, CHROME_RELEASE}
+TAURI_QUALITY = ".github/workflows/tauri-quality-checks.yml"
+TAURI_RELEASE = ".github/workflows/tauri-build.yml"
+RELEASE_CONFIG = ".github/release.json"
+CHROME_ONLY_KEYS = {
+    TS_BUILD: {("compilerOptions", key) for key in TS_BUILD_OPTIONS},
+    "package.json": {("devDependencies", "@types/chrome")},
+}
+TAURI_CONFIGS = {TS_ROOT, TS_BUILD, "package.json", "rust-toolchain.toml", "src-tauri/Cargo.toml"}
+TAURI_PACKAGE_KEYS = (
+    ("scripts", "build"), ("scripts", "tauri"),
+    ("dependencies", "@tauri-apps/api"), ("devDependencies", "@tauri-apps/cli"),
+)
+TAURI_RELEASE_KEYS = (
+    ("version", "scheme"), ("version", "sources"), ("version", "locks"),
+    ("version", "use_recorded_version_sources"),
+    ("publication", "github_release"), ("publication", "tauri_tag_numbering"),
+)
+OPTIONAL_CHECKS = (
+    "use_gh_actions_bandit", "use_gh_actions_cargo_audit", "use_gh_actions_codeql",
+    "use_gh_actions_docker_quality", "use_gh_actions_native_pr", "vitest_coverage",
+)
+
 
 def git_result(repo, *parts, check=True):
     executable = shutil.which("git")
@@ -288,10 +313,23 @@ def managed_values(name, key, configs):
     return [value if value is MISSING else (type(value), value) for value in values]
 
 
-def differences(base, head, old, new, migration, rules):
+def differences(base, head, old, new, migration, rules, chrome_to_tauri=False):
     local_workflows, local_keys = rules
     failures = []
-    for name in sorted(set(base.files) | set(head.files) | old.files | new.files | EXACT):
+    replacements = set()
+    configs_to_check = CONFIG
+    if chrome_to_tauri:
+        configs_to_check = CONFIG | {"package.json": CONFIG["package.json"] + TAURI_PACKAGE_KEYS}
+        replacements.add(TAURI_QUALITY)
+        if CHROME_RELEASE in old.files or TAURI_RELEASE in new.files:
+            replacements.add(TAURI_RELEASE)
+            if TAURI_RELEASE in new.files:
+                configs_to_check[RELEASE_CONFIG] = TAURI_RELEASE_KEYS
+        # Vite and Tauri settings allow product-specific additions.
+        failures.extend(name for name in ("vite.config.ts", "src-tauri/tauri.conf.json")
+                        if head.read(name) is None)
+
+    for name in sorted(set(base.files) | set(head.files) | old.files | new.files | EXACT | replacements):
         is_workflow = (name.startswith(".github/workflows/") and
                        name.lower().endswith((".yml", ".yaml")))
         is_generated_script = name.startswith(".github/scripts/") and (
@@ -300,7 +338,13 @@ def differences(base, head, old, new, migration, rules):
         if not is_workflow and not is_generated_script and name not in EXACT:
             continue
         before, after = base.read(name), head.read(name)
-        if before == after:
+        if name in replacements:
+            expected = new.read(name)
+            if expected is None or after != expected:
+                failures.append(name)
+            continue
+        chrome_only = chrome_to_tauri and name in CHROME_WORKFLOWS and name in old.files
+        if before == after and not chrome_only:
             continue
         if is_workflow and not WORKFLOW_PATH.fullmatch(name) and after is not None:
             failures.append(repr(name))
@@ -308,7 +352,8 @@ def differences(base, head, old, new, migration, rules):
         expected, expected_before = new.read(name), old.read(name)
         if name in {WORKFLOW, CHECKER} and after is None:
             failures.append(name)
-        elif expected_before is not None and expected is None and migration.read(name) is not None:
+        elif (expected_before is not None and expected is None and not chrome_only
+              and migration.read(name) is not None):
             failures.append(name)
         elif expected is not None or expected_before is not None:
             if after != expected:
@@ -317,11 +362,15 @@ def differences(base, head, old, new, migration, rules):
             name == DEPENDABOT or name not in EXACT
         ):
             failures.append(name)
-    for name, keys in CONFIG.items():
+    for name, keys in configs_to_check.items():
         before, after = base.read(name), head.read(name)
-        if before == after:
+        replacement = chrome_to_tauri and (name in TAURI_CONFIGS or name == RELEASE_CONFIG)
+        if before == after and not replacement:
             continue
         expected_before, expected = old.read(name), new.read(name)
+        if replacement and (expected is None or after is None):
+            failures.append(name)
+            continue
         if expected_before is None and expected is None:
             continue
         configs = [parsed(name, raw) for raw in (
@@ -340,7 +389,13 @@ def differences(base, head, old, new, migration, rules):
             else:
                 values = managed_values(name, key, configs)
             before_value, after_value, old_value, expected_value, migration_value = values
-            if before_value == after_value:
+            # A profile switch must apply its canonical settings even where
+            # the PR left the old product file or key untouched.
+            chrome_only = chrome_to_tauri and key in CHROME_ONLY_KEYS.get(name, ())
+            profile_change = replacement and (
+                expected_value != migration_value or (chrome_only and old_value != expected_value)
+            )
+            if before_value == after_value and not profile_change:
                 continue
             optional_python = (
                 name == "pyproject.toml" and expected is not None and key in PYTHON_OPTIONAL_KEYS
@@ -349,7 +404,7 @@ def differences(base, head, old, new, migration, rules):
                 continue
             disabled = (not optional_python and old_value is not MISSING and
                         expected_value is MISSING and migration_value is not MISSING)
-            if disabled or after_value != expected_value:
+            if (disabled and not chrome_only) or after_value != expected_value:
                 failures.append(label)
     return failures
 
@@ -366,6 +421,12 @@ def check(base_path, head_path, canonical, head_commit=None):
                          "\n- ".join(added_exceptions))
     before, old_values = answers(base)
     after, new_values = answers(head)
+    chrome_to_tauri = (
+        old_values.get("use_chrome_extension") is True
+        and old_values.get("use_tauri", False) is False
+        and new_values.get("use_chrome_extension", False) is False
+        and new_values.get("use_tauri") is True
+    )
     old_sha, new_sha = sha_at(canonical, before), sha_at(canonical, after)
     ancestor(canonical, old_sha, new_sha)
     ancestor(canonical, new_sha, "HEAD")
@@ -378,7 +439,14 @@ def check(base_path, head_path, canonical, head_commit=None):
         migration = old if old_sha == new_sha else (
             new if old_values == new_values else render(canonical, new_sha, old_values, root / "migration")
         )
-        failures = differences(base, head, old, new, migration, rules)
+        failures = differences(base, head, old, new, migration, rules, chrome_to_tauri)
+        if chrome_to_tauri:
+            if CHROME_RELEASE in new.files:
+                failures.append(CHROME_RELEASE)
+            failures.extend(
+                f".copier-answers.yml:{option}" for option in OPTIONAL_CHECKS
+                if old_values.get(option) is True and new_values.get(option) is not True
+            )
     if failures:
         raise ValueError("unapproved local changes; update repo-template first:\n- " +
                          "\n- ".join(failures))
