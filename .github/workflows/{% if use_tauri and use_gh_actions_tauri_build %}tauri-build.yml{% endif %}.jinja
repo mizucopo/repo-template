@@ -66,8 +66,7 @@ jobs:
       version: {{ '${{ needs.prepare.outputs.version }}' }}
       release_tag: {{ '${{ needs.prepare.outputs.release_tag }}' }}
       tag_exists: {{ '${{ steps.release-state.outputs.tag_exists }}' }}
-    steps:
-{{ checkout_numbered_release() }}
+    steps:{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Prepare release asset names
         id: metadata
@@ -132,8 +131,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    steps:
-{{ checkout_numbered_release(read_only=true) }}
+    steps:{{ checkout_numbered_release(read_only=true) }}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
@@ -190,8 +188,7 @@ jobs:
       RUST_TARGET: {{ '${{ matrix.target }}' }}
       ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
       ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
-    steps:
-{{ checkout_numbered_release(read_only=true) }}
+    steps:{{ checkout_numbered_release(read_only=true) }}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
@@ -341,8 +338,7 @@ jobs:
     needs: [preflight, quality, build]
     if: {{ "${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
     runs-on: ubuntu-latest
-    steps:
-{{ checkout_numbered_release() }}
+    steps:{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Download distribution ZIPs
         if: needs.preflight.outputs.needs_build == 'true'
@@ -481,8 +477,7 @@ jobs:
     # Completed assets skip quality/build on a full rerun.
     if: {{ "${{ !cancelled() && needs.preflight.result == 'success' && needs.publish.result == 'success' && needs.preflight.outputs.is_prerelease == 'false' }}" }}
     runs-on: ubuntu-latest
-    steps:
-{{ checkout_numbered_release() }}
+    steps:{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Read latest release
         id: latest-state
