@@ -79,8 +79,8 @@ class HomebrewNotificationTest(unittest.TestCase):
         expected_permissions = {
             "prepare": {"contents": "write", "pull-requests": "read"},
             "preflight": {"contents": "write", "pull-requests": "read"},
-            "quality": workflow["permissions"],
-            "build": workflow["permissions"],
+            "quality": {"contents": "read"},
+            "build": {"contents": "read"},
             "publish": {"contents": "write"},
             "promote-latest": {"contents": "write"},
             "notify-homebrew": {},

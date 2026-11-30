@@ -2038,7 +2038,9 @@ def main():
     args = parser.parse_args()
     git = Git(args.root)
     if args.action == "checkout-numbered":
-        require(os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main")
+        require(
+            os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main"
+        )
         checkout_numbered(git, os.environ["RELEASE_SHA"], os.environ["GITHUB_RUN_ID"])
         return
     gh = GitHub()
