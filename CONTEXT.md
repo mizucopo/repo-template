@@ -20,7 +20,7 @@
 
 **Version source**: Declared project data used for numbering and release metadata.
 
-**Numbering commit**: A commit on main updating only declared version/lockfile fields. Its parent is the collected source, and its trailers identify the source, run, tag, version and PRs.
+**Numbering commit**: A commit updating only declared version and lockfile fields. Its parent is the collected source on main, and its trailers identify the source, run, tag, version and PRs.
 
 **Completed Docker image ownership receipt**: A Release body record binding its numbering SHA and immutable image declarations to registry digests. Serialized cleanup retains and reads back this evidence only after publication and required Latest promotion succeed, then removes exact ownership refs with SHA leases. A missing ref can be restored only after that receipt matches the complete plan and live digests.
 
@@ -34,7 +34,7 @@
 
 Generated CONTRIBUTING.md is the sole prose authority for scheme-specific publication policy, release-classification criteria, label/no-publication policy and maintainer labeling for contributors without label permissions. Human PR instructions, AGENTS.md and release documentation point to it. Ordinary read-only test/lint CI still runs before squash merge. Actions verifies the latest PR merged on main to deterministically number and publish current main without AI. SemVer and Chrome use that PR's classification. Upstream-revision publishes current main whenever a new squash-merged PR is available, including documentation-only changes, without classification labels or a release_paths diff filter, and preserves the upstream version with revision numbering. Earlier unpublished PR classifications are neither aggregated nor required. Main ancestry and the PR's merge event determine the selected PR, not its creation time; unmerged PRs and numbering commits are excluded. Without a new merged PR, no new number is allocated.
 
-The standard GITHUB_TOKEN atomically pushes a numbering commit and its annotated tag. Every subsequent job checks out that commit and builds, validates and publishes in the same run. A run ID identifies the same commit on rerun. Remote state is checked after uncertain push results, and old runs cannot roll back latest.
+The standard GITHUB_TOKEN atomically pushes a numbering commit and its annotated tag. The optional Tauri tag mode stores the numbering commit under its annotated tag and preserves the source on the first-parent history of main. Subsequent jobs check out the numbering commit and build, validate, and publish in the same run. A run ID identifies the same commit on rerun. Remote state is checked after uncertain push results, and old runs cannot roll back latest.
 
 CI definitions are accepted through ordinary PR review. No separate CI admission, App controller, candidate sandbox, signed publication plan or bootstrap protocol is generated. Project publication credentials are scoped to the jobs that need them; PR CI receives read-only permissions and no secrets.
 

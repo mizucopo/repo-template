@@ -3010,6 +3010,19 @@ except m.PreparationError as exc:
                 elif not answers:
                     self.assertNotIn("use_gh_actions_tauri_build:", saved_answers)
 
+    def test_tauri_tag_numbering_keeps_the_shared_distribution_workflow(self) -> None:
+        answers = ("use_rust=true", "use_tauri=true", "use_gh_actions_tauri_build=true")
+        default, main = self.copy_template(*answers)
+        tagged, tag = self.copy_template(*answers, "tauri_release_commit=tag")
+        self.assertEqual(default.returncode, 0, default.stdout)
+        self.assertEqual(tagged.returncode, 0, tagged.stdout)
+        main_policy = json.loads((main / ".github/release.json").read_text())
+        tag_policy = json.loads((tag / ".github/release.json").read_text())
+        self.assertTrue(tag_policy["publication"].pop("tauri_tag_numbering"))
+        self.assertEqual(main_policy, tag_policy)
+        workflow = ".github/workflows/tauri-build.yml"
+        self.assertEqual((main / workflow).read_bytes(), (tag / workflow).read_bytes())
+
     def test_tauri_build_releases_three_zips_after_main_merge(self) -> None:
         result, destination = self.copy_template(
             "use_tauri=true",

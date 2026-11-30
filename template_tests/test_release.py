@@ -206,6 +206,144 @@ class NumberMainTest(unittest.TestCase):
         command(self.root, "fetch", "origin", "main", "--tags")
         command(self.root, "reset", "--hard", "FETCH_HEAD")
 
+    def enable_tauri_tag_numbering(self):
+        policy = json.loads((self.root / m.POLICY).read_text())
+        policy["publication"]["tauri_tag_numbering"] = True
+        (self.root / m.POLICY).write_text(json.dumps(policy))
+        self.commit("enable Tauri tag numbering")
+
+    def test_tauri_tag_numbering_preserves_main_and_tracks_consecutive_releases(self):
+        self.enable_tauri_tag_numbering()
+        unclassified = self.merge_pr(1)
+        self.gh.prs[unclassified]["labels"] = []
+        self.assertEqual(m.prepare(self.git, self.gh, "101"), {"publish": "false"})
+        original = self.git.command
+
+        def reject_numbering_push_to_main(*args, **kwargs):
+            if args[:2] == ("push", "--atomic") and any(
+                item.endswith(":refs/heads/main") for item in args[2:]
+            ):
+                raise m.PreparationError("pull request required")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(
+            self.git, "command", side_effect=reject_numbering_push_to_main
+        ):
+            releases = []
+            for number, version in [(2, "0.1.1"), (3, "0.1.2")]:
+                source = self.merge_pr(number)
+                result = m.prepare(self.git, self.gh, str(100 + number))
+                self.assertEqual(result["release_tag"], version)
+                self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+                self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
+                self.assertEqual(command(self.remote, "show", f"{version}:version"), version)
+                self.assertEqual(command(self.remote, "rev-parse", f"{version}^"), source)
+                releases.append(result)
+
+            self.assertEqual(m.prepare(self.git, self.gh, "102"), releases[0])
+            self.assertEqual(m.prepare(self.git, self.gh, "104"), {"publish": "false"})
+            self.gh.releases = [
+                {"tag_name": result["release_tag"], "draft": False}
+                for result in releases
+            ]
+            self.assertFalse(m.latest(self.git, self.gh, releases[0]["release_sha"]))
+            self.assertTrue(m.latest(self.git, self.gh, releases[1]["release_sha"]))
+            self.gh.releases[1]["draft"] = True
+            self.assertTrue(m.latest(self.git, self.gh, releases[0]["release_sha"]))
+
+    def test_tauri_tag_numbering_migrates_and_honors_a_committed_version(self):
+        self.merge_pr(1)
+        self.assertEqual(m.prepare(self.git, self.gh, "101")["version"], "0.1.1")
+        self.sync()
+        self.enable_tauri_tag_numbering()
+        self.merge_pr(2)
+        self.assertEqual(m.prepare(self.git, self.gh, "102")["version"], "0.1.2")
+        (self.root / "version").write_text("0.2.1\n")
+        self.merge_pr(3, "minor")
+        self.assertEqual(m.prepare(self.git, self.gh, "103")["version"], "0.2.1")
+        self.merge_pr(4)
+        self.assertEqual(m.prepare(self.git, self.gh, "104")["version"], "0.2.2")
+
+    def test_tauri_tag_numbering_recovers_a_successful_push_with_no_response(self):
+        self.enable_tauri_tag_numbering()
+        source = self.merge_pr(1)
+        original = self.git.command
+        pushes = []
+
+        def lose_response(*args, **kwargs):
+            reply = original(*args, **kwargs)
+            if args[:2] == ("push", "--atomic"):
+                pushes.append(args)
+                raise m.PreparationError("response lost")
+            return reply
+
+        with mock.patch.object(self.git, "command", side_effect=lose_response):
+            result = m.prepare(self.git, self.gh, "201")
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), result["release_sha"])
+        self.assertEqual(m.prepare(self.git, self.gh, "201"), result)
+
+    def test_tauri_tag_numbering_rejects_an_unreachable_source(self):
+        self.enable_tauri_tag_numbering()
+        source = self.merge_pr(1)
+        self.assertEqual(m.prepare(self.git, self.gh, "201")["version"], "0.1.1")
+        command(self.remote, "update-ref", "refs/heads/main", source + "^")
+        with self.assertRaisesRegex(m.PreparationError, "commits on main"):
+            m.prepare(self.git, self.gh, "202")
+
+    def test_tauri_tag_numbering_does_not_number_a_source_twice(self):
+        self.enable_tauri_tag_numbering()
+        source = self.merge_pr(1)
+        original = self.git.command
+        other = m.Git(self.root)
+        competing = {}
+
+        def concurrent_push(*args, **kwargs):
+            if args[:2] == ("push", "--atomic") and not competing:
+                competing.update(m.prepare(other, self.gh, "201"))
+            return original(*args, **kwargs)
+
+        with mock.patch.object(self.git, "command", side_effect=concurrent_push):
+            self.assertEqual(m.prepare(self.git, self.gh, "202"), {"publish": "false"})
+        self.assertEqual(competing["release_tag"], "0.1.1")
+        self.assertEqual(command(self.remote, "tag"), "0.1.1")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+
+    def test_tauri_tag_history_ignores_an_unrelated_annotated_tag(self):
+        self.enable_tauri_tag_numbering()
+        self.merge_pr(1)
+        first = m.prepare(self.git, self.gh, "201")
+        unrelated = "preview\u2028notes"
+        command(self.root, "tag", "-a", unrelated, "-m", "Notes\u2028continued")
+        command(self.root, "push", "origin", f"refs/tags/{unrelated}")
+        self.assertEqual(m.prepare(self.git, self.gh, "201"), first)
+
+    def test_tauri_tag_numbering_checks_non_version_manifest_fields(self):
+        self.enable_tauri_tag_numbering()
+        policy_path = self.root / m.POLICY
+        policy = json.loads(policy_path.read_text())
+        policy["version"]["sources"] = [
+            {"path": "package.json", "format": "json", "key": ["version"]}
+        ]
+        policy_path.write_text(json.dumps(policy))
+        original = {"name": "desktop", "version": "0.1.0"}
+        (self.root / "package.json").write_text(json.dumps(original))
+        source = self.merge_pr(1)
+        after = {"name": "different", "version": "0.1.1"}
+        tree = self.git.patch_tree(source, {"package.json": json.dumps(after).encode()})
+        commit = self.git.commit(
+            tree,
+            source,
+            "chore(release): 0.1.1\n\nRepo-Template-Release: 1\n"
+            f"Release-Source: {source}\nRelease-Run: 201\n"
+            "Release-Tag: 0.1.1\nRelease-Version: 0.1.1\nRelease-PRs: 1\n",
+        )
+        tag = self.git.tag_object(commit, "0.1.1", tag_numbering=True)
+        self.git.command("push", "origin", f"{tag}:refs/tags/0.1.1")
+        with self.assertRaisesRegex(m.PreparationError, "beyond generated version"):
+            m.prepare(self.git, self.gh, "201")
+
     def test_tauri_and_root_rust_share_numbering(self):
         helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(helper.doCleanups)
