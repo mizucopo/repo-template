@@ -35,7 +35,20 @@
         "format": "toml-lock",
         "package": {{ tauri_package_name | tojson }},
         "optional": true
-      }{% endif %}
+      }{% if use_rust and use_gh_actions_tauri_build %},
+      {
+        "path": "Cargo.lock",
+        "format": "toml-lock",
+        "package_manifest": "Cargo.toml",
+        "optional": true
+      },
+      {
+        "path": "src-tauri/Cargo.lock",
+        "format": "toml-lock",
+        "package_manifest": "Cargo.toml",
+        "optional": true,
+        "optional_package": true
+      }{% endif %}{% endif %}
 {% elif use_python %}      { "path": "uv.lock", "format": "toml-lock", "package": {{ (project_name | lower | replace("_", "-")) | tojson }}, "optional": true }
 {% elif use_rust %}      { "path": "Cargo.lock", "format": "toml-lock", "package": {{ project_name | tojson }}, "optional": true }
 {% endif %}    ]{% else %}[]{% endif %}

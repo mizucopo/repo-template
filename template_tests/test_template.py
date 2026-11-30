@@ -3996,10 +3996,23 @@ except m.PreparationError as exc:
         self.assertTrue((project / "src-tauri/Cargo.toml").is_file())
         self.assertTrue((project / ".github/workflows/tauri-quality-checks.yml").is_file())
 
+        workflows = project / ".github/workflows"
+        gui_gate = (workflows / "tauri-quality-checks.yml").read_bytes()
+        self.commit_repository(project, "existing CLI and GUI")
+        result = self.update_versioned_project(project, "use_gh_actions_tauri_build=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(rust_source.read_text(), original_source)
+        self.assertEqual(rust_workflow.read_bytes(), original_workflow)
+        self.assertEqual((workflows / "tauri-quality-checks.yml").read_bytes(), gui_gate)
+        release = yaml.safe_load((workflows / "tauri-build.yml").read_text())
+        self.assertEqual(
+            [target["platform"] for target in release["jobs"]["build"]["strategy"]["matrix"]["include"]],
+            ["windows-x64", "windows-arm64", "macos-arm64"],
+        )
+
     def test_tauri_with_root_rust_rejects_unsupported_workflows(self) -> None:
         options = (
             ("use_gh_actions_release",),
-            ("use_gh_actions_tauri_build",),
             ("use_gh_actions_docker_release", "use_docker=true"),
             ("use_gh_actions_docker_project_pipeline", "use_docker=true"),
             ("use_gh_actions_native_pr",),

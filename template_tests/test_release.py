@@ -206,6 +206,97 @@ class NumberMainTest(unittest.TestCase):
         command(self.root, "fetch", "origin", "main", "--tags")
         command(self.root, "reset", "--hard", "FETCH_HEAD")
 
+    def test_tauri_and_root_rust_share_numbering(self):
+        helper = test_template.TemplateTest(methodName="runTest")
+        self.addCleanup(helper.doCleanups)
+        result, project = helper.copy_template(
+            "use_tauri=true", "use_rust=true", "use_gh_actions_tauri_build=true",
+            "tauri_package_name=desktop-fixture",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        policy = json.loads((project / m.POLICY).read_text())
+        (self.root / m.POLICY).write_text(json.dumps(policy))
+        for source in policy["version"]["sources"]:
+            path = source["path"]
+            destination = self.root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((project / path).read_bytes())
+        root_package = '[[package]]\nname = "cli-fixture"\nversion = "0.1.0"\n'
+        (self.root / "Cargo.toml").write_text(
+            '[package]\nname = "cli-fixture"\nversion = "0.1.0"\n'
+        )
+        (self.root / "Cargo.lock").write_text("version = 4\n\n" + root_package)
+        desktop_package = '[[package]]\nname = "desktop-fixture"\nversion = "0.1.0"\n'
+        registry_package = (
+            root_package + 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        )
+        gui_lock = self.root / "src-tauri/Cargo.lock"
+        gui_lock.write_text("version = 4\n\n" + registry_package + "\n" + desktop_package)
+        self.commit("enable Tauri releases")
+
+        skipped = self.merge_pr(1)
+        self.gh.prs[skipped]["labels"] = []
+        self.assertEqual(m.prepare(self.git, self.gh, "101"), {"publish": "false"})
+        self.assertEqual(command(self.remote, "tag"), "")
+
+        self.merge_pr(2)
+        first = m.prepare(self.git, self.gh, "102")
+        self.assertEqual(first["release_tag"], "0.1.1")
+        self.assertEqual(m.read_version(self.git, first["release_sha"], policy), "0.1.1")
+        self.assertEqual(
+            self.git.blob(first["release_sha"], "src-tauri/Cargo.lock").decode(),
+            "version = 4\n\n" + registry_package + "\n" + desktop_package.replace("0.1.0", "0.1.1"),
+        )
+        self.sync()
+        local = root_package.replace("0.1.0", "0.1.1")
+        registry = registry_package.replace("0.1.0", "0.1.2")
+        desktop = desktop_package.replace("0.1.0", "0.1.1")
+        gui_lock.write_text(
+            "version = 4\n\n" + local + "\n" + registry + "\n" + desktop
+            + 'dependencies = [\n "cli-fixture 0.1.1",\n "cli-fixture 0.1.2",\n]\n'
+        )
+        self.merge_pr(3)
+        second = m.prepare(self.git, self.gh, "103")
+        commit = second["release_sha"]
+        self.assertEqual(second["release_tag"], "0.1.2")
+        self.assertEqual(command(self.remote, "rev-parse", "0.1.2^{}"), commit)
+        self.assertEqual(m.read_version(self.git, commit, policy), "0.1.2")
+        self.assertEqual(
+            self.git.blob(commit, "Cargo.lock").decode(),
+            "version = 4\n\n" + root_package.replace("0.1.0", "0.1.2"),
+        )
+        self.assertEqual(
+            self.git.blob(commit, "src-tauri/Cargo.lock").decode(),
+            "version = 4\n\n" + local.replace("0.1.1", "0.1.2") + "\n" + registry
+            + "\n" + desktop.replace("0.1.1", "0.1.2")
+            + 'dependencies = [\n "cli-fixture 0.1.2",\n'
+            + ' "cli-fixture 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",\n]\n',
+        )
+        self.sync()
+        self.merge_pr(4)
+        third = m.prepare(self.git, self.gh, "104")
+        self.assertEqual(third["release_tag"], "0.1.3")
+        self.assertIn(
+            'dependencies = [\n "cli-fixture 0.1.3",\n "cli-fixture 0.1.2",\n]',
+            self.git.blob(third["release_sha"], "src-tauri/Cargo.lock").decode(),
+        )
+
+    def test_release_can_add_a_version_source_after_the_first_numbering(self):
+        self.merge_pr(1)
+        self.assertEqual(m.prepare(self.git, self.gh, "101")["release_tag"], "0.1.1")
+        self.sync()
+
+        policy = json.loads((self.root / m.POLICY).read_text())
+        policy["version"]["sources"].append(
+            {"path": "Cargo.toml", "format": "toml", "key": ["package", "version"]}
+        )
+        (self.root / m.POLICY).write_text(json.dumps(policy))
+        (self.root / "Cargo.toml").write_text('[package]\nversion = "0.1.1"\n')
+        self.merge_pr(2)
+        result = m.prepare(self.git, self.gh, "102")
+        self.assertEqual(result["release_tag"], "0.1.2")
+        self.assertEqual(m.read_version(self.git, result["release_sha"], policy), "0.1.2")
+
     def replay_merge_history(self, name, introduce_policy=False):
         fixture = json.loads(
             (ROOT / "template_tests/fixtures/github_merge_histories.json").read_text()

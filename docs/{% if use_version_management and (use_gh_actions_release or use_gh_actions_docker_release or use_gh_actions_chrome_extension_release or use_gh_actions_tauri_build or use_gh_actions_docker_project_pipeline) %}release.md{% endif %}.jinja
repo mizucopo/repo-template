@@ -31,7 +31,9 @@ PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → �
 
 SemVer の core を増やす場合、その core の prerelease も明示できる。例えば 0.2.3 から patch は 0.2.4-rc.1、minor は 0.3.0-rc.1、major は 1.0.0-rc.1 を開始できる。既存 prerelease の patch は次の番号以上を必要とし、同じ番号や前の番号への巻き戻しは拒否する。
 
-Git tag、draft を含む Release、設定した image tag の未使用を確認する。衝突は次の番号へ進むが、認証・通信・照会の失敗を未作成と扱わない。latest は衝突対象にしない。version/manifest と既存 lockfile の version 項目だけを更新する。
+Git tag、draft を含む Release、設定した image tag の未使用を確認する。衝突は次の番号へ進むが、認証・通信・照会の失敗を未作成と扱わない。latest は衝突対象にしない。version/manifest と既存 lockfile の version 項目だけを更新する。{% if use_rust and use_tauri and use_gh_actions_tauri_build %}
+
+Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI がルート crate をパス依存として使う場合は、`src-tauri/Cargo.lock` にあるそのバージョンも更新する。配布する ZIP には GUI を収録する。{% endif %}
 
 採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID を trailer に記録する。main とタグを一度に push する。競合したら最新 main のマージ済み PR を選び直し、最大三回まで再計算する。保護設定や認証の拒否では停止する。
 
