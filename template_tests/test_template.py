@@ -4197,7 +4197,7 @@ except m.PreparationError as exc:
         self.assertIn("    runs-on: macos-latest", workflow)
         self.assertIn("enable-cache: false", workflow)
         self.assertIn("copier==9.17.1", workflow)
-        self.assertIn("python -m unittest discover -s template_tests", workflow)
+        self.assertIn("python -m template_tests.run_template_tests --jobs 3", workflow)
 
         result, destination = self.copy_template("use_python=false")
         self.assertEqual(result.returncode, 0, result.stdout)

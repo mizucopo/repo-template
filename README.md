@@ -99,6 +99,16 @@ python3 -m unittest discover -s template_tests -p 'test_*.py'
 
 CI は Copier 9.17.1、固定版のactionlint・Bandit・cargo-auditを使い、生成・更新・実行動作を検証します。scannerの回帰検証には公開fixtureだけを使い、実サービス・実認証情報を使いません。Actions の参照は full commit SHA に固定します。
 
+Actions の実行サマリーにはテストファイルごとの結果・所要時間・Copier などのコマンド時間と、`cargo-audit` バイナリのキャッシュヒットを表示します。ローカルで同じタイミング計測を行うには `python3 -m template_tests.run_template_tests --jobs 3` を使います。`--jobs 1` で直列実行と比較できます。
+
+GitHub CLI からは、実行 ID と試行番号を明示して初回と再実行を比較できます。
+
+```sh
+python3 template_tests/actions_timing.py 46374741783/1 46374741783/2
+```
+
+レポートは各試行の作成時刻から最終ジョブ完了までの時間、各ジョブの開始までの時間、依存ジョブ完了から Rust 起動検証開始までの時間、ジョブと主要ステップの実時間を表示します。ワークフロー全体を再実行すると、同じ範囲を比較できます。コールド・ウォームは実行サマリーのキャッシュヒットで確認できます。
+
 生成ワークフローの外部 Action は [`_action_pins.yml.jinja`](_action_pins.yml.jinja) から、公式タグに対応する完全 SHA とバージョン注記を出力します。採用先の Dependabot などが先に更新した場合、公式タグと互換性を確認し、上流の pin を先に更新してください。採用先のより新しい pin を機械的に戻したり、Dependabot を一律に無効化したりしません。テンプレート自身の CI は Jinja を使わないため直接 SHA を書き、同じ pin であることをテストします。
 
 正式版の actionlint が `concurrency.queue` を解釈できるようになるまでは、queue 対応の [上流 PR #654](https://github.com/rhysd/actionlint/pull/654) の固定 commit を使用します。Git と Go 1.25 以降を用意し、リポジトリのルートで次を実行します。ダウンロードとビルドが成功した場合にだけローカルのバイナリを更新し、グローバルの actionlint は変更しません。
