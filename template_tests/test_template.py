@@ -3958,6 +3958,9 @@ except m.PreparationError as exc:
         self.assertIn("run: npm run check", tauri_gate)
         scripts = json.loads((destination / "package.json").read_text())["scripts"]
         self.assertIn("--manifest-path src-tauri/Cargo.toml", scripts["cargo:test"])
+        rust_guidance = (destination / ".codex/languages/rust.md").read_text()
+        self.assertIn("cargo test --all-targets --all-features", rust_guidance)
+        self.assertIn("src-tauri/Cargo.toml", rust_guidance)
 
         dependabot = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
         self.assertEqual(

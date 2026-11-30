@@ -5,7 +5,10 @@
 
 - Frontend sources live in `src/`; the Rust application shell lives in `src-tauri/`.
 - Treat `dist/` and `src-tauri/target/` as generated output.
-- Run the complete repository quality gate from the repository root for frontend or Rust shell changes:
+- Run the Tauri quality gate from the repository root for frontend or Rust shell changes:
+{%- if use_rust %}
+- Follow `.codex/languages/rust.md` for the additional checks on the root Rust CLI.
+{%- endif %}
 {%- else %}
 
 ## Chrome Extension
