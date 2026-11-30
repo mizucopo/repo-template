@@ -740,6 +740,15 @@ use_gh_actions_tauri_build:
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
+tauri_release_commit:
+  type: str
+  default: main
+  choices:
+    - main
+    - tag
+  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  help: "Tauri の採番 commit の保存先（PR 必須の main を使う場合は tag）"
+
 tauri_release_targets:
   type: str
   multiselect: true

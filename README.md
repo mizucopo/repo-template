@@ -60,6 +60,8 @@ Tauri は `tauri_distribution_smoke=true` で、ZIP を対象のネイティブ 
 
 公開方式は一つ選びます。任意の `use_gh_actions_tauri_homebrew_notify` は、安定版公開後に別 repository の Tap を通知します。Tap 側が配布物を検証し、Cask を更新します。
 
+Tauri 配布を使う project で main が PR 必須の場合は、`tauri_release_commit=tag` を選べます。採番済みマニフェストとロックファイルは公開タグが指す commit に保存されます。既定の `main` では採番済み commit と公開タグを同時に push します。
+
 通常の PR CI → squash merge → 方式に応じて最新 main を採番 → 採番 commit と同じタグ → 同じ Actions run 内で検証・公開、という流れです。upstream-revision は既定で文書のみを含む新しい squash-merged PR があれば、ラベルなしで現在の main 全体を公開します。既存 worker の入力限定・手動指定の互換構成は **docs/docker-project-pipeline.md** を参照します。SemVer・Chrome は最新のマージ済み PR の分類を使います。人間・AI 共通の方式別公開方針、分類基準、公開の選択、ラベルを変更できない投稿者の手順は、生成先の **CONTRIBUTING.md** に集約します。AGENTS.md と PR テンプレートから同じ文書を参照します。
 
 生成先の **docs/release.md** が設定・採番・復旧手順の正本です。Docker hook は **docs/docker-project-pipeline.md**、Tap 通知は **docs/homebrew-tap-notification.md** を参照します。旧マージ準備・署名・二段階 bootstrap は生成しません。
@@ -70,7 +72,7 @@ PR 品質 CI は read-only・secret なしで、project の品質コマンドを
 
 `use_gh_actions_native_pr` は初期値OFFです。既存の Linux 品質ゲートを置き換えず、Rust CLI の native 配布・スモークと Tauri の Windows/macOS 回帰を PR に追加します。対象・hook・移行手順は生成先の **docs/native-pr-checks.md** を参照してください。
 
-採番には標準 `GITHUB_TOKEN` の main・タグへの直接 push を許す repository 設定が必要です。PR 必須・必須チェック等によって直接 push が拒否される設定では公開を停止します。workflow が保護設定を変更したり、別の認証へ切り替えたりすることはありません。
+採番には標準 `GITHUB_TOKEN` で公開タグを作れる repository 設定が必要です。main 採番方式では main への push も許可します。GitHub が必要な push を拒否した場合は、workflow が公開を停止します。
 
 共通作業指示は AGENTS.md、project 固有の追記は空の `.codex/project.md`、言語別指示は `.codex/languages/` に置きます。参照と優先順位は AGENTS.md に記載します。CLAUDE.md は生成しません。
 

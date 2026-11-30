@@ -1,3 +1,4 @@
+{% set tauri_tag_numbering = use_tauri and use_gh_actions_tauri_build and tauri_release_commit == 'tag' -%}
 # 採番・公開
 
 ## 設定
@@ -5,13 +6,15 @@
 - squash merge を使う。方式別公開方針、分類基準と投稿者・メンテナーの手順は [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類) に従う。通常のテスト・lint は公開の選択にかかわらず実行する。
 {% if use_gh_actions_docker_release and docker_release_push_only %}- 公開は main への push から起動する。失敗した公開は元の Actions run を再実行する。
 {% else %}- 手動公開では main branch を指定する。main 以外の branch・tag を指定すると、checkout・認証設定・採番の前に失敗し、main を指定する案内を表示する。
-{% endif %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
+{% endif %}{% if tauri_tag_numbering %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。`tauri_release_commit=tag` は採番 commit を指すタグを作成する。main は通常の PR で更新する。
+{% else %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
+{% endif -%}
 - Docker Hub は DOCKERHUB_TOKEN、ECR は AWS_ROLE_ARN と OIDC の権限を設定する。採番時にも公開先を照会するため、image の照会権限が必要。
 - version source、lockfile、公開タグ・画像は .github/release.json の version と publication に宣言する。専用 App、署名鍵、CI 登録、初回移行 helper は不要。
 
 ## 通常の流れ
 
-PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → 採番 commit とタグの atomic push → 同じ Actions run 内でビルド・検証・公開。
+PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → {% if tauri_tag_numbering %}採番 commit を指すタグの push{% else %}採番 commit とタグの atomic push{% endif %} → 同じ Actions run 内でビルド・検証・公開。
 
 公開 workflow 全体は release-main の concurrency group に入り、queue:max、cancel-in-progress:false で直列化する。実行定義・script・設定が待機中に変わった場合は、その変更の新しい run に任せる。開始時点の最新 main の履歴を新しい順に確認し、前回採番以後で最後にマージされた PR 一つを選ぶ。SemVer・Chrome はその PR の分類だけを使い、upstream-revision は分類ラベルを参照せず公開する。main 上の commit と PR のマージイベントの対応で選び、作成日時・PR 番号・run の待機順をマージ順の代用にしない。未マージ PR、別 branch へのマージ、採番 commit は新しい公開の対象 PR にしない。
 
@@ -35,7 +38,9 @@ Git tag、draft を含む Release、設定した image tag の未使用を確認
 
 Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI からルート crate を参照するには、依存関係を `path = ".."` で指定すると次の採番にも追随できる。採番時には `src-tauri/Cargo.lock` 内のルート crate のバージョンも更新する。配布する ZIP には GUI を収録する。{% endif %}
 
-採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID を trailer に記録する。main とタグを一度に push する。競合したら最新 main のマージ済み PR を選び直し、最大三回まで再計算する。保護設定や認証の拒否では停止する。
+採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID を trailer に記録する。{% if tauri_tag_numbering %}採番 commit と更新済みのマニフェスト・ロックファイルは公開用の注釈付きタグから参照する。次の採番では、タグの記録を main のマージ順で読み、直近の採番済みバージョンを使う。main でバージョンを明示する場合は全ソースを揃える。採番記録に使うタグは保持する。{% else %}main とタグを一度に push する。{% endif %}競合したら最新 main のマージ済み PR を選び直し、最大三回まで再計算する。保護設定や認証の拒否では停止する。{% if tauri_tag_numbering %}
+
+main に採番していた既存プロジェクトでは、切り替え前に旧方式の公開実行を完了させる。切り替え後の再実行には、タグに採番記録を保存する方式で開始した Actions run を使う。{% endif %}
 
 後続 job は採番 commit の SHA を checkout する。GITHUB_SHA は元イベントの SHA のままなので、公開対象には使わない。タグ作成による別 workflow の起動を待たず、同じ run の後続 job で完結させる。
 
