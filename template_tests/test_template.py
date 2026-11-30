@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from enum import Enum
+from io import StringIO
 from pathlib import Path
 from typing import NamedTuple
 
@@ -4197,7 +4198,7 @@ except m.PreparationError as exc:
         self.assertIn("    runs-on: macos-latest", workflow)
         self.assertIn("enable-cache: false", workflow)
         self.assertIn("copier==9.17.1", workflow)
-        self.assertIn("python -m unittest discover -s template_tests", workflow)
+        self.assertIn("python -m template_tests.run_template_tests --jobs 3", workflow)
 
         result, destination = self.copy_template("use_python=false")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4205,6 +4206,41 @@ except m.PreparationError as exc:
             (destination / ".github/workflows/template-quality-checks.yml").exists()
         )
         self.assertFalse((destination / ".github/scripts/install-actionlint.sh").exists())
+
+    def test_rerun_timing_uses_the_attempt_start(self) -> None:
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from template_tests.actions_timing import print_attempt
+
+        run = {
+            "path": ".github/workflows/template-quality-checks.yml",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "pull_request",
+            "head_sha": "a" * 40,
+            "html_url": "https://github.com/example/project/actions/runs/1",
+            "created_at": "2026-11-29T09:00:00Z",
+            "run_started_at": "2026-11-30T09:00:00Z",
+        }
+        job = {
+            "name": "template-quality-checks",
+            "runner_name": "test runner",
+            "started_at": "2026-11-30T09:00:04Z",
+            "completed_at": "2026-11-30T09:01:04Z",
+            "conclusion": "success",
+            "steps": [],
+        }
+        output = StringIO()
+        with (
+            mock.patch("template_tests.actions_timing.fetch", side_effect=[run, [{"jobs": [job]}]]),
+            redirect_stdout(output),
+        ):
+            print_attempt("example/project", 1, 2)
+
+        report = output.getvalue()
+        self.assertIn("Total through last job: 64s.", report)
+        self.assertIn("| template-quality-checks | success | 4s | — | 60s |", report)
 
 
     def test_dependabot_config_tracks_rendered_ecosystems_and_workflows(self) -> None:
