@@ -27,14 +27,15 @@ def print_attempt(repo, run_id, attempt):
         raise SystemExit(f"{run_id}/{attempt} is not a Template Quality Checks run")
     pages = fetch(f"{endpoint}/jobs?per_page=100", "--paginate", "--slurp")
     jobs = {job["name"]: job for page in pages for job in page["jobs"]}
-    created = run["created_at"]
+    timestamp_field = "created_at" if attempt == 1 else "run_started_at"
+    origin = run[timestamp_field]
     completed = None
     if run["status"] == "completed":
         completed = max((job["completed_at"] for job in jobs.values() if job["completed_at"]), default=None)
     print(f"\n### [{run_id}/{attempt}]({run['html_url']}/attempts/{attempt})")
     print(f"\n{run['event']} · {run['head_sha'][:12]} · {run['conclusion'] or run['status']}")
-    print(f"Created {created}. Total through last job: {format_seconds(seconds(created, completed))}.\n")
-    print("| Job | Result | From attempt creation to start | From dependency completion to start | Execution | Longest steps |")
+    print(f"Timing origin ({timestamp_field}): {origin}. Total through last job: {format_seconds(seconds(origin, completed))}.\n")
+    print("| Job | Result | From timing origin to start | From dependency completion to start | Execution | Longest steps |")
     print("| --- | --- | ---: | ---: | ---: | --- |")
     fixture = jobs.get("rust-release-fixture")
     original_main = jobs.get("template-quality-checks")
@@ -53,7 +54,7 @@ def print_attempt(repo, run_id, attempt):
                 steps.append((elapsed, step["name"]))
         longest = ", ".join(f"{label} ({elapsed}s)" for elapsed, label in sorted(steps, reverse=True)[:3])
         print(f"| {name} | {job['conclusion'] or job['status']} "
-              f"| {format_seconds(seconds(created, started))} | {format_seconds(seconds(ready, started))} "
+              f"| {format_seconds(seconds(origin, started))} | {format_seconds(seconds(ready, started))} "
               f"| {format_seconds(seconds(started, job['completed_at']))} | {longest} |")
 
 
