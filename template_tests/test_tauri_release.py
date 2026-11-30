@@ -2,6 +2,9 @@ import json
 import os
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
+
+import yaml
 
 from template_tests import test_template
 
@@ -122,14 +125,19 @@ reject("Unexpected GitHub command: " + repr(args))
 '''
 
 
-class TauriReleaseTest(unittest.TestCase):
+class TauriReleaseFixture(unittest.TestCase):
+    answers: tuple[str, ...] = ()
+    platforms = ("windows-x64", "windows-arm64", "macos-arm64")
+
     def setUp(self) -> None:
         self.harness = test_template.TemplateTest()
         self.addCleanup(self.harness.doCleanups)
         copied, self.project = self.harness.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "use_gh_actions_tauri_build=true", *self.answers,
         )
         self.assertEqual(copied.returncode, 0, copied.stdout)
+        workflow_path = self.project / ".github/workflows/tauri-build.yml"
+        self.jobs = yaml.safe_load(workflow_path.read_text())["jobs"]
         self.harness.commit_repository(self.project, "Release source")
         origin = self.project.parent / "origin.git"
         for args in (
@@ -146,8 +154,7 @@ class TauriReleaseTest(unittest.TestCase):
             mock.write_text(FAKE_GITHUB)
             mock.chmod(0o755)
         self.asset_names = [
-            f"project-0.1.0-{platform}.zip"
-            for platform in ("windows-x64", "windows-arm64", "macos-arm64")
+            f"project-0.1.0-{platform}.zip" for platform in self.platforms
         ]
         self.output = self.project.parent / "state-output.txt"
         self.state_path = self.project.parent / "github-state.json"
@@ -163,17 +170,24 @@ class TauriReleaseTest(unittest.TestCase):
             "TAG": "0.1.0",
             "ZIP_PREFIX": "project-0.1.0",
             "IS_PRERELEASE": "false",
-            "RELEASE_ASSET_NAMES": "|".join(self.asset_names),
             "INSPECT_DRAFT_RELEASES": "true",
             "RUNNER_TEMP": str(self.project.parent),
         }
+        inspect_step = next(
+            step for step in self.jobs["preflight"]["steps"]
+            if step.get("name") == "Inspect release state"
+        )
+        self.env["RELEASE_ASSET_NAMES"] = inspect_step["env"]["RELEASE_ASSET_NAMES"].replace(
+            "${{ steps.metadata.outputs.zip_prefix }}", self.env["ZIP_PREFIX"],
+        )
         self.plan_path = self.project.parent / "release-plan.json"
         self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": False}}))
         self.env["RELEASE_PLAN_OUTPUT"] = str(self.plan_path)
-        asset_dir = self.project.parent / "release-assets"
-        asset_dir.mkdir()
+        self.asset_dir = self.project.parent / "release-assets"
+        self.asset_dir.mkdir()
         for name in self.asset_names:
-            (asset_dir / name).write_bytes(b"distribution ZIP")
+            with ZipFile(self.asset_dir / name, "w") as archive:
+                archive.writestr("application", b"test application")
 
     def write_state(self, **values: object) -> None:
         self.state_path.write_text(json.dumps({
@@ -212,15 +226,6 @@ class TauriReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
 
-    def test_inspection_finds_partial_and_complete_drafts(self) -> None:
-        for count in (0, 1, 3):
-            with self.subTest(asset_count=count):
-                self.write_state(releases=[self.release(count)])
-                outputs = self.inspect()
-                self.assertEqual(outputs["release_exists"], "true")
-                self.assertEqual(outputs["release_is_draft"], "true")
-                self.assertEqual(outputs["release_asset_exists"], str(count == 3).lower())
-
     def assert_published(self, *, prerelease: bool = False) -> None:
         releases = self.state()["releases"]
         self.assertEqual(len(releases), 1)
@@ -232,6 +237,17 @@ class TauriReleaseTest(unittest.TestCase):
         self.assertTrue(all(
             a["state"] == "uploaded" and a["size"] > 0 for a in releases[0]["assets"]
         ))
+
+
+class TauriReleaseTest(TauriReleaseFixture):
+    def test_inspection_finds_partial_and_complete_drafts(self) -> None:
+        for count in (0, 1, 3):
+            with self.subTest(asset_count=count):
+                self.write_state(releases=[self.release(count)])
+                outputs = self.inspect()
+                self.assertEqual(outputs["release_exists"], "true")
+                self.assertEqual(outputs["release_is_draft"], "true")
+                self.assertEqual(outputs["release_asset_exists"], str(count == 3).lower())
 
     def test_partial_draft_uploads_only_missing_or_failed_assets(self) -> None:
         release = self.release(1)
@@ -547,3 +563,89 @@ class TauriReleaseTest(unittest.TestCase):
                 result = self.run_step("Create GitHub Release")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(any("--method" in c for c in self.state()["calls"]))
+
+
+class TauriMacosOnlyReleaseTest(TauriReleaseFixture):
+    answers = ('tauri_release_targets=["aarch64-apple-darwin"]', "tauri_distribution_smoke=true")
+    platforms = ("macos-arm64",)
+
+    def test_release_builds_and_publishes_only_the_selected_target(self) -> None:
+        self.assertEqual(
+            self.jobs["build"]["strategy"]["matrix"]["include"],
+            [{"platform": "macos-arm64", "runner": "macos-latest", "target": "aarch64-apple-darwin"}],
+        )
+        build_steps = [step.get("name") for step in self.jobs["build"]["steps"]]
+        smoke_index = build_steps.index("Smoke test macOS distribution ZIP")
+        self.assertLess(build_steps.index("Create macOS distribution ZIP"), smoke_index)
+        self.assertLess(smoke_index, build_steps.index("Upload distribution ZIP"))
+        self.assertEqual(self.inspect()["release_exists"], "false")
+        publish_steps = [step.get("name") for step in self.jobs["publish"]["steps"]]
+        self.assertLess(
+            publish_steps.index("Verify distribution ZIPs"),
+            publish_steps.index("Create GitHub Release"),
+        )
+        verify = self.run_step("Verify distribution ZIPs")
+        self.assertEqual(verify.returncode, 0, verify.stdout)
+        publish = self.run_step("Create GitHub Release")
+        self.assertEqual(publish.returncode, 0, publish.stdout)
+        self.assert_published()
+        creation, upload = self.api_calls("POST")
+        self.assertIn("body=Tauri application ZIPs for macOS ARM64.", creation)
+        self.assertEqual(Path(upload[upload.index("--input") + 1]).name, self.asset_names[0])
+
+        self.assertEqual(self.inspect()["release_asset_exists"], "true")
+        self.write_state(releases=self.state()["releases"])
+        (self.asset_dir / self.asset_names[0]).unlink()
+        rerun = self.run_step("Create GitHub Release")
+        self.assertEqual(rerun.returncode, 0, rerun.stdout)
+        self.assert_published()
+        self.assertFalse(any("--method" in call for call in self.state()["calls"]))
+
+    def test_wrong_remote_asset_does_not_satisfy_selected_target(self) -> None:
+        release = self.release(1, draft=False)
+        release["assets"][0]["name"] = "project-0.1.0-windows-x64.zip"
+        self.write_state(releases=[release])
+
+        self.assertEqual(self.inspect()["release_asset_exists"], "false")
+        result = self.run_step("Create GitHub Release")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.state()["releases"], [release])
+        self.assertFalse(any("--method" in call for call in self.state()["calls"]))
+
+    def test_draft_with_unselected_platform_is_left_unpublished(self) -> None:
+        unselected_zip = {
+            "id": 20, "name": "project-0.1.0-windows-x64.zip", "state": "uploaded", "size": 100,
+        }
+        for selected_assets in (0, 1):
+            with self.subTest(selected_assets=selected_assets):
+                draft = self.release(selected_assets)
+                draft["assets"].append(unselected_zip)
+                self.write_state(releases=[draft])
+                result = self.run_step("Create GitHub Release")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.state()["releases"], [draft])
+                self.assertFalse(any("--method" in call for call in self.state()["calls"]))
+
+        draft_assets = [*self.release(1)["assets"], unselected_zip]
+        self.write_state(releases=[], get_response={"assets": draft_assets})
+        result = self.run_step("Create GitHub Release")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len(self.uploads()), 1)
+        self.assertEqual(self.api_calls("PATCH"), [])
+        self.assertTrue(self.state()["releases"][0]["draft"])
+
+    def test_verification_rejects_incomplete_or_invalid_asset_sets(self) -> None:
+        wanted = self.asset_names[0]
+        unwanted = "project-0.1.0-windows-x64.zip"
+        valid_zip = (self.asset_dir / wanted).read_bytes()
+        for files in (
+            {}, {unwanted: valid_zip}, {wanted: b"not a zip"},
+            {wanted: valid_zip, unwanted: valid_zip},
+        ):
+            with self.subTest(filenames=list(files)):
+                for path in self.asset_dir.iterdir():
+                    path.unlink()
+                for name, content in files.items():
+                    (self.asset_dir / name).write_bytes(content)
+                result = self.run_step("Verify distribution ZIPs")
+                self.assertNotEqual(result.returncode, 0, result.stdout)

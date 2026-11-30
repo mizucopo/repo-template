@@ -734,13 +734,37 @@ use_gh_actions_tauri_build:
   type: bool
   default: false
   when: "{{ use_tauri }}"
-  help: ".github/workflows/tauri-build.yml を生成（mainへのPRマージ後にWindows x64/ARM64・Mac ARM64のZIPをGitHub Releaseへ公開）"
+  help: ".github/workflows/tauri-build.yml を生成（mainへの分類付きPRのマージ後に対象のTauri ZIPをGitHub Releaseへ公開）"
   validator: >-
     {% if use_gh_actions_tauri_build and use_rust and use_tauri %}
     Rust CLI と Tauri を併用する場合、Tauri 配布 workflow は未対応です。use_gh_actions_tauri_build=false を指定してください。
     {% elif use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
+
+tauri_release_targets:
+  type: str
+  multiselect: true
+  choices:
+    - x86_64-pc-windows-msvc
+    - aarch64-pc-windows-msvc
+    - aarch64-apple-darwin
+  default:
+    - x86_64-pc-windows-msvc
+    - aarch64-pc-windows-msvc
+    - aarch64-apple-darwin
+  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  help: "Tauri 配布 ZIP を作成・検証・公開する対象"
+  validator: >-
+    {% if not tauri_release_targets or (tauri_release_targets | unique | list | length) != (tauri_release_targets | length) %}
+    Tauri の配布対象を一つ以上、重複なしで選択してください。
+    {% endif %}
+
+tauri_distribution_smoke:
+  type: bool
+  default: false
+  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  help: "配布 ZIP をネイティブ runner で展開し、アプリのプロセスが起動することを検証"
 
 tauri_distribution_licenses:
   type: yaml
@@ -773,6 +797,8 @@ use_gh_actions_tauri_homebrew_notify:
   validator: >-
     {% if use_gh_actions_tauri_homebrew_notify and not (use_tauri and use_gh_actions_tauri_build) %}
     Homebrew通知には use_tauri=true と use_gh_actions_tauri_build=true が必要です。
+    {% elif use_gh_actions_tauri_homebrew_notify and 'aarch64-apple-darwin' not in tauri_release_targets %}
+    Homebrew通知には Tauri の macOS ARM64 配布が必要です。
     {% endif %}
 
 homebrew_tap_repository:

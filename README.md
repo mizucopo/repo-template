@@ -27,7 +27,7 @@ Copier 未導入の既存 project は、`copier copy --trust --overwrite --prete
 | `use_python` | pyproject、src、pytest、Ruff、mypy | `uv run task check` |
 | `use_rust` | Cargo、Rust toolchain、src | rustfmt・Clippy・Cargo test |
 | `use_chrome_extension` | Manifest V3、TypeScript、Vitest、dist build | `npm run check` |
-| `use_tauri` | frontend と src-tauri、3 platform の任意配布 | `npm run check` |
+| `use_tauri` | frontend と src-tauri、Windows・macOS 向けの任意配布 | `npm run check` |
 | `use_docker` | deny-all と言語別入力の dockerignore | 任意の build・smoke check |
 
 Python `application` は src 直下の module を直接実行し、project 自身を install しません。`package/library` は import package と build system を生成します。Docker でも同じ layout と install 方針を使います。
@@ -52,9 +52,11 @@ Tauri と Chrome Extension は同時に選べません。Tauri の表示名 `tau
 | `use_gh_actions_docker_release` | Docker Hub/ECR image と Release |
 | `use_gh_actions_docker_project_pipeline` | project hook による単一・複数 Docker image |
 | `use_gh_actions_chrome_extension_release` | Chrome Extension distribution ZIP |
-| `use_gh_actions_tauri_build` | Windows x64/ARM64・Mac ARM64 の Tauri ZIP |
+| `use_gh_actions_tauri_build` | `tauri_release_targets` で選択した Tauri ZIP（既定は Windows x64/ARM64・macOS ARM64） |
 
 `use_rust` の通常 Release / Docker Release は `rust_release_targets` で Linux x64（既定）・Windows x64/ARM64・macOS ARM64 の CLI バイナリを選択できます。native runner で archive の展開・起動と SHA-256 を検証してから公開します。製品固有の同梱 hook と Copier 更新手順は生成先の **docs/release.md** を参照します。
+
+Tauri は `tauri_distribution_smoke=true` で、ZIP を対象のネイティブ runner で展開してアプリを起動する検証を追加できます。
 
 公開方式は一つ選びます。任意の `use_gh_actions_tauri_homebrew_notify` は、安定版公開後に別 repository の Tap を通知します。Tap 側が配布物を検証し、Cask を更新します。
 
