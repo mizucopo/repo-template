@@ -1429,7 +1429,8 @@ def numbered_baseline_version(git, last, policy):
             numbered = last["Version"]
             require(
                 version_key(source, "chrome") <= version_key(numbered, "chrome"),
-                f"Chrome numbering record {numbered} precedes its source version {source}",
+                f"Chrome numbering record {numbered} precedes "
+                f"its source version {source}",
             )
             return chrome_to_semver(numbered)
         if use_recorded_sources and recorded_scheme == version["scheme"]:
