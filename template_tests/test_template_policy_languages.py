@@ -22,6 +22,8 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.canonical = self.root / "canonical"
         git(self.root, "clone", "--quiet", "--no-local", str(REPO), str(self.canonical))
+        # Copier refreshes named refs in its mirror. CI checks out a detached commit.
+        git(self.canonical, "switch", "-c", "canonical-fixture")
         self.env = {
             **os.environ,
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
@@ -212,10 +214,12 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 record(head, "Apply a regular Copier update")
                 self.verify(base, head)
 
-    def migrate_to_tauri(self, head, *answers, release=True, codeql=True, coverage=True, native=True):
+    def migrate_to_tauri(
+        self, head, *answers, revision="HEAD", release=True, codeql=True, coverage=True, native=True,
+    ):
         arguments = [part for answer in answers for part in ("-d", answer)]
         self.copier(
-            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
+            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", revision,
             "-d", "use_chrome_extension=false", "-d", "use_gh_actions_chrome_extension_release=false",
             "-d", "use_tauri=true", "-d", f"use_gh_actions_native_pr={str(native).lower()}",
             "-d", f"use_gh_actions_tauri_build={str(release).lower()}",
@@ -236,7 +240,8 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                     workflow = next((self.canonical / ".github/workflows").glob("*tauri-quality-checks*"))
                     workflow.write_text(workflow.read_text() + "\n# Canonical revision update\n")
                     record(self.canonical, "Revise the Tauri workflow at the source")
-                self.migrate_to_tauri(head)
+                revision = git(self.canonical, "rev-parse", "HEAD").strip()
+                self.migrate_to_tauri(head, revision=revision)
                 if update_revision:
                     self.assertIn("# Canonical revision update", (head / TAURI_QUALITY).read_text())
                 self.assertFalse((head / CHROME_RELEASE).exists())
