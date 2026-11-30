@@ -336,12 +336,12 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         self.assertEqual(command(self.remote, "tag"), "2.1.1")
 
     def test_rendered_tauri_numbers_first_release_without_a_prior_record(self):
-        self.start_chrome("0.1.0")
-        tauri = self.start_tauri("0.1.0")
+        self.start_chrome("2.1")
+        tauri = self.start_tauri("2.1.0")
         self.merge_pr(1)
         result = tauri.prepare(tauri.Git(self.root), self.gh, "101")
-        self.assertEqual(result["version"], "0.1.1")
-        self.assertEqual(command(self.remote, "tag"), "0.1.1")
+        self.assertEqual(result["version"], "2.1.1")
+        self.assertEqual(command(self.remote, "tag"), "2.1.1")
 
 
 class NumberMainTest(NumberingRepository):
