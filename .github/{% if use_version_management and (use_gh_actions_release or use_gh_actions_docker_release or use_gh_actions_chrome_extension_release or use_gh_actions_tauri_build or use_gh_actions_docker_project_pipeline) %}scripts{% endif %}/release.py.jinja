@@ -366,7 +366,9 @@ def cargo_dependency_ids(packages, name):
 def update_cargo_dependency_ids(text, previous, packages, name):
     # Cargo qualifies dependency references when crates share a name or version.
     current = cargo_dependency_ids(packages, name)
-    replacements = {old: new for old, new in zip(previous, current) if old != new}
+    replacements = {
+        old: new for old, new in zip(previous, current, strict=True) if old != new
+    }
     if not replacements:
         return text
     for package in packages:
@@ -377,9 +379,11 @@ def update_cargo_dependency_ids(text, previous, packages, name):
             ]
     return re.sub(
         r'^([ \t]*)"([^"\n]+)"(?=,[ \t]*$)',
-        lambda match: match[1] + json.dumps(replacements[match[2]])
-        if match[2] in replacements
-        else match[0],
+        lambda match: (
+            match[1] + json.dumps(replacements[match[2]])
+            if match[2] in replacements
+            else match[0]
+        ),
         text,
         flags=re.M,
     )
@@ -405,7 +409,8 @@ def write_field(blob, spec, value):
         chunks = re.split(r"(?=^\[\[package\]\]\s*$)", text, flags=re.M)
         packages = expected["package"]
         require(
-            len(chunks) == len(packages) + 1, f"Cannot locate packages in {spec['path']}"
+            len(chunks) == len(packages) + 1,
+            f"Cannot locate packages in {spec['path']}",
         )
         index = lock_package_index(expected, spec)
         package_block = index + 1
@@ -424,7 +429,9 @@ def write_field(blob, spec, value):
         )
         packages[index]["version"] = value
         if previous_ids:
-            text = update_cargo_dependency_ids(text, previous_ids, packages, spec["package"])
+            text = update_cargo_dependency_ids(
+                text, previous_ids, packages, spec["package"]
+            )
     else:
         section = ".".join(spec["key"][:-1])
         pattern = r"(^\[" + re.escape(section) + r"\][^\n]*\n)(.*?)(?=^\[|\Z)"
@@ -443,7 +450,9 @@ def write_field(blob, spec, value):
         count == 1 and read_field(text.encode(), spec) == value,
         f"Cannot safely update {spec['path']}",
     )
-    require(expected == tomllib.loads(text), f"Unexpected TOML changes in {spec['path']}")
+    require(
+        expected == tomllib.loads(text), f"Unexpected TOML changes in {spec['path']}"
+    )
     return text.encode()
 
 
@@ -586,8 +595,8 @@ def update_versions(git, tree, policy, version, revision):
         if blob is None:
             continue
         if manifest := spec.get("package_manifest"):
-            package = tomllib.loads(git.blob(tree, manifest).decode())["package"]["name"]
-            spec = {**spec, "package": package}
+            manifest_data = tomllib.loads(git.blob(tree, manifest).decode())
+            spec = {**spec, "package": manifest_data["package"]["name"]}
         changes[path] = write_field(blob, spec, version)
     if revision is not None:
         changes[policy["version"]["revision_path"]] = (revision + "\n").encode()
