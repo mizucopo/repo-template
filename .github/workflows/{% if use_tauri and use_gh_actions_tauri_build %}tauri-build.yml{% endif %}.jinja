@@ -1,4 +1,23 @@
-{% from "_action_pins.yml.jinja" import action %}name: Tauri Distribution Release
+{% from "_action_pins.yml.jinja" import action -%}
+{% from "_native_targets.yml.jinja" import native_targets -%}
+{% set tauri_platforms = {
+    "x86_64-pc-windows-msvc": ("windows-x64", "Windows x64"),
+    "aarch64-pc-windows-msvc": ("windows-arm64", "Windows ARM64"),
+    "aarch64-apple-darwin": ("macos-arm64", "macOS ARM64"),
+} -%}
+{% set platforms = [] -%}
+{% set platform_names = [] -%}
+{% set excluded_platforms = [] -%}
+{% for target, (platform, display_name) in tauri_platforms.items() -%}
+{% if target in tauri_release_targets -%}
+{% set _ = platforms.append(platform) -%}
+{% set _ = platform_names.append(display_name) -%}
+{% else -%}
+{% set _ = excluded_platforms.append(platform) -%}
+{% endif -%}
+{% endfor -%}
+{% set release_platform_names = (platform_names[:-1] | join(', ')) ~ ', and ' ~ platform_names[-1] if platform_names | length == 3 else platform_names | join(' and ') -%}
+name: Tauri Distribution Release
 
 on:
   push:
@@ -73,7 +92,7 @@ jobs:
         env:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
-          RELEASE_ASSET_NAMES: "{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-windows-x64.zip|{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-windows-arm64.zip|{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-macos-arm64.zip"
+          RELEASE_ASSET_NAMES: "{% for platform in platforms %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
           INSPECT_DRAFT_RELEASES: "true"
         run: |
 {% filter trim | indent(width=10, first=True) -%}
@@ -156,16 +175,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - platform: windows-arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-          - platform: macos-arm64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-    env:
+{% for target, (platform, _) in tauri_platforms.items() if target in tauri_release_targets %}          - platform: {{ platform }}
+            runner: {{ native_targets[target][0] }}
+            target: {{ target }}
+{% endfor %}    env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
       RUST_TARGET: {{ '${{ matrix.target }}' }}
       ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
@@ -268,7 +281,49 @@ jobs:
             "$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
           echo "path=$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip" >> "$GITHUB_OUTPUT"
 
-      - name: Upload distribution ZIP
+{% if tauri_distribution_smoke %}      - name: Smoke test Windows distribution ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ZIP_PATH: {{ '${{ steps.windows-zip.outputs.path }}' }}
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP "tauri-smoke"
+          Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath $destination
+          $applications = @(Get-ChildItem -LiteralPath $destination -Filter "*.exe" -File)
+          if ($applications.Count -ne 1) { throw "Expected exactly one extracted Windows application." }
+          $process = Start-Process -FilePath $applications[0].FullName -WorkingDirectory $destination -PassThru
+          try {
+            if ($process.WaitForExit(5000)) { throw "Extracted Windows application exited during startup (exit $($process.ExitCode))." }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -InputObject $process -Force }
+          }
+
+      - name: Smoke test macOS distribution ZIP
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          ZIP_PATH: {{ '${{ steps.macos-zip.outputs.path }}' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          destination="$(mktemp -d "$RUNNER_TEMP/tauri-smoke.XXXXXX")"
+          ditto -x -k "$ZIP_PATH" "$destination"
+          applications=("$destination"/*.app)
+          if [ "{{ '${#applications[@]}' }}" -ne 1 ]; then
+            echo "::error::Expected exactly one extracted macOS application."
+            exit 1
+          fi
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${applications[0]}/Contents/Info.plist")"
+          "${applications[0]}/Contents/MacOS/$executable" &
+          app_pid=$!
+          trap 'kill -KILL "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          sleep 5
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            echo "::error::Extracted macOS application exited during startup."
+            exit 1
+          fi
+
+{% endif %}      - name: Upload distribution ZIP
         uses: {{ action('actions/upload-artifact') }}
         with:
           path: {{ '${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path }}' }}
@@ -307,11 +362,11 @@ jobs:
         run: |
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
-          if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne 3 ]; then
-            echo "::error::Expected exactly three distribution ZIPs."
+          if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne {{ platforms | length }} ]; then
+            echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
-          for platform in windows-x64 windows-arm64 macos-arm64; do
+          for platform in {{ platforms | join(' ') }}; do
             zip_path="$artifact_dir/$ZIP_PREFIX-$platform.zip"
             if [ ! -s "$zip_path" ]; then
               echo "::error::Missing distribution ZIP: $zip_path"
@@ -328,13 +383,22 @@ jobs:
           IS_PRERELEASE: {{ '${{ needs.preflight.outputs.is_prerelease }}' }}
           INSPECT_DRAFT_RELEASES: "true"
         run: |
-          RELEASE_ASSET_NAMES="$ZIP_PREFIX-windows-x64.zip|$ZIP_PREFIX-windows-arm64.zip|$ZIP_PREFIX-macos-arm64.zip"
+          RELEASE_ASSET_NAMES="{% for platform in platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
           inspect_release_state() {
 {% filter indent(width=12, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
           }
-          inspect_release_state
+{% if excluded_platforms %}          reject_unselected_distribution_assets() {
+            local unselected_names="{% for platform in excluded_platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
+            if ! jq -e --arg names "$unselected_names" \
+              '.assets as $assets | all($names | split("|")[]; . as $name | all($assets[]; .name != $name))' \
+              "$RELEASE_RESPONSE" > /dev/null; then
+              echo "::error::Draft GitHub Release contains a ZIP for an unselected Tauri target."
+              exit 1
+            fi
+          }
+{% endif %}          inspect_release_state
 
           if [ "$release_exists" != "true" ]; then
             if [ "$tag_exists" != "true" ]; then
@@ -345,7 +409,7 @@ jobs:
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
-              -f body="Tauri application ZIPs for Windows x64, Windows ARM64, and macOS ARM64." \
+              -f body="Tauri application ZIPs for {{ release_platform_names }}." \
               -F draft=true -F prerelease="$IS_PRERELEASE" -f make_latest=false \
               > "$RELEASE_RESPONSE"
             if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
@@ -366,8 +430,9 @@ jobs:
             exit 0
           fi
 
-          artifact_dir="$RUNNER_TEMP/release-assets"
-          for platform in windows-x64 windows-arm64 macos-arm64; do
+{% if excluded_platforms %}          reject_unselected_distribution_assets
+{% endif %}          artifact_dir="$RUNNER_TEMP/release-assets"
+          for platform in {{ platforms | join(' ') }}; do
             asset_name="$ZIP_PREFIX-$platform.zip"
             if [ "$(jq -r --arg name "$asset_name" \
               'any(.assets[]; .name == $name and .state == "uploaded" and
@@ -390,7 +455,8 @@ jobs:
           done
 
           gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
-          if ! jq -e --arg tag "$TAG" --argjson id "$release_id" \
+{% if excluded_platforms %}          reject_unselected_distribution_assets
+{% endif %}          if ! jq -e --arg tag "$TAG" --argjson id "$release_id" \
             --arg names "$RELEASE_ASSET_NAMES" \
             '.id == $id and .tag_name == $tag and .draft == true and
              (.assets as $assets | all($names | split("|")[];
