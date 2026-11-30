@@ -17,6 +17,17 @@
 {% endif -%}
 {% endfor -%}
 {% set release_platform_names = (platform_names[:-1] | join(', ')) ~ ', and ' ~ platform_names[-1] if platform_names | length == 3 else platform_names | join(' and ') -%}
+{% macro checkout_numbered_release(read_only=false) %}
+      - name: Checkout main event commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: {{ '${{ github.sha }}' }}
+          fetch-depth: 0
+          persist-credentials: {{ 'false' if read_only else 'true' }}
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
+{% endmacro -%}
 name: Tauri Distribution Release
 
 on:
@@ -28,6 +39,8 @@ on:
 permissions:
   contents: read
   pull-requests: read
+
+cache-mode: none
 
 concurrency:
   group: release-main
@@ -54,12 +67,7 @@ jobs:
       release_tag: {{ '${{ needs.prepare.outputs.release_tag }}' }}
       tag_exists: {{ '${{ steps.release-state.outputs.tag_exists }}' }}
     steps:
-      - name: Checkout release commit
-        uses: {{ action('actions/checkout') }}
-        with:
-          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
-          fetch-depth: 0
-
+{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Prepare release asset names
         id: metadata
@@ -121,19 +129,16 @@ jobs:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
-        uses: {{ action('actions/checkout') }}
-        with:
-          ref: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-          fetch-depth: 0
-
-{% include '_release_checkout.yml.jinja' %}
+{{ checkout_numbered_release(read_only=true) }}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         run: rustup show
@@ -169,6 +174,8 @@ jobs:
   build:
     needs: [preflight, quality]
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     name: Build {{ '${{ matrix.platform }}' }}
     runs-on: {{ '${{ matrix.runner }}' }}
     strategy:
@@ -184,16 +191,12 @@ jobs:
       ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
       ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
     steps:
-      - name: Checkout release commit
-        uses: {{ action('actions/checkout') }}
-        with:
-          ref: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-          fetch-depth: 0
-
+{{ checkout_numbered_release(read_only=true) }}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         shell: bash
@@ -339,12 +342,7 @@ jobs:
     if: {{ "${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
-        uses: {{ action('actions/checkout') }}
-        with:
-          ref: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-          fetch-depth: 0
-
+{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Download distribution ZIPs
         if: needs.preflight.outputs.needs_build == 'true'
@@ -484,12 +482,7 @@ jobs:
     if: {{ "${{ !cancelled() && needs.preflight.result == 'success' && needs.publish.result == 'success' && needs.preflight.outputs.is_prerelease == 'false' }}" }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: {{ action('actions/checkout') }}
-        with:
-          ref: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-          fetch-depth: 0
-
+{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
       - name: Read latest release
         id: latest-state

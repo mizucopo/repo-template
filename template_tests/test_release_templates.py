@@ -23,6 +23,54 @@ class ReleaseTemplateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return root
 
+    def test_tauri_release_checks_out_verified_numbering_without_shared_caches(self):
+        for mode in ("main", "tag"):
+            with self.subTest(mode=mode):
+                root = self.render(
+                    "use_tauri=true", "use_gh_actions_tauri_build=true",
+                    f"tauri_release_commit={mode}",
+                )
+                workflow = yaml.safe_load(
+                    (root / ".github/workflows/tauri-build.yml").read_text()
+                )
+                self.assertEqual(workflow["cache-mode"], "none")
+                jobs = workflow["jobs"]
+                prepared_sha = "${{ needs.prepare.outputs.release_sha }}"
+                preflight_sha = "${{ needs.preflight.outputs.release_sha }}"
+                self.assertEqual(jobs["preflight"]["outputs"]["release_sha"], prepared_sha)
+                for name in ("preflight", "quality", "build", "publish", "promote-latest"):
+                    job = jobs[name]
+                    read_only = name in ("quality", "build")
+                    self.assertEqual(
+                        job["env"]["RELEASE_SHA"],
+                        prepared_sha if name == "preflight" else preflight_sha,
+                    )
+                    self.assertNotIn("cache-mode", job)
+                    self.assertEqual(
+                        job["permissions"]["contents"], "read" if read_only else "write"
+                    )
+                    checkout, verify, *_ = job["steps"]
+                    self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+                    self.assertEqual(
+                        checkout["with"],
+                        {
+                            "ref": "${{ github.sha }}",
+                            "fetch-depth": 0,
+                            "persist-credentials": not read_only,
+                        },
+                    )
+                    self.assertEqual(
+                        verify["run"], "python -I .github/scripts/release.py checkout-numbered"
+                    )
+                    self.assertNotIn("if", verify)
+                    self.assertNotIn("continue-on-error", verify)
+                    if read_only:
+                        setup = next(
+                            step for step in job["steps"]
+                            if step.get("uses", "").startswith("actions/setup-node@")
+                        )
+                        self.assertIs(setup["with"]["package-manager-cache"], False)
+                        self.assertNotIn("cache", setup["with"])
 
     def test_docker_release_verifies_after_push_before_publication(self):
         for extra in ((), ("use_rust=true",), ("use_aws_ecr=true",)):
@@ -935,8 +983,11 @@ else:
                     for step in job["steps"]:
                         if step.get("uses", "").startswith("actions/checkout@"):
                             ref = step["with"]["ref"]
-                            self.assertIn("outputs.release_sha", ref)
-                            self.assertEqual(job["env"]["RELEASE_SHA"], ref)
+                            if name == "tauri-build.yml":
+                                self.assertEqual(ref, "${{ github.sha }}")
+                            else:
+                                self.assertIn("outputs.release_sha", ref)
+                                self.assertEqual(job["env"]["RELEASE_SHA"], ref)
                 if "use_tauri=true" in answers and name != "tauri-build.yml":
                     commands = "\n".join(
                         step.get("run", "") for step in jobs["release"]["steps"]
