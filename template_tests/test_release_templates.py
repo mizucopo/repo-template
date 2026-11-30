@@ -154,6 +154,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             ),
             chrome + ("chrome_extension_release_package_root_directory=" + "x" * 80,),
             tauri,
+            tauri + ("use_rust=true",),
             tauri + ("use_gh_actions_native_pr=true",),
             chrome + ("use_repo_template_policy=true",),
             docker,

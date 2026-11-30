@@ -156,7 +156,14 @@ jobs:
             npm install
           fi
 
-      - name: Run quality gate
+{% if use_rust %}      - name: Verify both Cargo lockfiles
+        run: |
+          for manifest in Cargo.toml src-tauri/Cargo.toml; do
+            if [ -f "${manifest%Cargo.toml}Cargo.lock" ]; then
+              cargo metadata --locked --format-version 1 --manifest-path "$manifest" > /dev/null
+            fi
+          done
+{% endif %}      - name: Run quality gate
         run: npm run check
 
   build:

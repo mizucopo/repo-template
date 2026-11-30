@@ -12,6 +12,9 @@
   {'path': 'src-tauri/tauri.conf.json', 'format': 'json', 'key': ['version']},
   {'path': 'src-tauri/Cargo.toml', 'format': 'toml', 'key': ['package', 'version']}
 ] -%}
+{% if use_rust and use_gh_actions_tauri_build -%}
+{% set version_sources = version_sources + [{'path': 'Cargo.toml', 'format': 'toml', 'key': ['package', 'version']}] -%}
+{% endif -%}
 {% elif use_python -%}
 {% set version_sources = [{'path': 'pyproject.toml', 'format': 'toml', 'key': ['project', 'version']}] -%}
 {% elif use_rust -%}
