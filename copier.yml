@@ -736,9 +736,7 @@ use_gh_actions_tauri_build:
   when: "{{ use_tauri }}"
   help: ".github/workflows/tauri-build.yml を生成（mainへのPRマージ後にWindows x64/ARM64・Mac ARM64のZIPをGitHub Releaseへ公開）"
   validator: >-
-    {% if use_gh_actions_tauri_build and use_rust and use_tauri %}
-    Rust CLI と Tauri を併用する場合、Tauri 配布 workflow は未対応です。use_gh_actions_tauri_build=false を指定してください。
-    {% elif use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
+    {% if use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
