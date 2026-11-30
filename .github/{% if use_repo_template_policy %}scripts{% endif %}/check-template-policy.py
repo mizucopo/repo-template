@@ -304,6 +304,8 @@ def shared_python_requirements(config):
 
 def managed_values(name, key, configs):
     values = [field(config, key) for config in configs]
+    if name == RELEASE_CONFIG:
+        return [value if value is MISSING else json.dumps(value, sort_keys=True) for value in values]
     if name not in TS_CONFIGS:
         return values
     if key in TS_LISTS:
@@ -322,7 +324,7 @@ def managed_values(name, key, configs):
     return [value if value is MISSING else (type(value), value) for value in values]
 
 
-def differences(base, head, old, new, migration, rules, chrome_to_tauri=False):
+def differences(base, head, old, new, migration, rules, chrome_to_tauri):
     local_workflows, local_keys = rules
     failures = []
     replacements = set()

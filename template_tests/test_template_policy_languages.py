@@ -254,7 +254,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             "use_gh_actions_codeql=true", "vitest_coverage=true",
         )
         original = git(head, "rev-parse", "HEAD").strip()
-        self.migrate_to_tauri(head)
+        self.migrate_to_tauri(head, "tauri_release_commit=tag")
         migrated = git(head, "rev-parse", "HEAD").strip()
         for name in (
             TAURI_QUALITY, TAURI_RELEASE, WORKFLOW, ".github/workflows/release-classification.yml",
@@ -294,6 +294,14 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         record(head, "Omit the Tauri frontend build directory and version field")
         self.verify(base, head, "src-tauri/tauri.conf.json:build.frontendDist")
         self.verify(base, head, "src-tauri/tauri.conf.json:version")
+        git(head, "reset", "--hard", migrated)
+
+        release = head / ".github/release.json"
+        values = json.loads(release.read_text())
+        values["publication"]["tauri_tag_numbering"] = 1
+        release.write_text(json.dumps(values))
+        record(head, "Supply a number instead of a release boolean")
+        self.verify(base, head, ".github/release.json:publication.tauri_tag_numbering")
         git(head, "reset", "--hard", migrated)
 
         (head / POLICY).write_text(json.dumps({
