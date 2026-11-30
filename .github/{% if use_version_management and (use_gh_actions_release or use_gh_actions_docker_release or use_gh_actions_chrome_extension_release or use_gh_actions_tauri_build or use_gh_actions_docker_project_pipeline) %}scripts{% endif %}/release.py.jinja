@@ -1576,6 +1576,18 @@ def prepare(git, gh, run_id, control_commit=None):
     raise PreparationError("main changed during all three numbering attempts; rerun")
 
 
+def checkout_numbered(git, commit, run_id):
+    require(SHA.fullmatch(commit), "Prepared release SHA must be a full commit SHA")
+    record = record_at(git, commit)
+    require(record and record["Run"] == run_id, "Expected this run's numbering commit")
+    require(
+        numbering_source(record) in git.ancestors("refs/remotes/origin/main"),
+        "Release numbering must come from the first-parent history of origin/main",
+    )
+    prepared(git, record)
+    git.command("checkout", "--detach", commit)
+
+
 def checkout_plan(git):
     commit = git.text("rev-parse", "HEAD")
     require(
@@ -2065,6 +2077,7 @@ def main():
         choices=[
             "intent",
             "prepare",
+            "checkout-numbered",
             "plan",
             "latest",
             "image-state",
@@ -2082,7 +2095,14 @@ def main():
     parser.add_argument("--image-tag")
     parser.add_argument("--verify-target-sha", action="store_true")
     args = parser.parse_args()
-    git, gh = Git(args.root), GitHub()
+    git = Git(args.root)
+    if args.action == "checkout-numbered":
+        require(
+            os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main"
+        )
+        checkout_numbered(git, os.environ["RELEASE_SHA"], os.environ["GITHUB_RUN_ID"])
+        return
+    gh = GitHub()
     if args.action == "classification":
         if policy_at(git, "HEAD")["version"]["scheme"] == "upstream-revision":
             return

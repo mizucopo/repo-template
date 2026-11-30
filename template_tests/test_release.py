@@ -357,6 +357,38 @@ class NumberMainTest(NumberingRepository):
         (self.root / m.POLICY).write_text(json.dumps(policy))
         self.commit("enable Tauri tag numbering")
 
+    def test_checkout_numbered_uses_the_reserved_commit_after_main_advances(self):
+        event_sha = self.merge_pr(1)
+        first = m.prepare(self.git, self.gh, "101")
+        self.sync()
+        self.merge_pr(2)
+        second = m.prepare(self.git, self.gh, "102")
+        command(self.root, "checkout", "--detach", event_sha)
+
+        with self.assertRaisesRegex(m.PreparationError, "this run's numbering commit"):
+            m.checkout_numbered(self.git, second["release_sha"], "101")
+        self.assertEqual(command(self.root, "rev-parse", "HEAD"), event_sha)
+        m.checkout_numbered(self.git, first["release_sha"], "101")
+        self.assertEqual(command(self.root, "rev-parse", "HEAD"), first["release_sha"])
+
+    def test_checkout_numbered_requires_main_ancestry_and_the_reserved_tag(self):
+        self.enable_tauri_tag_numbering()
+        event_sha = self.merge_pr(1)
+        result = m.prepare(self.git, self.gh, "101")
+        sha, tag = result["release_sha"], result["release_tag"]
+        command(self.root, "update-ref", "refs/remotes/origin/main", f"{event_sha}^")
+        with self.assertRaisesRegex(m.PreparationError, "first-parent history"):
+            m.checkout_numbered(self.git, sha, "101")
+        command(self.root, "update-ref", "refs/remotes/origin/main", event_sha)
+        tag_oid = command(self.root, "rev-parse", f"refs/tags/{tag}")
+        command(self.root, "update-ref", f"refs/tags/{tag}", event_sha)
+        with self.assertRaisesRegex(m.PreparationError, "does not point"):
+            m.checkout_numbered(self.git, sha, "101")
+        self.assertEqual(command(self.root, "rev-parse", "HEAD"), event_sha)
+        command(self.root, "update-ref", f"refs/tags/{tag}", tag_oid)
+        m.checkout_numbered(self.git, sha, "101")
+        self.assertEqual(command(self.root, "rev-parse", "HEAD"), sha)
+
     def test_tauri_tag_numbering_preserves_main_and_tracks_consecutive_releases(self):
         self.enable_tauri_tag_numbering()
         unclassified = self.merge_pr(1)

@@ -61,6 +61,46 @@ jobs:
           CARGO_AUDIT: ${{ runner.temp }}/security-tools/bin/cargo-audit
         run: python -m template_tests.run_template_tests --jobs 3
 
+  tauri-release-codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Generated workflows have no lines in the template PR diff.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Generate Tauri release fixture
+        run: |
+          python -m pip install copier==9.17.1
+          copier copy --trust --defaults \
+            -d use_tauri=true -d use_rust=true -d use_gh_actions_tauri_build=true \
+            -d tauri_release_commit=tag -d tauri_distribution_smoke=true \
+            . "$RUNNER_TEMP/tauri-project"
+          test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-build.yml"
+          mv "$RUNNER_TEMP/tauri-project" .generated-tauri
+      - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+        with:
+          languages: actions
+          build-mode: none
+          source-root: .generated-tauri
+      - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+        with:
+          upload: never
+          output: ${{ runner.temp }}/tauri-codeql-results
+      - name: Require clean Actions analysis for the generated Tauri release
+        run: |
+          jq -e '
+            [.runs[].results[]
+             | select(any(.locations[]; .physicalLocation.artifactLocation.uri
+               | endswith(".github/workflows/tauri-build.yml")))]
+            | if length == 0 then true else halt_error(1) end
+          ' "$RUNNER_TEMP/tauri-codeql-results/actions.sarif"
+
   rust-release-fixture:
     runs-on: ubuntu-latest
     steps:

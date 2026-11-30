@@ -111,14 +111,14 @@ python3 template_tests/actions_timing.py 46374741783/1 46374741783/2
 
 生成ワークフローの外部 Action は [`_action_pins.yml.jinja`](_action_pins.yml.jinja) から、公式タグに対応する完全 SHA とバージョン注記を出力します。採用先の Dependabot などが先に更新した場合、公式タグと互換性を確認し、上流の pin を先に更新してください。採用先のより新しい pin を機械的に戻したり、Dependabot を一律に無効化したりしません。テンプレート自身の CI は Jinja を使わないため直接 SHA を書き、同じ pin であることをテストします。
 
-正式版の actionlint が `concurrency.queue` を解釈できるようになるまでは、queue 対応の [上流 PR #654](https://github.com/rhysd/actionlint/pull/654) の固定 commit を使用します。Git と Go 1.25 以降を用意し、リポジトリのルートで次を実行します。ダウンロードとビルドが成功した場合にだけローカルのバイナリを更新し、グローバルの actionlint は変更しません。
+正式版の actionlint が `concurrency.queue` と `cache-mode` に対応するまでは、[上流 PR #654](https://github.com/rhysd/actionlint/pull/654) と [上流 PR #745](https://github.com/rhysd/actionlint/pull/745) の固定 commit でビルドします。Git と Go 1.25 以降を用意し、リポジトリのルートで次を実行します。ダウンロードとビルドが成功した場合にだけローカルのバイナリを更新し、グローバルの actionlint は変更しません。
 
 ```sh
 bash .github/scripts/install-actionlint.sh
 export PATH="$PWD/.tools/bin:$PATH"
 ```
 
-生成先でワークフローを検証する場合も同じスクリプトを使えます。queue の診断を無視せず、queue 対応が正式版に入った時点で上流の installer と検証を切り替えます。
+生成先でワークフローを検証する場合も同じスクリプトを使えます。テンプレート CI は、Rust CLI 併用・タグ採番・起動検証付きの構成を生成し、Tauri 配布ワークフローを Actions 用 CodeQL で解析します。
 
 ローカル Docker builder が利用できる場合は、公開テスト文字列だけの fixture で root・subdirectory の実入力除外も検証できます。必要なら `DOCKER_CONTEXT` で builder を選択します。外部 image の取得・push は行いません。
 
