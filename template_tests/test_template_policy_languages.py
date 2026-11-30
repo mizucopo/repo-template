@@ -14,6 +14,7 @@ from test_template_policy import CHECKER, POLICY, REPO, WORKFLOW, git, record
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
 TAURI_QUALITY = ".github/workflows/tauri-quality-checks.yml"
 TAURI_RELEASE = ".github/workflows/tauri-build.yml"
+CHROME_RELEASE = ".github/workflows/chrome-extension-release.yml"
 
 
 class TemplateLanguagePolicyTests(unittest.TestCase):
@@ -211,14 +212,15 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 record(head, "Apply a regular Copier update")
                 self.verify(base, head)
 
-    def migrate_to_tauri(self, head, *, release=True, codeql=True, coverage=True):
+    def migrate_to_tauri(self, head, *answers, release=True, codeql=True, coverage=True, native=True):
+        arguments = [part for answer in answers for part in ("-d", answer)]
         self.copier(
             "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
             "-d", "use_chrome_extension=false", "-d", "use_gh_actions_chrome_extension_release=false",
-            "-d", "use_tauri=true", "-d", "use_gh_actions_native_pr=true",
+            "-d", "use_tauri=true", "-d", f"use_gh_actions_native_pr={str(native).lower()}",
             "-d", f"use_gh_actions_tauri_build={str(release).lower()}",
             "-d", f"use_gh_actions_codeql={str(codeql).lower()}",
-            "-d", f"vitest_coverage={str(coverage).lower()}", cwd=head,
+            "-d", f"vitest_coverage={str(coverage).lower()}", *arguments, cwd=head,
         )
         record(head, "Apply the canonical Tauri profile")
 
@@ -237,7 +239,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 self.migrate_to_tauri(head)
                 if update_revision:
                     self.assertIn("# Canonical revision update", (head / TAURI_QUALITY).read_text())
-                self.assertFalse((head / ".github/workflows/chrome-extension-release.yml").exists())
+                self.assertFalse((head / CHROME_RELEASE).exists())
                 self.assertNotIn("@types/chrome", (head / "package.json").read_text())
                 manifest = head / "package.json"
                 values = json.loads(manifest.read_text())
@@ -276,13 +278,23 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             ("tsconfig.json", "tsconfig.json:compilerOptions.moduleResolution"),
             ("package.json", "package.json:scripts.build"),
             (".github/release.json", ".github/release.json:version.sources"),
-            (".github/workflows/chrome-extension-release.yml", ".github/workflows/chrome-extension-release.yml"),
+            (CHROME_RELEASE, CHROME_RELEASE),
         ):
             with self.subTest(retained=name):
                 shutil.copyfile(base / name, head / name)
                 record(head, f"Retain the old {name} instead of applying the Tauri profile")
                 self.verify(base, head, failure)
                 git(head, "reset", "--hard", migrated)
+
+        tauri_config = head / "src-tauri/tauri.conf.json"
+        values = json.loads(tauri_config.read_text())
+        del values["build"]["frontendDist"]
+        del values["version"]
+        tauri_config.write_text(json.dumps(values))
+        record(head, "Omit the Tauri frontend build directory and version field")
+        self.verify(base, head, "src-tauri/tauri.conf.json:build.frontendDist")
+        self.verify(base, head, "src-tauri/tauri.conf.json:version")
+        git(head, "reset", "--hard", migrated)
 
         (head / POLICY).write_text(json.dumps({
             "local_workflows": [], "local_managed_keys": ["package.json:scripts.check"],
@@ -303,6 +315,32 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         base, head = self.project("quality-only", "use_chrome_extension=true")
         self.migrate_to_tauri(head, release=False, codeql=False, coverage=False)
         self.verify(base, head)
+
+    def test_chrome_release_workflow_still_requires_tauri_distribution_if_old_answer_drifted(self):
+        base, head = self.project(
+            "release-answer-drift", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
+        )
+        answers = base / ".copier-answers.yml"
+        answers.write_text(answers.read_text().replace(
+            "use_gh_actions_chrome_extension_release: true", "use_gh_actions_chrome_extension_release: false",
+        ))
+        self.assertTrue((base / CHROME_RELEASE).exists())
+        record(base, "Change the answer while the Chrome release workflow remains active")
+        self.migrate_to_tauri(head, release=False, codeql=False, coverage=False)
+        self.verify(base, head, TAURI_RELEASE)
+
+    def test_chrome_to_tauri_migration_preserves_checks_inside_continuing_workflows(self):
+        base, head = self.project(
+            "shared-checks", "use_chrome_extension=true", "use_rust=true",
+            "rust_quality_unittest=true", "use_gh_actions_codeql=true",
+            "codeql_languages=[actions, javascript-typescript]",
+        )
+        self.migrate_to_tauri(
+            head, "rust_quality_unittest=false", "codeql_languages=[actions]",
+            native=False, release=False, coverage=False,
+        )
+        self.verify(base, head, ".copier-answers.yml:rust_quality_unittest")
+        self.verify(base, head, ".copier-answers.yml:codeql_languages")
 
     def test_disabling_chrome_without_selecting_tauri_is_still_rejected(self):
         base, head = self.project("disable-chrome", "use_chrome_extension=true")
