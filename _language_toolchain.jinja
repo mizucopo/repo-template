@@ -17,16 +17,27 @@
 {% set npm_dev_tools = {
   "@types/chrome": "^0.3.7",
   "jsdom": "^31.0.1",
-  "oxlint": "^1.91.0",
+  "oxlint": "^1.95.0",
   "oxlint-tsgolint": "^7.0.2006",
   "prettier": "^3.9.10",
   "typescript": "^7.0.2",
-  "vite": "^8.3.6",
-  "vitest": "^5.1.0",
+  "vite": "^8.4.0",
+  "vitest": "^5.1.2",
 } %}
 
+{# Only dependencies generated for this root package are maintained upstream. #}
+{% macro npm_managed_dependencies(chrome, tauri, coverage, environment) -%}
+  {%- set optional = ["@types/chrome", "@vitest/coverage-v8", "jsdom", "vite"] -%}
+  {%- set selected = ["@types/node"] -%}
+  {%- if chrome %}{% set selected = selected + ["@types/chrome"] %}{% endif -%}
+  {%- if tauri %}{% set selected = selected + ["vite"] %}{% endif -%}
+  {%- if coverage %}{% set selected = selected + ["@vitest/coverage-v8"] %}{% endif -%}
+  {%- if environment == "jsdom" %}{% set selected = selected + ["jsdom"] %}{% endif -%}
+  {{- (selected + (npm_dev_tools.keys() | reject("in", optional) | list)) | sort | join(",") -}}
+{%- endmacro %}
+
 {# Keep Node 24 and 26 types aligned with the supported runtime selections. #}
-{% set npm_node_types = {"24": "^24.13.3", "26": "^26.6.6"} %}
+{% set npm_node_types = {"24": "^24.19.4", "26": "^26.6.6"} %}
 
 {% macro npm_node_types_for(version) -%}
   {%- set major = (version | trim).split(".")[0].lstrip("v") -%}

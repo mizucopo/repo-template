@@ -212,7 +212,9 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(commit.returncode, 0, commit.stdout)
 
     @staticmethod
-    def expected_dependabot_config(*updates: tuple[str, str]) -> str:
+    def expected_dependabot_config(
+        *updates: tuple[str, str], root_npm_ignored: tuple[str, ...] = ()
+    ) -> str:
         lines = ["version: 2", "updates:"]
         for ecosystem, directory in updates:
             lines.extend(
@@ -241,6 +243,19 @@ class TemplateTest(unittest.TestCase):
                         '          - "patch"',
                     ]
                 )
+            if (ecosystem, directory) == ("npm", "/") and root_npm_ignored:
+                lines.extend([
+                    "    # Shared tools are updated in repo-template and distributed with Copier.",
+                    "    ignore:",
+                ])
+                for dependency in root_npm_ignored:
+                    lines.extend([
+                        f'      - dependency-name: "{dependency}"',
+                        "        update-types:",
+                        '          - "version-update:semver-major"',
+                        '          - "version-update:semver-minor"',
+                        '          - "version-update:semver-patch"',
+                    ])
         return "\n".join(lines) + "\n"
 
     def test_docker_build_context_policy_is_generated_only_for_docker(self) -> None:
@@ -2031,7 +2046,7 @@ except m.PreparationError as exc:
                 dev_dependencies = package["devDependencies"]
 
                 self.assertEqual(dev_dependencies["typescript"], "^7.0.2")
-                self.assertEqual(dev_dependencies["oxlint"], "^1.91.0")
+                self.assertEqual(dev_dependencies["oxlint"], "^1.95.0")
                 self.assertEqual(
                     dev_dependencies["oxlint-tsgolint"],
                     "^7.0.2006",
@@ -4366,10 +4381,43 @@ except m.PreparationError as exc:
                     self.assertFalse(dependabot_config.exists())
                     continue
 
+                ignored: tuple[str, ...] = ()
+                if ("npm", "/") in expected_updates:
+                    manifest = json.loads((destination / "package.json").read_text())
+                    ignored = tuple(sorted(set(manifest["devDependencies"]) - {"@tauri-apps/cli"}))
                 self.assertEqual(
                     dependabot_config.read_text(),
-                    self.expected_dependabot_config(*expected_updates),
+                    self.expected_dependabot_config(*expected_updates, root_npm_ignored=ignored),
                 )
+
+    def test_root_npm_excludes_only_generated_tools_with_optional_vitest(self) -> None:
+        for node_version in ("24", "26"):
+            with self.subTest(node=node_version):
+                result, destination = self.copy_template(
+                    "use_python=false", "use_tauri=true",
+                    f"node_version={node_version}", "vitest_coverage=true",
+                    "vitest_environment=jsdom",
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                config = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
+                npm = next(update for update in config["updates"]
+                           if (update["package-ecosystem"], update["directory"]) == ("npm", "/"))
+                names = {entry["dependency-name"] for entry in npm["ignore"]}
+                self.assertEqual(names, {
+                    "@types/node", "@vitest/coverage-v8", "jsdom", "oxlint",
+                    "oxlint-tsgolint", "prettier", "typescript", "vite", "vitest",
+                })
+                package = json.loads((destination / "package.json").read_text())
+                dev = package["devDependencies"]
+                self.assertTrue(dev["@types/node"].startswith(f"^{node_version}."))
+                self.assertEqual(dev["vitest"], dev["@vitest/coverage-v8"])
+                self.assertNotIn("@tauri-apps/cli", names)
+                self.assertNotIn("@tauri-apps/api", names)
+                for entry in npm["ignore"]:
+                    self.assertEqual(set(entry["update-types"]), {
+                        "version-update:semver-major", "version-update:semver-minor",
+                        "version-update:semver-patch",
+                    })
 
     def test_github_actions_dependabot_selection_survives_recopy(self) -> None:
         configurations = {

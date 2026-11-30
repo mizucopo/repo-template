@@ -43,14 +43,14 @@ class NodeCommonizationTest(unittest.TestCase):
         chrome, chrome_package = self.render("chrome", CHROME)
         tauri, tauri_package = self.render("tauri", TAURI | {"node_version": "26"})
         for path, package, expected_types in (
-            (chrome, chrome_package, "^24.13.3"),
+            (chrome, chrome_package, "^24.19.4"),
             (tauri, tauri_package, "^26.6.6"),
         ):
             self.assertIn('environment: "node"', (path / "vitest.config.ts").read_text())
             self.assertNotIn("setupFiles:", (path / "vitest.config.ts").read_text())
             self.assertNotIn("coverage:", (path / "vitest.config.ts").read_text())
             self.assertEqual(package["devDependencies"]["@types/node"], expected_types)
-            self.assertEqual(package["devDependencies"]["vitest"], "^5.1.0")
+            self.assertEqual(package["devDependencies"]["vitest"], "^5.1.2")
             self.assertNotIn("jsdom", package["devDependencies"])
             self.assertNotIn("@vitest/coverage-v8", package["devDependencies"])
             self.assertNotIn("test:coverage", package["scripts"])
