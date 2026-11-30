@@ -206,9 +206,7 @@ use_tauri:
   default: false
   help: "Tauri の利用有無"
   validator: >-
-    {% if use_tauri and use_rust %}
-    Tauri は専用の src-tauri Cargo プロジェクトを生成するため、use_rust と同時には利用できません。
-    {% elif use_tauri and use_chrome_extension %}
+    {% if use_tauri and use_chrome_extension %}
     Tauri と Chrome Extension は package.json と src/ を共有するため、同時には利用できません。
     {% endif %}
 
@@ -399,7 +397,9 @@ use_gh_actions_docker_release:
   when: "{{ use_docker and use_version_management }}"
   help: ".github/workflows/docker-release.yml を生成"
   validator: >-
-    {% if use_gh_actions_docker_release and not use_version_management %}
+    {% if use_gh_actions_docker_release and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、Docker Release workflow は未対応です。use_gh_actions_docker_release=false を指定してください。
+    {% elif use_gh_actions_docker_release and not use_version_management %}
     use_gh_actions_docker_release=true の場合は use_version_management=true が必要です。
     {% endif %}
 
@@ -570,7 +570,9 @@ use_gh_actions_release:
   when: "{{ use_version_management and not use_gh_actions_docker_release }}"
   help: ".github/workflows/release.yml を生成（docker-release 無効時のみ）"
   validator: >-
-    {% if use_gh_actions_release and not use_version_management %}
+    {% if use_gh_actions_release and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、Release workflow は未対応です。use_gh_actions_release=false を指定してください。
+    {% elif use_gh_actions_release and not use_version_management %}
     use_gh_actions_release=true の場合は use_version_management=true が必要です。
     {% endif %}
 
@@ -580,7 +582,9 @@ use_gh_actions_native_pr:
   when: "{{ use_rust or use_tauri }}"
   help: "Rust CLI/Tauri のネイティブ PR 検証を既存の品質ゲートに追加"
   validator: >-
-    {% if use_gh_actions_native_pr and not (use_rust or use_tauri) %}
+    {% if use_gh_actions_native_pr and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、ネイティブ PR 検証は未対応です。use_gh_actions_native_pr=false を指定してください。
+    {% elif use_gh_actions_native_pr and not (use_rust or use_tauri) %}
     ネイティブ PR 検証には use_rust=true または use_tauri=true が必要です。
     {% endif %}
 
@@ -732,7 +736,9 @@ use_gh_actions_tauri_build:
   when: "{{ use_tauri }}"
   help: ".github/workflows/tauri-build.yml を生成（mainへのPRマージ後にWindows x64/ARM64・Mac ARM64のZIPをGitHub Releaseへ公開）"
   validator: >-
-    {% if use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
+    {% if use_gh_actions_tauri_build and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、Tauri 配布 workflow は未対応です。use_gh_actions_tauri_build=false を指定してください。
+    {% elif use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
@@ -866,7 +872,9 @@ use_gh_actions_docker_project_pipeline:
   when: "{{ use_docker and use_version_management }}"
   help: "固定公開宣言とproject hookを使うDocker Hub向け品質確認・複数image release workflowを生成"
   validator: >-
-    {% if use_gh_actions_docker_project_pipeline and not (use_docker and use_version_management) %}
+    {% if use_gh_actions_docker_project_pipeline and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、Docker project pipeline は未対応です。use_gh_actions_docker_project_pipeline=false を指定してください。
+    {% elif use_gh_actions_docker_project_pipeline and not (use_docker and use_version_management) %}
     use_gh_actions_docker_project_pipeline=true には use_docker=true と use_version_management=true が必要です。
     {% elif use_gh_actions_docker_project_pipeline and use_aws_ecr %}
     project Docker pipelineはDocker Hub専用です。use_aws_ecr=false を指定してください。
@@ -1016,7 +1024,9 @@ use_gh_actions_cargo_audit:
   default: false
   help: "Rust の cargo-audit 依存脆弱性検査を生成（初期状態は無効）"
   validator: >-
-    {% if use_gh_actions_cargo_audit and not (use_rust or use_tauri) %}
+    {% if use_gh_actions_cargo_audit and use_rust and use_tauri %}
+    Rust CLI と Tauri を併用する場合、cargo-audit 検査は未対応です。use_gh_actions_cargo_audit=false を指定してください。
+    {% elif use_gh_actions_cargo_audit and not (use_rust or use_tauri) %}
     cargo-audit 検査には use_rust=true または use_tauri=true が必要です。
     {% endif %}
 

@@ -38,7 +38,9 @@ Docker の通常 build 入力は Rust/Python の回答に応じて許可しま�
 
 Docker PR 品質確認は既定で従来どおり Ubuntu 単一 job を生成します。任意の platform matrix、test stage、オフライン smoke、製品固有 hook は生成先の **docs/docker-build-context.md** を参照してください。
 
-Tauri と root Rust、Tauri と Chrome Extension は同時に選べません。Tauri の表示名 `tauri_product_name` と package 名 `tauri_package_name` は別です。package 名の既定値は `project_name` で、回答で明示的に変更できます。icon は初回生成後に project が所有し、更新時も変更・削除を保持します。
+`use_rust=true` と `use_tauri=true` を指定すると、ルートの Rust CLI と `src-tauri/` のデスクトップアプリを併用できます。両方の品質ワークフローと各 Cargo プロジェクトの Dependabot 設定を生成します。併用時に利用できるのは通常の品質検証で、共通の公開ワークフロー、追加のネイティブ PR 検証、cargo-audit には対応していません。
+
+Tauri と Chrome Extension は同時に選べません。Tauri の表示名 `tauri_product_name` と package 名 `tauri_package_name` は別です。package 名の既定値は `project_name` で、回答で明示的に変更できます。icon は初回生成後に project が所有し、更新時も変更・削除を保持します。
 
 `use_version_management` は package/manifest version の管理を選びます。Python・Rust・Chrome Extension・Tauri には必須です。version の必要がない文書・設定 repository では無効にできます。version 管理と公開は別の選択です。
 
