@@ -49,7 +49,7 @@ class ReleaseTemplateTest(unittest.TestCase):
                     self.assertEqual(
                         job["permissions"]["contents"], "read" if read_only else "write"
                     )
-                    checkout, verify, *_ = job["steps"]
+                    checkout, setup_python, verify, *_ = job["steps"]
                     self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
                     self.assertEqual(
                         checkout["with"],
@@ -59,6 +59,12 @@ class ReleaseTemplateTest(unittest.TestCase):
                             "persist-credentials": not read_only,
                         },
                     )
+                    self.assertEqual(
+                        setup_python["uses"].split("@", 1)[0], "actions/setup-python"
+                    )
+                    self.assertEqual(setup_python["with"], {"python-version": "3.14"})
+                    self.assertNotIn("if", setup_python)
+                    self.assertNotIn("continue-on-error", setup_python)
                     self.assertEqual(
                         verify["run"], "python -I .github/scripts/release.py checkout-numbered"
                     )

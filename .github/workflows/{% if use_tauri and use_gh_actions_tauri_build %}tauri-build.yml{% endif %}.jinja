@@ -18,6 +18,10 @@
           ref: {{ '${{ github.sha }}' }}
           fetch-depth: 0
           persist-credentials: {{ 'false' if read_only else 'true' }}
+      - name: Set up Python for release verification
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version: "3.14"
       - name: Verify and checkout numbering commit
         run: python -I .github/scripts/release.py checkout-numbered
 {% endmacro -%}
