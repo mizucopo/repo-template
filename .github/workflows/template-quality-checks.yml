@@ -116,6 +116,7 @@ jobs:
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d use_gh_actions_tauri_build=true \
             -d tauri_release_commit=tag -d tauri_distribution_smoke=true \
+            -d 'tauri_release_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,aarch64-apple-darwin]' \
             . "$RUNNER_TEMP/tauri-project"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-build.yml"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-release-monitor.yml"
@@ -209,3 +210,63 @@ jobs:
           RUST_RELEASE_TARGET: ${{ matrix.target }}
         shell: bash
         run: python rust_release_smoke.py --target "$RUST_RELEASE_TARGET"
+
+  tauri-distribution-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Export the generated Tauri fixture
+        run: |
+          python -m pip install copier==9.17.1
+          python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tauri-distribution-fixture
+          path: ${{ runner.temp }}/tauri-distribution-fixture
+          include-hidden-files: true
+          if-no-files-found: error
+
+  tauri-distribution-smoke:
+    needs: tauri-distribution-fixture
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tauri-distribution-fixture
+          path: ${{ runner.temp }}/tauri-distribution-fixture
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build the generated ZIP and verify WebView startup
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture
+        env:
+          TAURI_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          bash_path="$BASH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bash_path="$(cygpath -w "$bash_path")"
+          fi
+          python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS" --bash "$bash_path"

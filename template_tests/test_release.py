@@ -204,7 +204,6 @@ class NumberingRepository(unittest.TestCase):
         command(self.root, "reset", "--hard", "FETCH_HEAD")
 
 
-class ChromeToTauriNumberingTest(NumberingRepository):
     def install_rendered_numbering(self, version, *answers):
         helper = test_template.TemplateTest()
         self.addCleanup(helper.doCleanups)
@@ -226,6 +225,47 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         spec.loader.exec_module(release)
         return release
 
+class RustToTauriNumberingTest(NumberingRepository):
+    def test_verified_cli_to_tauri_continues_semver_and_preserves_old_tag(self):
+        cli = self.install_rendered_numbering(
+            "2.1.0", "use_rust=true", "use_gh_actions_release=true",
+            'rust_verified_distribution={"license_check":"scripts/check-license.sh"}',
+        )
+        self.commit("Initial Rust CLI profile")
+        self.merge_pr(1)
+        earlier = cli.prepare(cli.Git(self.root), self.gh, "101")
+        self.assertEqual(earlier["version"], "2.1.1")
+        cli_tag = command(self.remote, "rev-parse", "2.1.1")
+        self.sync()
+
+        gui = self.install_rendered_numbering(
+            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "tauri_release_commit=tag",
+        )
+        (self.root / "Cargo.toml").unlink()
+        source = self.merge_pr(2, "major")
+        git = gui.Git(self.root)
+        release = gui.prepare(git, self.gh, "102")
+        self.assertEqual(release["release_tag"], "3.0.0")
+        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^"), source)
+        self.assertEqual(command(self.remote, "rev-parse", "2.1.1"), cli_tag)
+        self.assertEqual(gui.prepare(git, self.gh, "102"), release)
+        self.sync()
+        self.merge_pr(3)
+        self.assertEqual(gui.prepare(git, self.gh, "103")["version"], "3.0.1")
+
+    def test_tauri_can_adopt_semver_from_an_unnumbered_cli(self):
+        self.install_rendered_numbering("2.1.0", "use_rust=true", "use_gh_actions_release=true")
+        self.commit("Initial Rust CLI profile")
+        gui = self.install_rendered_numbering(
+            "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true",
+        )
+        (self.root / "Cargo.toml").unlink()
+        self.merge_pr(1, "major")
+        self.assertEqual(gui.prepare(gui.Git(self.root), self.gh, "101")["version"], "3.0.0")
+
+
+class ChromeToTauriNumberingTest(NumberingRepository):
     def start_chrome(self, version):
         chrome = self.install_rendered_numbering(
             version, "use_chrome_extension=true",

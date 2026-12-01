@@ -1,3 +1,6 @@
+{# The Tauri CLI requires the Rust runtime and JavaScript API to share a minor release. #}
+{% set tauri_version_requirement = "~2.13.0" -%}
+{% set tauri_build_version_requirement = "~2.8.0" -%}
 {# Source of truth for the shared manifest fields; app settings belong to their project. #}
 {% set rust_edition = "2024" %}
 {% set rust_components = ["rustfmt", "clippy"] %}

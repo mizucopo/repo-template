@@ -26,6 +26,9 @@ _exclude:
   - "_release_distribution.yml"
   - "_release_rust_builds.yml"
   - "_tauri_platforms"
+  - "_tauri_distribution.yml"
+  - "_tauri_linux_dependencies.yml"
+  - "_native_project_hook.yml"
   - "_tauri_release_monitor.py"
   - "_native_targets.yml"
   - "_native_pr_job.yml"
@@ -684,6 +687,7 @@ tauri_native_pr_targets:
   type: str
   multiselect: true
   choices:
+    - x86_64-unknown-linux-gnu
     - x86_64-pc-windows-msvc
     - aarch64-pc-windows-msvc
     - aarch64-apple-darwin
@@ -692,10 +696,20 @@ tauri_native_pr_targets:
     - aarch64-pc-windows-msvc
     - aarch64-apple-darwin
   when: "{{ use_tauri and use_gh_actions_native_pr }}"
-  help: "Tauri の Windows/macOS ネイティブ PR 回帰対象（既存の Linux ゲートは維持）"
+  help: "Tauri のネイティブ PR 回帰対象（既存の Linux ゲートは維持）"
   validator: >-
     {% if not tauri_native_pr_targets or (tauri_native_pr_targets | unique | list | length) != (tauri_native_pr_targets | length) %}
     Tauri のネイティブ PR 対象を一つ以上、重複なしで選択してください。
+    {% endif %}
+
+tauri_native_pr_distribution:
+  type: bool
+  default: false
+  when: "{{ use_tauri and use_gh_actions_native_pr }}"
+  help: "Tauri のネイティブ PR で共通の配布 ZIP の作成と起動検証を追加"
+  validator: >-
+    {% if tauri_native_pr_distribution and not (use_tauri and use_gh_actions_native_pr) %}
+    Tauri の配布 PR 検証には use_tauri=true と use_gh_actions_native_pr=true が必要です。
     {% endif %}
 
 rust_release_verify_existing_script:
@@ -742,6 +756,16 @@ use_gh_actions_tauri_build:
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
+tauri_release_native_hook:
+  type: bool
+  default: false
+  when: "{{ use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook }}"
+  help: "公開前の Tauri runner からも scripts/native-pr-hook.sh を実行"
+  validator: >-
+    {% if tauri_release_native_hook and not (use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook) %}
+    公開前の Tauri hook には Tauri 配布とネイティブ PR hook の有効化が必要です。
+    {% endif %}
+
 tauri_release_commit:
   type: str
   default: main
@@ -755,6 +779,7 @@ tauri_release_targets:
   type: str
   multiselect: true
   choices:
+    - x86_64-unknown-linux-gnu
     - x86_64-pc-windows-msvc
     - aarch64-pc-windows-msvc
     - aarch64-apple-darwin
@@ -775,11 +800,21 @@ tauri_distribution_smoke:
   when: "{{ use_tauri and use_gh_actions_tauri_build }}"
   help: "配布 ZIP をネイティブ runner で展開し、アプリのプロセスが起動することを検証"
 
+tauri_distribution_smoke_script:
+  type: str
+  default: ""
+  when: "{{ use_tauri and (use_gh_actions_tauri_build or tauri_native_pr_distribution) }}"
+  help: "展開済みアプリの起動を検証する製品スクリプト（TARGET EXECUTABLE ZIP）"
+  validator: >-
+    {% if tauri_distribution_smoke_script and not tauri_distribution_smoke_script | regex_search('^(scripts|tests)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]sh$') %}
+    Tauri の起動検証には scripts/ または tests/ 以下のシェルスクリプトを指定してください。
+    {% endif %}
+
 tauri_distribution_licenses:
   type: yaml
   default: []
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
-  help: "Windows ZIP と macOS bundle の licenses/ に同梱するリポジトリ相対のライセンス・NOTICE ファイル"
+  when: "{{ use_tauri and (use_gh_actions_tauri_build or tauri_native_pr_distribution) }}"
+  help: "Linux/Windows ZIP と macOS bundle の licenses/ に同梱するリポジトリ相対のライセンス・NOTICE ファイル"
   validator: >-
     {% if tauri_distribution_licenses is not sequence or tauri_distribution_licenses is string or tauri_distribution_licenses is mapping %}
     同梱するファイルパスをリストで指定してください。

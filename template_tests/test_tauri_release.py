@@ -709,3 +709,34 @@ class TauriMacosOnlyReleaseTest(TauriReleaseFixture):
                     (self.asset_dir / name).write_bytes(content)
                 result = self.run_step("Verify distribution ZIPs")
                 self.assertNotEqual(result.returncode, 0, result.stdout)
+
+
+class TauriFourTargetReleaseTest(TauriReleaseFixture):
+    answers = (
+        'tauri_release_targets=["x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc",'
+        '"aarch64-pc-windows-msvc","aarch64-apple-darwin"]',
+    )
+    platforms = ("linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64")
+
+    def test_linux_zip_is_required_and_only_missing_asset_is_uploaded_on_retry(self):
+        self.assertIn(
+            {"platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
+            self.jobs["build"]["strategy"]["matrix"]["include"],
+        )
+        linux, *others = self.release(4)["assets"]
+        self.write_state(releases=[{**self.release(0), "assets": others}])
+        self.assertEqual(self.inspect()["release_asset_exists"], "false")
+
+        linux_zip = self.asset_dir / linux["name"]
+        content = linux_zip.read_bytes()
+        linux_zip.unlink()
+        self.assertNotEqual(self.run_step("Verify distribution ZIPs").returncode, 0)
+        linux_zip.write_bytes(content)
+        result = self.run_step("Verify distribution ZIPs")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+        result = self.run_step("Create GitHub Release")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assert_published()
+        upload, = self.uploads()
+        self.assertEqual(Path(upload[upload.index("--input") + 1]), linux_zip)

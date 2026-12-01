@@ -1,18 +1,23 @@
-{% from "_action_pins.yml.jinja" import action %}{% from '_native_targets.yml.jinja' import native_targets %}  native-pr-checks:
+{% from "_action_pins.yml.jinja" import action %}{% from '_native_targets.yml.jinja' import native_targets %}{% from '_tauri_platforms.jinja' import tauri_platforms, tauri_runner_overrides, tauri_zip_output %}{% set package_tauri = use_tauri and tauri_native_pr_distribution %}  native-pr-checks:
     strategy:
       fail-fast: false
       matrix:
         include:
 {% for target in (tauri_native_pr_targets if use_tauri else rust_release_targets) %}          - target: {{ target }}
-            runner: {{ native_targets[target][0] }}
+            runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) if use_tauri else native_targets[target][0] }}
+{% if package_tauri %}            platform: {{ tauri_platforms[target][0] }}
+{% endif -%}
 {% endfor %}    runs-on: {{ '${{ matrix.runner }}' }}
-    timeout-minutes: 45
+    timeout-minutes: {{ 60 if package_tauri else 45 }}
     defaults:
       run:
         shell: bash
     env:
       NATIVE_PR_TARGET: {{ '${{ matrix.target }}' }}
-    steps:
+{% if package_tauri %}      RUST_TARGET: {{ '${{ matrix.target }}' }}
+      ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
+      ZIP_PREFIX: tauri-pr
+{% endif %}    steps:
       - name: Checkout
         uses: {{ action('actions/checkout') }}
         with:
@@ -33,10 +38,12 @@
           rustup show
           rustup target add "$NATIVE_PR_TARGET"
 
-{% if use_native_pr_hook %}      - name: Run project preflight
-        timeout-minutes: 5
-        run: bash scripts/native-pr-hook.sh before
-
+{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_native_pr_targets -%}
+{% set tauri_matrix = true -%}
+{% set tauri_smoke_linux = package_tauri -%}
+{% include '_tauri_linux_dependencies.yml.jinja' %}
+{% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'before' -%}
+{% include '_native_project_hook.yml.jinja' %}
 {% endif %}{% if use_tauri %}      - name: Install locked Node dependencies and build frontend assets
         run: |
           npm ci
@@ -66,10 +73,15 @@
           path: {{ '${{ runner.temp }}/native-pr-artifacts/rust-release-${{ matrix.target }}' }}
           if-no-files-found: error
           overwrite: true
-{% endif %}{% if use_native_pr_hook %}
-      - name: Run project native verification
-        timeout-minutes: 5
-{% if use_rust %}        env:
-          NATIVE_PR_ARTIFACT_DIR: {{ '${{ runner.temp }}/native-pr-artifacts' }}
-{% endif %}        run: bash scripts/native-pr-hook.sh after
+{% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'after' -%}
+{% include '_native_project_hook.yml.jinja' %}
+{% endif %}{% if package_tauri -%}
+{% set distribution_targets = tauri_native_pr_targets -%}
+{% set distribution_smoke = true -%}
+{% include '_tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution
+        uses: {{ action('actions/upload-artifact') }}
+        with:
+          path: {{ tauri_zip_output(distribution_targets) }}
+          archive: false
+          if-no-files-found: error
 {% endif -%}

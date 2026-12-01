@@ -2,6 +2,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -105,6 +106,50 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.assertNotIn("secrets.", rendered)
         self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
         self.lint(path)
+
+    def test_tauri_pr_and_release_share_linux_packaging_and_project_checks(self):
+        targets = json.dumps(list(TARGETS))
+        root = self.copy(
+            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_gh_actions_native_pr=true", "use_native_pr_hook=true",
+            "tauri_native_pr_distribution=true", "tauri_native_pr_targets=" + targets,
+            "tauri_release_native_hook=true",
+            "tauri_release_targets=" + targets,
+            "tauri_distribution_smoke_script=scripts/check-webview.sh",
+        )
+        package = json.loads((root / "package.json").read_text())
+        cargo = tomllib.loads((root / "src-tauri/Cargo.toml").read_text())
+        tauri_versions = (
+            package["dependencies"]["@tauri-apps/api"], package["devDependencies"]["@tauri-apps/cli"],
+            cargo["dependencies"]["tauri"]["version"],
+        )
+        self.assertTrue(all(version.startswith("~") for version in tauri_versions))
+        self.assertEqual(len({version.rsplit(".", 1)[0] for version in tauri_versions}), 1)
+        pr = self.workflow(root, "tauri")
+        release = root / ".github/workflows/tauri-build.yml"
+        pr_job = yaml.safe_load(pr.read_text())["jobs"]["native-pr-checks"]
+        release_job = yaml.safe_load(release.read_text())["jobs"]["build"]
+        self.assertEqual(pr_job["strategy"]["matrix"]["include"], release_job["strategy"]["matrix"]["include"])
+        self.assertEqual(pr_job["strategy"]["matrix"]["include"][0], {
+            "target": "x86_64-unknown-linux-gnu", "platform": "linux-x86_64", "runner": "ubuntu-22.04",
+        })
+        shared_steps = (
+            "Run project preflight", "Run project native verification",
+            "Create Linux distribution ZIP", "Smoke test Linux distribution ZIP",
+            "Smoke test Windows distribution ZIP", "Smoke test macOS distribution ZIP",
+        )
+        for name in shared_steps:
+            before = next(step for step in pr_job["steps"] if step["name"] == name)
+            after = next(step for step in release_job["steps"] if step["name"] == name)
+            self.assertEqual(before, after)
+        for job in (pr_job, release_job):
+            names = [step["name"] for step in job["steps"]]
+            self.assertLess(names.index("Install Tauri Linux dependencies"), names.index(shared_steps[0]))
+            self.assertLess(names.index(shared_steps[0]), names.index(shared_steps[1]))
+            self.assertLess(names.index(shared_steps[1]), names.index("Build Linux application"))
+            self.assertLess(names.index(shared_steps[2]), names.index(shared_steps[3]))
+        self.lint(pr)
+        self.lint(release)
 
     def test_hook_nonzero_is_not_masked(self):
         root = self.copy(
