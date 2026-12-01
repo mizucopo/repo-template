@@ -17,9 +17,11 @@ jobs:
 {% endif %}    runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      POLICY_BASE_SHA: {% raw %}${{ github.event.pull_request.base.sha{% endraw %}{% if ruleset %}{% raw %} || github.event.merge_group.base_sha{% endraw %}{% endif %}{% raw %} }}{% endraw %}
-{% if ruleset %}      POLICY_CANDIDATE_SHA: {% raw %}${{ github.sha }}{% endraw %}
-{% else %}      POLICY_HEAD_SHA: {% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}
+{% if ruleset %}      POLICY_BASE_SHA: {% raw %}${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}{% endraw %}
+      POLICY_CANDIDATE_SHA: {% raw %}${{ github.sha }}{% endraw %}
+{% else %}      # pull_request_target runs from the default branch; pull_request.base.sha can be stale.
+      POLICY_BASE_SHA: {% raw %}${{ github.sha }}{% endraw %}
+      POLICY_HEAD_SHA: {% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}
       POLICY_PR_NUMBER: {% raw %}${{ github.event.pull_request.number }}{% endraw %}
 {% endif %}    steps:
 {% if ruleset %}      - name: Require immutable event revisions
@@ -33,8 +35,8 @@ jobs:
         shell: bash
         run: |
           if ! [[ "$POLICY_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$POLICY_HEAD_SHA" =~ ^[0-9a-f]{40}$ &&
-                  "$POLICY_PR_NUMBER" =~ ^[1-9][0-9]*$ && "$GITHUB_SHA" == "$POLICY_BASE_SHA" ]]; then
-            echo "::error::GitHub did not provide matching base and PR event inputs."
+                  "$POLICY_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::GitHub did not provide valid base and PR event inputs."
             exit 1
           fi
 {% endif %}      - name: Check out trusted base
