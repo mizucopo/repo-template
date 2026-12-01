@@ -66,7 +66,7 @@ def pr_lanes(suite, timings):
         units.setdefault(key, []).append(test_id)
 
     weighted = [
-        (sum(timings.get(test_id, 3.0) for test_id in ids), ids)
+        (sum(timings.get(test_id, 0.7) for test_id in ids), ids)
         for ids in units.values()
     ]
     lanes = [[] for _ in range(PR_SHARDS * PR_WORKERS)]

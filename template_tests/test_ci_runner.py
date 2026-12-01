@@ -60,6 +60,8 @@ class TemplateCIRunnerTest(unittest.TestCase):
                          f"'{pr_shards}' || '[0]') }}}}")
         self.assertEqual(strategy["fail-fast"], "false")
         steps = {step["name"]: step for step in regression["steps"]}
+        self.assertEqual(steps["Set up uv"]["with"]["enable-cache"], "false")
+        self.assertIn("copier==9.17.1", steps["Install Python template test tools"]["run"].split())
         self.assertEqual(steps["Run the full regression suite"]["if"], "matrix.shard == 0")
         self.assertEqual(steps["Run the full regression suite"]["run"],
                          "python -m template_tests.run_template_tests --jobs 3")
