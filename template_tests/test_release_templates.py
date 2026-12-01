@@ -182,7 +182,15 @@ class ReleaseTemplateTest(unittest.TestCase):
                             values["is_prerelease"], str(prerelease).lower()
                         )
 
-    def test_publication_projects_are_already_formatted(self):
+    def test_representative_publication_projects_are_already_formatted(self):
+        self.assert_publication_projects_are_formatted([
+            ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
+            ("use_tauri=true", "use_rust=true", "use_gh_actions_tauri_build=true",
+             "tauri_release_commit=tag"),
+            ("use_tauri=true", "use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+        ])
+
+    def test_remaining_publication_projects_are_already_formatted(self):
         chrome = (
             "use_chrome_extension=true",
             "use_gh_actions_chrome_extension_release=true",
@@ -193,8 +201,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             "use_docker=true",
             "use_gh_actions_docker_release=true",
         )
-        cases = [
-            chrome,
+        self.assert_publication_projects_are_formatted([
             ("use_chrome_extension=true", "use_rust=true", "use_gh_actions_release=true",
              'rust_release_targets=["x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc","aarch64-pc-windows-msvc","aarch64-apple-darwin"]'),
             chrome + (
@@ -203,7 +210,6 @@ class ReleaseTemplateTest(unittest.TestCase):
             chrome + ("chrome_extension_release_package_root_directory=" + "x" * 80,),
             tauri,
             tauri + ("use_rust=true",),
-            tauri + ("use_rust=true", "tauri_release_commit=tag"),
             tauri + ("use_gh_actions_native_pr=true",),
             chrome + ("use_repo_template_policy=true",),
             docker,
@@ -224,11 +230,9 @@ class ReleaseTemplateTest(unittest.TestCase):
                 "use_chrome_extension=true", "use_docker=true",
                 "use_gh_actions_docker_project_pipeline=true",
             ),
-            (
-                "use_tauri=true", "use_docker=true",
-                "use_gh_actions_docker_project_pipeline=true",
-            ),
-        ]
+        ])
+
+    def assert_publication_projects_are_formatted(self, cases):
         with tempfile.TemporaryDirectory() as tools_directory:
             tools = Path(tools_directory)
             prettier_cli = tools / "node_modules/.bin/prettier"

@@ -5,18 +5,35 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   template-quality-checks:
-    runs-on: macos-latest
+    needs: template-regression-tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every regression job to succeed
+        env:
+          REGRESSION_RESULT: ${{ needs.template-regression-tests.result }}
+        run: test "$REGRESSION_RESULT" = success
+
+  template-regression-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4]' || '[0]') }}
+    runs-on: ${{ matrix.shard == 0 && 'macos-latest' || 'ubuntu-latest' }}
     env:
       CARGO_AUDIT_VERSION: "0.22.2"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -41,22 +58,42 @@ jobs:
           bash .github/scripts/install-actionlint.sh "$RUNNER_TEMP/workflow-tools"
           printf '%s\n' "$RUNNER_TEMP/workflow-tools" >> "$GITHUB_PATH"
       - name: Restore cargo-audit binary
+        if: matrix.shard == 0
         id: cargo-audit-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/security-tools/bin/cargo-audit
           key: template-cargo-audit-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_AUDIT_VERSION }}
       - name: Install cargo-audit for offline regression tests
-        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 0 && steps.cargo-audit-cache.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: cargo install cargo-audit --version "=$CARGO_AUDIT_VERSION" --locked --root "$RUNNER_TEMP/security-tools"
+      - name: Install the pinned Linux cargo-audit binary
+        if: matrix.shard != 0
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive="cargo-audit-x86_64-unknown-linux-gnu-v$CARGO_AUDIT_VERSION"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$CARGO_AUDIT_VERSION/$archive.tgz" \
+            --output "$archive.tgz"
+          printf '%s  %s\n' ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39 "$archive.tgz" \
+            | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/security-tools/bin"
+          tar -xzf "$archive.tgz" -C "$RUNNER_TEMP/security-tools/bin" --strip-components=1 "$archive/cargo-audit"
       - name: Verify cargo-audit version
         env:
           CACHE_HIT: ${{ steps.cargo-audit-cache.outputs.cache-hit }}
         run: |
           test "$("$RUNNER_TEMP/security-tools/bin/cargo-audit" --version)" = "cargo-audit $CARGO_AUDIT_VERSION"
-          printf 'cargo-audit %s cache hit: %s\n\n' "$CARGO_AUDIT_VERSION" "${CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
-      - name: Run template tests
+          printf 'cargo-audit %s cache hit: %s\n\n' "$CARGO_AUDIT_VERSION" "${CACHE_HIT:-n/a}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the PR regression shard
+        if: matrix.shard != 0
+        env:
+          CARGO_AUDIT: ${{ runner.temp }}/security-tools/bin/cargo-audit
+          SHARD: ${{ matrix.shard }}
+        run: python -m template_tests.run_template_tests --pr-shard "$SHARD"
+      - name: Run the full regression suite
+        if: matrix.shard == 0
         env:
           CARGO_AUDIT: ${{ runner.temp }}/security-tools/bin/cargo-audit
         run: python -m template_tests.run_template_tests --jobs 3
