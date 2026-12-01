@@ -2322,7 +2322,12 @@ from pathlib import Path
 path = Path(os.environ["MOCK_RELEASES"])
 state = json.loads(path.read_text())
 args = sys.argv[1:]
-if Path(sys.argv[0]).name == "curl":
+if Path(sys.argv[0]).name == "python3":
+    assert args[:4] == ["-I", ".github/scripts/release.py", "notes", "--draft-response"]
+    draft = json.loads(Path(args[4]).read_text())
+    assert draft["draft"] and draft["tag_name"] == os.environ["TAG"]
+    print("## What's Changed")
+elif Path(sys.argv[0]).name == "curl":
     tag = args[-1].rsplit("/", 1)[1]
     release = next(r for r in state["releases"] if r["tag_name"] == tag)
     public = not release["draft"]
@@ -2334,6 +2339,9 @@ elif args[:3] == ["api", "--method", "PATCH"]:
     release_id = int(args[3].rsplit("/", 1)[1])
     release = next(r for r in state["releases"] if r["id"] == release_id)
     assert "draft=false" in args
+    notes = next(a.removeprefix("body=@") for a in args if a.startswith("body=@"))
+    release["body"] = Path(notes).read_text()
+    assert release["body"].startswith("## What's Changed")
     release["draft"] = False
     release["prerelease"] = next(a.split("=", 1)[1] == "true" for a in args if a.startswith("prerelease="))
     if "make_latest=false" not in args:
@@ -2355,7 +2363,7 @@ elif args[:2] == ["release", "edit"]:
 else:
     raise AssertionError(args)
 '''
-        for name in ("gh", "curl"):
+        for name in ("gh", "curl", "python3"):
             executable = mock_bin / name
             executable.write_text(api_mock)
             executable.chmod(0o755)
@@ -2369,10 +2377,12 @@ else:
             "RELEASE_ASSET_NAME": "extension.zip",
             "INSPECT_DRAFT_RELEASES": "true",
             "MOCK_RELEASES": str(state_path),
+            "RUNNER_TEMP": str(project),
             "RELEASE_PLAN_OUTPUT": str(project / "release-plan.json"),
         }
 
         # Leave the older draft unfinished, publish the newer release, then recover it.
+        state = json.loads(state_path.read_text())
         for release in (second, first):
             with self.subTest(tag=release["release_tag"]):
                 command(self.root, "checkout", "--detach", release["release_sha"])
@@ -2385,7 +2395,10 @@ else:
                     cwd=self.root, env=env, capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.gh.releases = json.loads(state_path.read_text())["releases"]
+                state = json.loads(state_path.read_text())
+                self.gh.releases = state["releases"]
+                published = next(r for r in self.gh.releases if r["tag_name"] == release["release_tag"])
+                self.assertFalse(published["draft"], result.stdout + result.stderr)
                 if m.latest(self.git, self.gh, release["release_sha"]):
                     result = subprocess.run(
                         ["bash", "-e"], input=promote["run"], cwd=self.root,
