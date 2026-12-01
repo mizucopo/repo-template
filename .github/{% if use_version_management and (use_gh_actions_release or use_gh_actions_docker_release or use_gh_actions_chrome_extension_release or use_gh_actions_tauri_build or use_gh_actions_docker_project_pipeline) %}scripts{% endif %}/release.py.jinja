@@ -1555,7 +1555,8 @@ def initial_baseline_version(git, baseline, introduction, policy):
     )
     baseline_policy = policy
     if introductory_policy is not None and (
-        chrome_to_tauri or (
+        chrome_to_tauri
+        or (
             policy["version"].get("use_recorded_version_sources") is True
             and introductory_policy["version"]["scheme"] == policy["version"]["scheme"]
         )

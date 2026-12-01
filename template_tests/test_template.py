@@ -2986,7 +2986,7 @@ except m.PreparationError as exc:
         workflow = (destination / ".github/workflows/tauri-quality-checks.yml").read_text()
 
         self.assertEqual(package["version"], "1.2.3")
-        self.assertEqual(package["dependencies"]["@tauri-apps/api"], "^2.11.1")
+        self.assertEqual(package["dependencies"]["@tauri-apps/api"], "~2.13.0")
         self.assertEqual(tauri_config["productName"], "Desk App")
         self.assertEqual(tauri_config["identifier"], "com.example.desk")
         self.assertEqual(tauri_config["version"], "1.2.3")
