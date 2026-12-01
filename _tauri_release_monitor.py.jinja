@@ -32,19 +32,19 @@ def tauri_tag_trailers(plan, version, run_id, head, event_path):
     return f"\n{TAURI_RECEIPT}: {canonical(receipt).decode().strip()}\n"
 
 
-def tauri_tag_annotations(git):
+def tauri_tag_annotations(git, ref="refs/tags"):
     rows = git.command(
         "for-each-ref",
         "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(taggerdate:unix)%00"
         f"%(trailers:key={TAURI_RECEIPT},valueonly,unfold)%00",
-        "refs/tags",
+        ref,
     )
     return [row for row in rows.split(b"\0\n") if row.rpartition(b"\0")[2].strip()]
 
 
-def tauri_tag_receipt(git, row):
+def tauri_tag_receipt(git, row, prefix="refs/tags/"):
     ref, oid, commit, created, receipt_json = row.decode().split("\0")
-    tag = ref.removeprefix("refs/tags/")
+    tag = ref.removeprefix(prefix)
     receipt = json.loads(receipt_json)
     require(
         SEMVER.fullmatch(tag)
@@ -121,19 +121,77 @@ def tauri_tag_is_current(gh, receipt):
     )
 
 
+def tauri_fetch_successor(git, gh, tag):
+    server = parse.urlsplit(os.environ.get("GITHUB_SERVER_URL", "https://github.com"))
+    require(
+        server.scheme == "https"
+        and server.hostname
+        and server.username is None
+        and server.password is None
+        and server.path in {"", "/"}
+        and not (server.query or server.fragment)
+        and REPOSITORY_NAME.fullmatch(gh.repository),
+        "Invalid GitHub repository URL for Tauri monitoring",
+    )
+    url = f"https://{server.netloc}/{gh.repository}.git"
+    credentials = f"x-access-token:{os.environ['GH_TOKEN']}".encode()
+    authorization = base64.b64encode(credentials).decode()
+    prefix = f"refs/tauri-monitor/{os.urandom(16).hex()}/"
+    ref = prefix + tag
+    try:
+        # The fetched tag carries its numbering commit and source history.
+        # Pass credentials only to this fetch and leave the checkout's tags untouched.
+        git.command(
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "credential.helper=",
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "--no-auto-maintenance",
+            url,
+            f"refs/tags/{tag}:{ref}",
+            env={
+                **os.environ,
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": f"http.{url}.extraHeader",
+                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {authorization}",
+                "GIT_TERMINAL_PROMPT": "0",
+            },
+        )
+        rows = tauri_tag_annotations(git, ref)
+        if not rows:
+            return None
+        (row,) = rows
+        return tauri_tag_receipt(git, row, prefix)
+    finally:
+        git.command("update-ref", "-d", ref)
+
+
 def tauri_stable_successor(git, gh, receipt, receipts, releases):
     required_platforms = set(receipt["platforms"])
     version = version_key(receipt["version"], "semver")
-    for candidate in receipts:
+    for release in releases:
+        tag = release.get("tag_name")
         if (
-            candidate["prerelease"]
-            or version_key(candidate["version"], "semver") <= version
-            or not required_platforms.issubset(candidate["platforms"])
+            not isinstance(tag, str)
+            or not SEMVER.fullmatch(tag)
+            or release.get("draft") is not False
+            or release.get("prerelease") is not False
+            or not release.get("assets")
         ):
             continue
         try:
+            if version_key(tag, "semver") <= version:
+                continue
+            candidate = receipts.get(tag) or tauri_fetch_successor(git, gh, tag)
             if (
-                tauri_release_state(candidate, releases)[0] == "complete"
+                candidate
+                and not candidate["prerelease"]
+                and required_platforms.issubset(candidate["platforms"])
+                and tauri_release_state(candidate, releases)[0] == "complete"
                 # Tag-mode numbering commits branch off their source commits.
                 and git.text("merge-base", receipt["source"], candidate["source"])
                 == receipt["source"]
@@ -242,15 +300,21 @@ def tauri_retry(gh, receipt, observe_release):
     return True
 
 
-def tauri_alert(gh, receipt, state, missing, run):
+def tauri_alert(gh, receipt, run, observe_release):
     tag, run_id = receipt["tag"], receipt["run"]
+    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
+    issues = gh.pages(f"/issues?state=all&creator={creator}")
+    # Verify publication after the issue lookup and before deciding what to post.
+    observed = observe_release(gh.pages("/releases"))
+    if observed is None or observed[0] == "complete":
+        return
+    state, missing, _ = observed
     fingerprint = hashlib.sha256(canonical([tag, state, sorted(missing)])).hexdigest()
     marker = f"<!-- repo-template:tauri-release-alert:{fingerprint} -->"
-    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
     if any(
         issue.get("user", {}).get("login") == RELEASE_ALERT_BOT
         and marker in (issue.get("body") or "").splitlines()
-        for issue in gh.pages(f"/issues?state=all&creator={creator}")
+        for issue in issues
     ):
         return
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -272,15 +336,16 @@ def monitor_tauri_releases(git, gh, now):
     if not annotations:
         return
     releases = gh.pages("/releases")
-    receipts = []
+    receipts = {}
     errors = []
     for annotation in annotations:
         try:
-            receipts.append(tauri_tag_receipt(git, annotation))
+            receipt = tauri_tag_receipt(git, annotation)
+            receipts[receipt["tag"]] = receipt
         except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
             tag = annotation.partition(b"\0")[0].decode(errors="replace")
             errors.append((tag, exc))
-    for receipt in receipts:
+    for receipt in receipts.values():
         try:
             monitor_tauri_release(git, gh, receipt, receipts, releases, now)
         except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
@@ -324,12 +389,7 @@ def monitor_tauri_release(git, gh, receipt, receipts, releases, now):
     run = tauri_original_run(gh, receipt)
     if not tauri_release_due(run, age):
         return
-    observed = observe_release(gh.pages("/releases"))
-    if observed is None:
-        return
-    state, missing, _ = observed
-    if state != "complete":
-        tauri_alert(gh, receipt, state, missing, run)
+    tauri_alert(gh, receipt, run, observe_release)
 
 
 def tauri_release_due(run, age):

@@ -1,8 +1,11 @@
 import importlib.util
 import io
+import os
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
@@ -51,6 +54,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.failed_post = False
         self.failed_status = False
         self.before_retry = None
+        self.before_alert = None
         self.tag_oid = self.receipt["oid"]
         self.other_tags = {}
 
@@ -58,6 +62,8 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         if path == "/releases":
             return self.releases
         if path.startswith("/issues?state=all&creator="):
+            if self.before_alert:
+                self.before_alert()
             return self.issues
         if path == f"/commits/{self.receipt['commit']}/statuses":
             return self.statuses
@@ -145,6 +151,66 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             "object": {"type": "tag", "sha": successor["oid"]},
         }
         return git, successor, base
+
+    def tag_release(self, git, source, version, run):
+        release = self.release
+        policy = release.policy_at(git, source)
+        tree = release.update_versions(git, source, policy, version, None)
+        commit = git.commit(
+            tree, source,
+            f"Number {version}\n\nRepo-Template-Release: 1\nRelease-Source: {source}\n"
+            f"Release-Run: {run}\nRelease-Tag: {version}\nRelease-Version: {version}\nRelease-PRs: 1",
+        )
+        receipt = {
+            "repository": self.repository, "version": version, "run": run,
+            "head": source, "platforms": self.receipt["platforms"], "prerelease": False,
+        }
+        message = f"Number {version}\n\n{release.TAURI_RECEIPT}: {release.canonical(receipt).decode()}"
+        git.command("tag", "--annotate", "--message", message, version, commit)
+        oid = git.text("rev-parse", f"refs/tags/{version}")
+        return {**receipt, "tag": version, "commit": commit, "oid": oid}
+
+    def checkout_before_successor(self):
+        self.enterContext(patch.dict(os.environ, {
+            "GH_TOKEN": "fixture-token", "GITHUB_SERVER_URL": "https://example.test",
+        }))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        remote = self.release.Git(root / "remote")
+        Path(remote.root).mkdir()
+        remote.command("init", "-q", "--initial-branch=main")
+        remote.command("config", "user.name", "Template Test")
+        remote.command("config", "user.email", "test@example.com")
+        (Path(remote.root) / ".github").mkdir()
+        (Path(remote.root) / ".github/release.json").write_bytes(self.release.canonical({
+            "version": {"scheme": "semver", "sources": [{"path": "version", "format": "text"}]},
+            "publication": {
+                "release_tag": "{version}", "github_release": True, "images": [],
+                "release_paths": ["version"], "tauri_tag_numbering": True,
+            },
+        }))
+        (Path(remote.root) / "version").write_text("3.0.0\n")
+        remote.command("add", ".")
+        remote.command("commit", "-qm", "Original source")
+        source = remote.text("rev-parse", "HEAD")
+        old = self.tag_release(remote, source, "3.1.0", "123")
+        self.receipt.update(old)
+        self.tag_oid = old["oid"]
+        self.run_state["head_sha"] = source
+
+        checkout = self.release.Git(root / "checkout")
+        remote.command("clone", "--quiet", "--no-local", remote.root, checkout.root)
+        # Exercise the real Git fetch and receipt validation against a local remote.
+        checkout.command("config", f"url.file://{remote.root}.insteadOf",
+                         f"https://example.test/{self.repository}.git")
+        self.assertEqual(checkout.text("tag", "--list"), "3.1.0")
+
+        def publish_successor():
+            remote.command("commit", "--allow-empty", "-qm", "Successor source")
+            successor = self.tag_release(remote, remote.text("rev-parse", "HEAD"), "3.1.1", "124")
+            self.other_tags["3.1.1"] = {"object": {"type": "tag", "sha": successor["oid"]}}
+            self.releases.append(self.publication(successor))
+
+        return checkout, publish_successor
 
     def runner_evidence(self):
         self.annotations = [
@@ -269,6 +335,41 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.before_retry = lambda: self.releases.append(self.publication(successor))
         self.scan(other=[successor], git=git)
         self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+
+    def assert_late_recovery(self, git, expected_writes):
+        refs = git.text("show-ref")
+        config = git.text("config", "--local", "--list")
+        with redirect_stdout(io.StringIO()) as log:
+            self.release.monitor_tauri_releases(git, self, int(time.time()))
+        self.assertEqual(self.writes, expected_writes)
+        self.assertIn(
+            "Tauri tag 3.1.0 is unpublished; distribution recovered by stable release 3.1.1",
+            log.getvalue(),
+        )
+        self.assertEqual(git.text("show-ref"), refs)
+        self.assertEqual(git.text("config", "--local", "--list"), config)
+
+    def test_successor_created_during_retry_reservation_prevents_rerun(self):
+        git, self.before_retry = self.checkout_before_successor()
+        self.runner_evidence()
+        self.assert_late_recovery(git, [f"/statuses/{self.receipt['commit']}"])
+
+    def test_successor_created_during_issue_lookup_prevents_notification(self):
+        git, self.before_alert = self.checkout_before_successor()
+        self.assert_late_recovery(git, [])
+
+    def test_unavailable_new_tag_does_not_block_retry(self):
+        git, _ = self.checkout_before_successor()
+        self.runner_evidence()
+        self.before_retry = lambda: self.releases.append(self.publication({
+            **self.receipt, "tag": "3.1.1", "version": "3.1.1",
+        }))
+        refs = git.text("show-ref")
+        self.release.monitor_tauri_releases(git, self, int(time.time()))
+        self.assertEqual(self.writes, [
+            f"/statuses/{self.receipt['commit']}", "/actions/runs/123/rerun-failed-jobs",
+        ])
+        self.assertEqual(git.text("show-ref"), refs)
 
     def test_unconfirmed_successor_does_not_suppress_alert(self):
         git, successor, base = self.release_history()
