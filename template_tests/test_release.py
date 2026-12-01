@@ -1654,6 +1654,35 @@ class NumberMainTest(NumberingRepository):
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
+    def test_commit_association_recovery_budget_includes_successful_split_pages(self):
+        source = self.merge_pr(1)
+        original = self.gh.api
+
+        def transport(req, *, timeout):
+            payload = json.loads(req.data)
+            if {"c0", "c1"} <= payload["variables"].keys():
+                raise HTTPError(req.full_url, 504, "", {}, None)
+            result = original("/graphql", "POST", payload)
+            connection = result["data"]["repository"].get("c0")
+            if connection:
+                connection["associatedPullRequests"]["pageInfo"] = {
+                    "hasNextPage": True,
+                    "endCursor": f"page-{calls.call_count}",
+                }
+            return io.BytesIO(json.dumps(result).encode())
+
+        calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
+        with (
+            mock.patch.object(self.gh, "ASSOCIATION_RECOVERY_LIMIT", 4),
+            mock.patch.object(m.time, "sleep"),
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(m.PreparationError, "recovery request budget exhausted"),
+        ):
+            m.prepare(self.git, self.gh, "816")
+        self.assertEqual(calls.call_count, 5)
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "tag"), "")
+
     def test_commit_association_stops_if_even_the_smallest_query_times_out(self):
         source = self.merge_pr(1)
         calls = self.use_graphql_transport(mock.Mock(side_effect=URLError(TimeoutError())))
@@ -1698,21 +1727,6 @@ class NumberMainTest(NumberingRepository):
                         m.GitHub("owner/project").repo("/releases", method="POST", payload={})
                     transport.assert_called_once()
             sleep.assert_not_called()
-        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
-        self.assertEqual(command(self.remote, "tag"), "")
-
-    def test_updated_release_workflow_skips_before_commit_association_lookup(self):
-        old = self.merge_pr(1)
-        workflows = self.root / ".github/workflows"
-        workflows.mkdir()
-        (workflows / "release.yml").write_text("name: Updated release\n")
-        source = self.commit("update release workflow")
-        log = io.StringIO()
-        with mock.patch.object(self.gh, "api") as api, redirect_stderr(log):
-            self.assertEqual(m.prepare(self.git, self.gh, "814", old), {"publish": "false"})
-        api.assert_not_called()
-        self.assertIn("main has updated release", log.getvalue())
-        self.assertIn("this run will not publish", log.getvalue())
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2663,12 +2677,17 @@ else:
         control = self.seed
         (self.root / ".github/workflows").mkdir()
         (self.root / ".github/workflows/release.yml").write_text("updated workflow")
-        self.merge_pr(1)
-        self.assertEqual(
-            m.prepare(self.git, self.gh, "15", control), {"publish": "false"}
-        )
+        source = self.merge_pr(1)
+        log = io.StringIO()
+        with mock.patch.object(self.gh, "api") as api, redirect_stderr(log):
+            self.assertEqual(
+                m.prepare(self.git, self.gh, "15", control), {"publish": "false"}
+            )
+        api.assert_not_called()
+        self.assertIn("main has updated release", log.getvalue())
+        self.assertIn("this run will not publish", log.getvalue())
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
-        source = command(self.root, "rev-parse", "HEAD")
         result = m.prepare(self.git, self.gh, "16", source)
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(
