@@ -1,8 +1,8 @@
 import importlib.util
 import io
 import unittest
-from contextlib import redirect_stderr
-from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import Mock, patch
 
 import yaml
 
@@ -30,6 +30,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.receipt = {
             "tag": "3.1.0", "version": "3.1.0", "repository": "owner/original",
             "run": "123", "head": "a" * 40, "commit": "b" * 40, "oid": "c" * 40,
+            "source": "a" * 40,
             "created": 100, "prerelease": False,
             "platforms": ["windows-x64", "windows-arm64", "macos-arm64"],
         }
@@ -51,6 +52,8 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.failed_status = False
         self.before_retry = None
         self.tag_oid = self.receipt["oid"]
+        self.successor_oid = "f" * 40
+        self.main_history = [self.receipt["source"]]
 
     def pages(self, path, key=None):
         if path == "/releases":
@@ -69,8 +72,12 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         if method == "GET":
             if path == "/actions/runs/123":
                 return self.run_state
+            if path == "/actions/runs/124" and missing:
+                return None
             if path == f"/git/ref/tags/{self.receipt['tag']}":
                 return {"object": {"type": "tag", "sha": self.tag_oid}}
+            if path == "/git/ref/tags/3.1.1":
+                return {"object": {"type": "tag", "sha": self.successor_oid}}
             if path == "/check-runs/1234":
                 return {
                     "status": "completed", "head_sha": self.receipt["head"],
@@ -95,25 +102,35 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 return
         self.fail(f"Unexpected {method} {path}")
 
-    def scan(self, *, age=60, receipts=True, older=()):
+    def scan(self, *, age=60, receipts=True, others=()):
         data = {
             f"refs/tags/{receipt['tag']}".encode(): receipt
-            for receipt in (*older, self.receipt)
+            for receipt in (*others, self.receipt)
         } if receipts else {}
         with (
             patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
             patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
         ):
-            self.release.monitor_tauri_releases(None, self, self.receipt["created"] + age)
+            git = Mock(ancestors=Mock(return_value=self.main_history))
+            self.release.monitor_tauri_releases(git, self, self.receipt["created"] + age)
 
-    def publication(self, *, draft=False, missing=(), prerelease=False):
+    def publication(self, receipt=None, *, draft=False, missing=(), prerelease=False):
+        receipt = receipt or self.receipt
         return {
-            "tag_name": self.receipt["tag"], "draft": draft, "prerelease": prerelease,
+            "tag_name": receipt["tag"], "draft": draft, "prerelease": prerelease,
             "assets": [
-                {"name": f"original-{self.receipt['version']}-{platform}.zip",
+                {"name": f"{receipt['repository'].split('/')[1]}-{receipt['version']}-{platform}.zip",
                  "state": "starter" if platform in missing else "uploaded", "size": 42}
-                for platform in self.receipt["platforms"]
+                for platform in receipt["platforms"]
             ],
+        }
+
+    def successor(self):
+        source = "d" * 40
+        self.main_history.insert(0, source)
+        return {
+            **self.receipt, "tag": "3.1.1", "version": "3.1.1", "run": "124",
+            "source": source, "created": 110, "oid": self.successor_oid,
         }
 
     def runner_evidence(self):
@@ -156,6 +173,51 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.scan()
         self.assertEqual(len(self.issues), 1)
         self.assertEqual(self.writes.count("/actions/runs/123/rerun-failed-jobs"), 1)
+
+    def test_complete_successor_suppresses_retry_and_alert_but_logs_old_failure(self):
+        self.runner_evidence()
+        successor = self.successor()
+        self.releases = [self.publication(successor)]
+        for attempt in (1, 3):
+            with self.subTest(attempt=attempt), redirect_stdout(io.StringIO()) as log:
+                self.run_state["run_attempt"] = attempt
+                self.scan(others=[successor])
+                self.assertIn("Tauri release 3.1.0 is unpublished", log.getvalue())
+                self.assertIn("original-3.1.0-macos-arm64.zip", log.getvalue())
+                self.assertIn(f"Original run 123 (failure, attempt {attempt})", log.getvalue())
+                self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+        self.assertEqual(self.writes, [])
+
+    def test_candidate_without_complete_stable_coverage_leaves_old_release_tracked(self):
+        successor = self.successor()
+        for candidate, options in (
+            (successor, {"draft": True}),
+            ({**successor, "tag": "3.1.1-rc.1", "version": "3.1.1-rc.1", "prerelease": True},
+             {"prerelease": True}),
+            (successor, {"missing": ["macos-arm64"]}),
+            ({**successor, "platforms": ["windows-x64"]}, {}),
+            ({**successor, "source": "e" * 40}, {}),
+            ({**successor, "source": self.receipt["source"]}, {}),
+            ({**successor, "oid": "e" * 40}, {}),
+            ({**successor, "tag": "3.0.0", "version": "3.0.0"}, {}),
+            ({**successor, "repository": "owner/other"}, {}),
+        ):
+            with self.subTest(candidate=candidate, release=options):
+                self.releases = [self.publication(candidate, **options)]
+                self.issues.clear()
+                self.writes.clear()
+                self.scan(others=[candidate])
+                self.assertEqual(self.writes, ["/issues"])
+                self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
+
+    def test_successor_published_during_retry_reservation_prevents_rerun(self):
+        self.runner_evidence()
+        successor = self.successor()
+        self.before_retry = lambda: self.releases.append(self.publication(successor))
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan(others=[successor])
+        self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
 
     def test_linux_zip_is_monitored_and_linux_runner_failure_is_retried(self):
         self.receipt["platforms"].insert(0, "linux-x86_64")
@@ -248,7 +310,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             redirect_stderr(errors),
             self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
         ):
-            self.scan(older=[older])
+            self.scan(others=[older])
         self.assertIn("Multiple GitHub Releases match Tauri tag 3.0.0", errors.getvalue())
         self.assertEqual(self.writes, ["/issues"])
         self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
