@@ -10,9 +10,11 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError, URLError
 
 import test_template
 import yaml
@@ -69,8 +71,8 @@ def command(root, *args):
 
 class FakeGitHub(m.GitHub):
     def __init__(self, remote):
+        super().__init__("owner/project")
         self.remote = remote
-        self.repository = "owner/project"
         self.prs = {}
         self.associations = {}
         self.graphql_connections = {}
@@ -1539,6 +1541,178 @@ class NumberMainTest(NumberingRepository):
         with mock.patch.object(self.gh, "api", side_effect=m.PreparationError("API unavailable")):
             with self.assertRaisesRegex(m.PreparationError, "API unavailable"):
                 m.prepare(self.git, self.gh, "81")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "tag"), "")
+
+    def use_graphql_transport(self, transport):
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GH_TOKEN": "secret-test-token"})
+        )
+        api = super(FakeGitHub, self.gh).api
+        self.enterContext(mock.patch.object(self.gh, "api", wraps=api))
+        return self.enterContext(mock.patch.object(m.request, "urlopen", transport))
+
+    def test_commit_association_recovers_from_http_504_and_read_timeout(self):
+        source = self.merge_pr(1)
+        # Use the fixture's GraphQL response before replacing its api method.
+        original = self.gh.api
+
+        def transport(req, *, timeout):
+            if calls.call_count == 1:
+                raise HTTPError(req.full_url, 504, "secret-test-token", {}, None)
+            if calls.call_count == 2:
+                stream = mock.MagicMock()
+                stream.__enter__.return_value.read.side_effect = TimeoutError(
+                    "secret-test-token"
+                )
+                return stream
+            result = original("/graphql", "POST", json.loads(req.data))
+            return io.BytesIO(json.dumps(result).encode())
+
+        calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
+        log = io.StringIO()
+        with mock.patch.object(m.time, "sleep") as sleep, redirect_stderr(log):
+            result = m.prepare(self.git, self.gh, "810")
+        self.assertEqual(result["version"], "0.1.1")
+        self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
+        self.assertEqual(calls.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertIn("HTTP 504", log.getvalue())
+        self.assertIn("communication timeout", log.getvalue())
+        self.assertIn("responded", log.getvalue())
+        self.assertNotIn("secret-test-token", log.getvalue())
+
+    def test_commit_association_split_preserves_pagination_and_newest_merge(self):
+        self.merge_pr(1, "major")
+        source = self.merge_pr(2)
+        self.commit("direct update")
+        original = self.gh.api
+        query_sizes = []
+
+        def transport(req, *, timeout):
+            payload = json.loads(req.data)
+            variables = payload["variables"]
+            shas = {
+                key: value
+                for key, value in variables.items()
+                if key.startswith("c") and not key.endswith("After")
+            }
+            query_sizes.append(len(shas))
+            if len(shas) > 1:
+                raise HTTPError(req.full_url, 502, "", {}, None)
+            alias, sha = next(iter(shas.items()))
+            if "first:100" in payload["query"] and sha == source:
+                raise URLError(TimeoutError())
+            result = original("/graphql", "POST", payload)
+            if sha == source and variables[f"{alias}After"] is None:
+                result["data"]["repository"][alias]["associatedPullRequests"] = {
+                    "nodes": [{"number": 1, "merged": True, "baseRefName": "main"}],
+                    "pageInfo": {"hasNextPage": True, "endCursor": "next-page"},
+                }
+            return io.BytesIO(json.dumps(result).encode())
+
+        calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
+        log = io.StringIO()
+        with mock.patch.object(m.time, "sleep"), redirect_stderr(log):
+            result = m.prepare(self.git, self.gh, "811")
+        self.assertEqual(result["version"], "0.1.1")
+        self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "2")
+        self.assertIn("HTTP 502", log.getvalue())
+        self.assertIn("responded", log.getvalue())
+        self.assertGreater(query_sizes[0], 1)
+        self.assertEqual(query_sizes[:3], [query_sizes[0]] * 3)
+        self.assertTrue(all(size == 1 for size in query_sizes[3:]))
+        last_payload = json.loads(calls.call_args.args[0].data)
+        self.assertIn("next-page", last_payload["variables"].values())
+        self.assertNotIn("first:100", last_payload["query"])
+
+    def test_commit_association_retry_budget_covers_all_pages(self):
+        source = self.merge_pr(1)
+        original = self.gh.api
+        page = 0
+
+        def transport(req, *, timeout):
+            nonlocal page
+            if calls.call_count % 2:
+                raise HTTPError(req.full_url, 503, "", {}, None)
+            payload = json.loads(req.data)
+            result = original("/graphql", "POST", payload)
+            page += 1
+            association = result["data"]["repository"]["c0"]["associatedPullRequests"]
+            association["pageInfo"] = {"hasNextPage": True, "endCursor": f"page-{page}"}
+            return io.BytesIO(json.dumps(result).encode())
+
+        calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
+        with (
+            mock.patch.object(m.time, "sleep"),
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(m.PreparationError, "retry budget exhausted"),
+        ):
+            m.prepare(self.git, self.gh, "812")
+        self.assertEqual(page, 11)
+        self.assertEqual(calls.call_count, 23)
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "tag"), "")
+
+    def test_commit_association_stops_if_even_the_smallest_query_times_out(self):
+        source = self.merge_pr(1)
+        calls = self.use_graphql_transport(mock.Mock(side_effect=URLError(TimeoutError())))
+        with (
+            mock.patch.object(m.time, "sleep"),
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(m.PreparationError, "single commit with a reduced page size"),
+        ):
+            m.prepare(self.git, self.gh, "815")
+        self.assertEqual(calls.call_count, 9)
+        self.assertIn("first:25", json.loads(calls.call_args.args[0].data)["query"])
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "tag"), "")
+
+    def test_commit_association_and_release_writes_do_not_retry_other_errors(self):
+        source = self.merge_pr(1)
+        transport = mock.Mock()
+        self.use_graphql_transport(transport)
+        failures = (
+            (HTTPError("https://api.github.com/graphql", 403, "", {}, None), "HTTP 403"),
+            (io.BytesIO(b"malformed"), "Invalid GitHub commit association JSON"),
+            (
+                io.BytesIO(b'{"data": null, "errors": [{"message": "permission denied"}]}'),
+                "association query failed",
+            ),
+        )
+        with mock.patch.object(m.time, "sleep") as sleep:
+            for response, message in failures:
+                with self.subTest(message=message):
+                    transport.side_effect = [response]
+                    transport.reset_mock()
+                    with self.assertRaisesRegex(m.PreparationError, message):
+                        m.prepare(self.git, self.gh, "813")
+                    transport.assert_called_once()
+            for status in (502, 503, 504):
+                with self.subTest(status=status):
+                    transport.side_effect = HTTPError(
+                        "https://api.github.com/repos/owner/project/releases", status, "", {}, None
+                    )
+                    transport.reset_mock()
+                    with self.assertRaisesRegex(m.PreparationError, f"HTTP {status}"):
+                        m.GitHub("owner/project").repo("/releases", method="POST", payload={})
+                    transport.assert_called_once()
+            sleep.assert_not_called()
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "tag"), "")
+
+    def test_updated_release_workflow_skips_before_commit_association_lookup(self):
+        old = self.merge_pr(1)
+        workflows = self.root / ".github/workflows"
+        workflows.mkdir()
+        (workflows / "release.yml").write_text("name: Updated release\n")
+        source = self.commit("update release workflow")
+        log = io.StringIO()
+        with mock.patch.object(self.gh, "api") as api, redirect_stderr(log):
+            self.assertEqual(m.prepare(self.git, self.gh, "814", old), {"publish": "false"})
+        api.assert_not_called()
+        self.assertIn("main has updated release", log.getvalue())
+        self.assertIn("this run will not publish", log.getvalue())
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
