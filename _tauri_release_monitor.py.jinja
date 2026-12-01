@@ -153,6 +153,7 @@ def tauri_fetch_successor(git, gh, tag):
             "--no-auto-maintenance",
             url,
             f"refs/tags/{tag}:{ref}",
+            timeout=15,
             env={
                 **os.environ,
                 "GIT_CONFIG_COUNT": "1",
@@ -166,6 +167,8 @@ def tauri_fetch_successor(git, gh, tag):
             return None
         (row,) = rows
         return tauri_tag_receipt(git, row, prefix)
+    except subprocess.TimeoutExpired:
+        return None
     finally:
         git.command("update-ref", "-d", ref)
 

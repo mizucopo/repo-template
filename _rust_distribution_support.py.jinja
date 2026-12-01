@@ -13,10 +13,10 @@ def canonical(value):
     ).encode()
 
 
-def run(*args, data=None, env=None, cwd=None):
+def run(*args, data=None, env=None, cwd=None, timeout=None):
     # Executables and argv come from reviewed release code or its validated policy.
     result = subprocess.run(  # nosec B603
-        args, input=data, capture_output=True, cwd=cwd, env=env
+        args, input=data, capture_output=True, cwd=cwd, env=env, timeout=timeout
     )
     require(
         result.returncode == 0,

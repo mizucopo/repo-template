@@ -461,7 +461,7 @@ class Git:
     def __init__(self, root="."):
         self.root = str(Path(root).resolve())
 
-    def command(self, *args, data=None, env=None):
+    def command(self, *args, data=None, env=None, timeout=None):
         return run(
             "git",
             "-c",
@@ -471,6 +471,7 @@ class Git:
             *args,
             data=data,
             env=env,
+            timeout=timeout,
         )
 
     def text(self, *args):

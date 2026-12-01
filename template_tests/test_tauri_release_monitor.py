@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -370,6 +371,24 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             f"/statuses/{self.receipt['commit']}", "/actions/runs/123/rerun-failed-jobs",
         ])
         self.assertEqual(git.text("show-ref"), refs)
+
+    def test_successor_fetch_timeout_does_not_block_notification(self):
+        git, publish_successor = self.checkout_before_successor()
+        self.before_alert = publish_successor
+        run = subprocess.run
+
+        def stalled_fetch(args, **kwargs):
+            if "fetch" in args:
+                timeout = kwargs.get("timeout")
+                self.assertIsNotNone(timeout)
+                self.assertGreater(timeout, 0)
+                raise subprocess.TimeoutExpired(args, timeout)
+            return run(args, **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=stalled_fetch):
+            self.release.monitor_tauri_releases(git, self, int(time.time()))
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
 
     def test_unconfirmed_successor_does_not_suppress_alert(self):
         git, successor, base = self.release_history()
