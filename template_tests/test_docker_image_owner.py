@@ -51,7 +51,7 @@ class DockerImageOwnerTest(unittest.TestCase):
         )
         self.gh.repo.side_effect = self.repo
         self.release["body"] = m.distribution_body(
-            self.release["body"], [], self.plan["images"]
+            self.release["body"], self.plan["images"]
         )
 
     def repo(self, path, **kwargs):
@@ -200,7 +200,7 @@ class DockerImageOwnerTest(unittest.TestCase):
         for asset in assets:
             asset["browser_download_url"] = "https://example.test/" + asset["name"]
         self.release["body"] = m.distribution_body(
-            "Notes\n", assets, self.plan["images"]
+            "Notes\n", self.plan["images"]
         )
         self.gh.pages.side_effect = lambda path, **kwargs: (
             [self.release] if path == "/releases" else assets
@@ -238,7 +238,7 @@ class DockerImageOwnerTest(unittest.TestCase):
                 writes = [c for c in self.gh.repo.call_args_list if c.kwargs]
                 self.assertEqual(len(writes), 1)
 
-    def test_draft_download_urls_allow_cleanup_only_after_correct_publication(self):
+    def test_asset_links_stay_in_assets_and_cleanup_checks_docker_references(self):
         archive, assets, content = self.rust_assets()
         prefix = "https://github.com/team/app/releases/download/"
         for asset in assets:
@@ -266,11 +266,11 @@ class DockerImageOwnerTest(unittest.TestCase):
             m.distribution(mock.Mock(), self.gh, self.plan)
             published_body = self.release["body"]
             self.assertFalse(self.release["draft"])
-            self.assertNotIn("untagged-", published_body)
+            self.assertNotIn(prefix, published_body)
+            self.assertEqual(self.gh.pages(f"/releases/{self.release['id']}/assets"), assets)
             run.assert_not_called()
 
-            # A stale body must still fail closed; do not loosen ownership checks.
-            self.release["body"] = published_body.replace("/v1.2.3/", "/untagged-abcdef/")
+            self.release["body"] = published_body.replace("docker pull team/app:1.2.3", "docker pull team/app:old")
             self.gh.reset_mock()
             with self.assertRaisesRegex(m.PreparationError, "Release distribution is incomplete"):
                 m.complete_image_owners(mock.Mock(), self.gh, self.plan)
@@ -399,7 +399,6 @@ class DockerImageOwnerTest(unittest.TestCase):
                     self.body({**self.receipt(), "release_sha": "wrong"})
                     if failure == "receipt"
                     else "Notes",
-                    [],
                     self.plan["images"],
                 )
                 with (

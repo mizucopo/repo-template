@@ -393,7 +393,7 @@ class VerifiedPublicationTest(unittest.TestCase):
         self.assertEqual(len(uploads), 8)
         body = release["body"]
         for pattern in ("## Downloads", "windows-x86_64.zip", "windows-arm64.zip"):
-            self.assertIn(pattern, body)
+            self.assertNotIn(pattern, body)
         finish(publish=False)
         gh.repo.reset_mock()
         finish()

@@ -435,6 +435,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             nonlocal creations
                             if "/git/ref/tags/" in path:
                                 return {"object": {"sha": "a" * 40}}
+                            if path == "/releases/generate-notes":
+                                return {"body": "**Full Changelog**: https://github.com/team/app/commits/" + plan["release_tag"]}
                             if path == "/releases" and kwargs.get("method") == "POST":
                                 creations += 1
                                 release.update(id=42, **kwargs["payload"])
@@ -484,13 +486,13 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
                             self.assertEqual(values["release_id"], "42")
                             self.assertTrue(release["draft"])
-                            self.assertEqual(release["body"], "Project notes")
+                            self.assertTrue(release["body"].endswith("\n\nProject notes"))
                             self.assertEqual(release["prerelease"], prerelease)
                             with mock.patch.dict(os.environ, {"RELEASE_ID": values["release_id"]}):
                                 with self.assertRaises(controller.PreparationError):
                                     controller.distribution(controller.Git(self.destination), gh, publication)
                             self.assertTrue(release["draft"])
-                            self.assertEqual(release["body"], "Project notes")
+                            self.assertTrue(release["body"].endswith("\n\nProject notes"))
                             self.assertEqual(release["make_latest"], "false")
                             # Resume after listing catches up; completed images are retained.
                             visible = True
@@ -509,7 +511,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                         self.assertEqual(release["prerelease"], prerelease)
                         self.assertEqual(release["make_latest"], "false")
                         self.assertIn("docker pull", release["body"])
-                        self.assertTrue(release["body"].startswith("Project notes"))
+                        self.assertTrue(release["body"].startswith("## What's Changed"))
+                        self.assertEqual(release["body"].count("Project notes"), 1)
                         self.assertEqual(sum(c.args[0] == "publish" for c in project_hook.call_args_list), 1)
                         self.assertEqual(values["promote_latest"], str(not prerelease and source["latest_image"] is not None).lower())
 

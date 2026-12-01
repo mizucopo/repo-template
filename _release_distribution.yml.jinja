@@ -3,7 +3,7 @@
         with:
           pattern: rust-release-*
           path: {{ '${{ runner.temp }}/rust-release' }}
-{% endif %}      - name: Add release downloads
+{% endif %}      - name: Complete GitHub Release distribution
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
 {% if use_gh_actions_docker_project_pipeline %}          RELEASE_ID: {{ '${{ steps.publish.outputs.release_id }}' }}

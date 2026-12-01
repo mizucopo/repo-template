@@ -12,6 +12,107 @@ import test_template
 import yaml
 
 
+class ReleaseNotesTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.git = m.Git(self.directory.name)
+        self.git.text("init", "-b", "main")
+        self.git.text("config", "user.name", "Fixture")
+        self.git.text("config", "user.email", "fixture@example.test")
+        self.gh = mock.Mock(repository="team/app")
+        self.plan = {"release_tag": "2.0.0", "is_prerelease": False}
+
+    def commit(self, message):
+        self.git.text("commit", "--allow-empty", "-m", message)
+
+    def release(self, tag, **overrides):
+        return {
+            "tag_name": tag, "draft": False, "prerelease": False,
+            "published_at": "2026-12-01T00:00:00Z", **overrides,
+        }
+
+    def test_baseline_skips_reserved_draft_prerelease_and_unrelated_tags(self):
+        self.commit("Old release")
+        self.git.text("tag", "v1.0.0")
+        self.git.text("branch", "maintenance")
+        self.commit("Prior release source")
+        self.git.text("switch", "--detach")
+        self.commit("Tag numbering commit")
+        self.git.text("tag", "-a", "-m", m.TAURI_NUMBERING_TAG + "1.4.0", "1.4.0")
+        self.git.text("switch", "main")
+        self.commit("Reserved")
+        self.git.text("tag", "1.5.0")
+        self.commit("Draft")
+        self.git.text("tag", "1.6.0")
+        self.commit("Preview")
+        self.git.text("tag", "2.0.0-rc.1")
+        self.commit("Target")
+        self.git.text("tag", "2.0.0")
+        self.commit("Later")
+        self.git.text("tag", "2.0.1")
+        self.git.text("switch", "maintenance")
+        self.commit("Unrelated release")
+        self.git.text("tag", "1.0.1")
+
+        releases = [
+            self.release("1.0.1"), self.release("2.0.1"),
+            self.release("2.0.0-rc.1", prerelease=True),
+            self.release("1.6.0", draft=True), self.release("1.4.0"),
+            self.release("v1.0.0"),
+        ]
+        changelog = "**Full Changelog**: https://github.com/team/app/compare/1.4.0...2.0.0"
+        self.gh.repo.return_value = {"body": changelog}
+        notes = m.release_notes(self.git, self.gh, self.plan, releases)
+        self.gh.repo.assert_called_once_with(
+            "/releases/generate-notes", method="POST",
+            payload={"tag_name": "2.0.0", "previous_tag_name": "1.4.0"},
+        )
+        self.assertEqual(notes, "## What's Changed\n\n" + changelog)
+
+    def test_initial_release_keeps_github_notes_and_distribution_metadata(self):
+        self.commit("First")
+        self.git.text("tag", "1.0.0")
+        self.commit("Second")
+        self.git.text("tag", "2.0.0")
+        body = ("## What's Changed\n"
+                "* A real change by @alice in https://github.com/team/app/pull/7\n\n"
+                "**Full Changelog**: https://github.com/team/app/commits/2.0.0")
+        self.gh.repo.return_value = {"body": body}
+        self.assertEqual(
+            m.release_notes(self.git, self.gh, self.plan, [], "Image: team/app:2.0.0"),
+            body + "\n\nImage: team/app:2.0.0",
+        )
+        self.gh.repo.assert_called_once_with(
+            "/releases/generate-notes", method="POST", payload={"tag_name": "2.0.0"},
+        )
+
+    def test_initial_release_covers_history_if_github_automatically_picks_a_tag(self):
+        self.commit("Earlier PR")
+        self.git.text("tag", "1.0.0")
+        self.commit("Release")
+        self.git.text("tag", "2.0.0")
+        responses = {
+            "/releases/generate-notes": {
+                "body": "**Full Changelog**: https://github.com/team/app/compare/1.0.0...2.0.0",
+            },
+            "/pulls/7": {"title": "Earlier PR", "user": {"login": "alice"},
+                         "html_url": "https://github.com/team/app/pull/7"},
+        }
+        self.gh.repo.side_effect = lambda path, **kwargs: responses[path]
+        merged = {"number": 7, "merged": True, "baseRefName": "main"}
+        self.gh.commit_prs.return_value = [
+            merged, merged, {**merged, "number": 8, "merged": False},
+        ]
+        self.assertEqual(
+            m.release_notes(self.git, self.gh, self.plan, []),
+            "## What's Changed\n\n"
+            "* Earlier PR by @alice in https://github.com/team/app/pull/7\n\n"
+            "**Full Changelog**: https://github.com/team/app/commits/2.0.0",
+        )
+        self.gh.commit_prs.assert_called_once_with(self.git.ancestors("refs/tags/2.0.0"))
+
+
 class ReleaseDistributionTest(unittest.TestCase):
     def asset(self, name="app-v1.2.3-linux-x86_64.tar.gz", **changes):
         return {
@@ -20,108 +121,58 @@ class ReleaseDistributionTest(unittest.TestCase):
             **changes,
         }
 
-    def test_notes_preserve_prose_and_use_actual_assets_and_image_tags(self):
-        notes = "## Changes\nHand-written notes.\n"
+    def test_replaces_legacy_downloads_block_and_preserves_prose_and_image_tags(self):
+        notes = "## What's Changed\nHand-written notes.\n"
+        legacy = (notes + "\n" + m.DOWNLOADS_START
+                  + "\n## Downloads\n\n- [archive](url)\n" + m.DOWNLOADS_END
+                  + "\nManual footer.\n")
         images = [
             {"repository": "team/custom", "tag": "1.2.3_build.1"},
             {"repository": "team/custom", "tag": "1.2.3-base-r2"},
         ]
-        body = m.distribution_body(notes, [self.asset(), self.asset("pending", state="new")], images)
+        body = m.distribution_body(legacy, images)
         self.assertTrue(body.startswith(notes))
-        self.assertIn(self.asset()["browser_download_url"], body)
-        self.assertNotIn("pending", body)
+        self.assertTrue(body.endswith("\nManual footer.\n"))
+        self.assertNotIn("## Downloads", body)
+        self.assertNotIn("[archive](url)", body)
         self.assertIn("https://hub.docker.com/r/team/custom", body)
         for image in images:
             self.assertIn("docker pull team/custom:" + image["tag"], body)
-        self.assertEqual(m.distribution_body(body, [self.asset()], images), body)
-        body += "\nManual footer.\n"
-        updated = m.distribution_body(body, [], [images[0]])
-        self.assertTrue(updated.startswith(notes))
-        self.assertTrue(updated.endswith("\nManual footer.\n"))
-        self.assertNotIn("linux-x86_64", updated)
-        self.assertEqual(updated.count(m.DOWNLOADS_START), 1)
+        self.assertEqual(m.distribution_body(body, images), body)
+        self.assertEqual(body.count(m.DOWNLOADS_START), 1)
+        self.assertNotIn(m.DOWNLOADS_START, m.distribution_body(body, []))
+        legacy_with_images = body.replace("## Docker Images", "## Downloads\n\n- [archive](url)\n\n## Docker Images")
+        self.assertEqual(
+            m.distribution_body(legacy_with_images, images, keep_legacy_downloads=True),
+            legacy_with_images,
+        )
 
     def test_crlf_notes_and_managed_block_are_preserved_on_rerun(self):
-        body = m.distribution_body("Notes\r\n", [self.asset()], []) + "\r\nFooter\r\n"
-        self.assertEqual(m.distribution_body(body, [self.asset()], []), body)
+        images = [{"repository": "team/app", "tag": "1.2.3"}]
+        body = m.distribution_body("Notes\r\n", images) + "\r\nFooter\r\n"
+        self.assertEqual(m.distribution_body(body, images), body)
 
-    def test_draft_download_urls_preserve_api_origin_and_encoded_filename(self):
-        prefix = "https://github.example/base/team/app/releases/download/"
-        filename = "different%20API%2Bname%23.zip"
-        draft_url = prefix + "untagged-abcdef/" + filename + "?download=1"
-        asset = self.asset("Display name.zip", browser_download_url=draft_url)
-        for tag in ("v1.2.3", "1.2.3+build.1", "releases/v1.2.3+build.1"):
-            with self.subTest(tag=tag):
-                body = m.distribution_body("Notes\r\n", [asset], [], draft_tag=tag)
-                expected = prefix + m.parse.quote(tag, safe="") + "/" + filename + "?download=1"
-                self.assertIn(f"[Display name.zip](<{expected}>)", body)
-                self.assertIn("\r\n", body)
-                self.assertEqual(asset["browser_download_url"], draft_url)
-        self.assertIn(draft_url, m.distribution_body("", [asset], []))
-        for url in (
-            prefix + "v1.2.3/" + filename,
-            "https://github.example/download/untagged-abcdef/" + filename,
-            prefix + "untagged-abcdef/nested/" + filename,
-            "https://github.example/download.zip?path=/releases/download/untagged-x/file",
-        ):
-            with self.subTest(url=url):
-                body = m.distribution_body(
-                    "", [self.asset(browser_download_url=url)], [], draft_tag="v1.2.3"
-                )
-                self.assertIn(f"(<{url}>)", body)
+    def test_distribution_does_not_rewrite_release_published_during_checks(self):
+        plan = {"release_tag": "v1.2.3", "is_prerelease": False,
+                "images": [{"name": "main", "repository": "team/app", "tag": "1.2.3"}]}
+        release = {"id": 42, "tag_name": "v1.2.3", "draft": True,
+                   "prerelease": False, "body": "Existing notes"}
+        gh = mock.Mock()
+        gh.pages.return_value = [dict(release)]
+        gh.repo.side_effect = lambda path: dict(release)
 
-    def test_first_publication_uses_final_urls_and_rerun_needs_no_repair(self):
-        for publish_during_checks in (False, True):
-            with self.subTest(publish_during_checks=publish_during_checks):
-                plan = {"release_tag": "v1.2.3", "is_prerelease": False,
-                        "images": [{"name": "main", "repository": "team/app", "tag": "1.2.3"}]}
-                release = {"id": 42, "tag_name": "v1.2.3", "draft": True,
-                           "prerelease": False, "body": "Hand-written notes\n"}
-                assets = [self.asset(f"app-{target}{suffix}")
-                          for target in ("linux-x64", "macos-arm64", "windows-x64", "windows-arm64")
-                          for suffix in (".zip", ".zip.sha256")]
-                gh = mock.Mock()
+        def image_digest(image):
+            release["draft"] = False
+            return "sha256:test"
 
-                def pages(path):
-                    if path == "/releases":
-                        return [dict(release)]
-                    return [{**a, "browser_download_url": a["browser_download_url"].replace(
-                        "/v1.2.3/", "/untagged-abcdef/"
-                    )} for a in assets] if release["draft"] else assets
-
-                def repo(path, **kwargs):
-                    if kwargs:
-                        payload = kwargs["payload"]
-                        self.assertNotIn("untagged-", payload["body"])
-                        for asset in assets:
-                            self.assertIn(asset["browser_download_url"], payload["body"])
-                        release.update(payload)
-                    return dict(release)
-
-                def image_digest(image):
-                    if publish_during_checks:
-                        release["draft"] = False
-                    return "sha256:test"
-
-                gh.pages.side_effect = pages
-                gh.repo.side_effect = repo
-                with (
-                    mock.patch.dict(os.environ, {"RELEASE_ID": "", "BUILD_RUST_BINARY": ""}),
-                    mock.patch.object(m, "image_digest", side_effect=image_digest),
-                ):
-                    m.distribution(m.Git(), gh, plan)
-                    self.assertFalse(release["draft"])
-                    self.assertTrue(release["body"].startswith("Hand-written notes\n"))
-                    m.distribution(m.Git(), gh, plan)
-                writes = [call for call in gh.repo.call_args_list if call.kwargs]
-                self.assertEqual(len(writes), 1)
-                if not publish_during_checks:
-                    self.assertEqual(writes[0].kwargs["payload"]["draft"], False)
-                    self.assertEqual(writes[0].kwargs["payload"]["make_latest"], "false")
+        with mock.patch.object(m, "image_digest", side_effect=image_digest):
+            m.distribution(m.Git(), gh, plan)
+        self.assertEqual(release["body"], "Existing notes")
+        self.assertFalse(any(call.kwargs for call in gh.repo.call_args_list))
 
     def test_no_distribution_and_ecr_do_not_advertise_docker_hub(self):
-        self.assertEqual(m.distribution_body("notes", [], []), "notes")
-        body = m.distribution_body("", [], [{
+        self.assertEqual(m.distribution_body("notes", []), "notes")
+        body = m.distribution_body("", [{
             "registry": "ecr", "repository": "custom", "account": "123456789012",
             "region": "ap-northeast-1", "tag": "1.2.3",
         }])
@@ -131,7 +182,7 @@ class ReleaseDistributionTest(unittest.TestCase):
 
     def test_malformed_managed_block_preserves_existing_body(self):
         with self.assertRaises(m.PreparationError):
-            m.distribution_body("notes\n" + m.DOWNLOADS_START, [self.asset()], [])
+            m.distribution_body("notes\n" + m.DOWNLOADS_START, [])
 
     def test_distribution_checks_images_before_publishing_and_is_idempotent(self):
         plan = {"release_tag": "v1.2.3", "is_prerelease": True, "images": [{
@@ -178,7 +229,7 @@ class ReleaseDistributionTest(unittest.TestCase):
             for prerelease in (False, True):
                 for tag in ("1.2.3", "v1.2.3", "1.2.3-r1", "1.2.3+build.1"):
                     with self.subTest(draft=draft, prerelease=prerelease, tag=tag):
-                        gh = mock.Mock()
+                        gh = mock.Mock(repository="team/app")
                         gh.pages.return_value = []
                         def repo(path, **kwargs):
                             if "/git/ref/tags/" in path:
@@ -193,7 +244,10 @@ class ReleaseDistributionTest(unittest.TestCase):
                             }), 42)
                         payload = gh.repo.call_args.kwargs["payload"]
                         self.assertEqual(payload, {
-                            "tag_name": tag, "name": tag, "body": "Generated notes",
+                            "tag_name": tag, "name": tag, "body": (
+                                "## What's Changed\n\nGenerated notes\n\n"
+                                f"**Full Changelog**: https://github.com/team/app/commits/{m.parse.quote(tag, safe='')}"
+                            ),
                             "draft": draft, "prerelease": prerelease, "make_latest": "false",
                         })
 
@@ -282,13 +336,8 @@ class ReleaseDistributionTest(unittest.TestCase):
                            "prerelease": prerelease, "body": "notes"}
                 plan = {"release_tag": "v1.2.3", "is_prerelease": prerelease, "images": []}
                 gh = mock.Mock()
-                gh.pages.side_effect = lambda path: [release] if path == "/releases" else [self.asset()]
-                def repo(path, **kwargs):
-                    if kwargs:
-                        self.assertEqual(set(kwargs["payload"]), {"body"})
-                        release.update(kwargs["payload"])
-                    return dict(release)
-                gh.repo.side_effect = repo
+                gh.pages.return_value = [release]
+                gh.repo.return_value = release
                 self.assertEqual(m.create_release(gh, plan), 42)
                 gh.repo.assert_not_called()
                 with mock.patch.dict(os.environ, {"RELEASE_ID": "", "BUILD_RUST_BINARY": ""}):
@@ -296,8 +345,8 @@ class ReleaseDistributionTest(unittest.TestCase):
                     m.distribution(m.Git(), gh, plan)
                 self.assertEqual(release["prerelease"], prerelease)
                 self.assertFalse(release["draft"])
-                self.assertIn(self.asset()["browser_download_url"], release["body"])
-                self.assertEqual(len([c for c in gh.repo.call_args_list if c.kwargs]), 1)
+                self.assertEqual(release["body"], "notes")
+                self.assertFalse(any(c.kwargs for c in gh.repo.call_args_list))
 
     def test_draft_classification_is_corrected_only_when_distribution_completes(self):
         for prerelease in (False, True):
@@ -389,7 +438,7 @@ class ReleaseDistributionTest(unittest.TestCase):
                             with self.assertRaises(controller.PreparationError):
                                 controller.distribution(controller.Git(root), gh, plan)
                         self.assertTrue(release["draft"])
-                        self.assertEqual(release["body"], "Generated notes")
+                        self.assertTrue(release["body"].startswith("## What's Changed\n\nGenerated notes"))
                         self.assertEqual(release["make_latest"], "false")
                         failing = False
                         gh.pages.side_effect = lambda path: [release] if path == "/releases" else []

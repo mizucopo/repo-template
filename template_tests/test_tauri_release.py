@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
@@ -9,7 +10,29 @@ import yaml
 from template_tests import test_template
 
 
-FAKE_GITHUB = '''#!/usr/bin/env python3
+NOTES = "## What's Changed\n\n**Full Changelog**: https://github.example/owner/project/commits/0.1.0\n"
+
+
+FAKE_NOTES = '''
+import json
+import os
+import sys
+from pathlib import Path
+
+if sys.argv[1:] != ["-I", ".github/scripts/release.py", "notes"]:
+    raise SystemExit("Unexpected Python command")
+path = Path(os.environ["FAKE_GITHUB_STATE"])
+state = json.loads(path.read_text())
+state["notes_attempts"] = state.get("notes_attempts", 0) + 1
+failed = state.pop("fail_notes", False)
+path.write_text(json.dumps(state))
+if failed:
+    raise SystemExit("Could not generate notes")
+sys.stdout.write(os.environ["TEST_RELEASE_NOTES"])
+'''
+
+
+FAKE_GITHUB = '''
 import json
 import os
 import sys
@@ -115,6 +138,10 @@ if args[0] == "api":
         if not all(any(a["name"] == name and a["state"] == "uploaded" and a["size"] > 0
                        for a in release["assets"]) for name in state["expected_assets"]):
             reject("Cannot publish incomplete assets")
+        note_path = fields.get("body", "")
+        if not note_path.startswith("@"):
+            reject("Expected a release notes file")
+        release["body"] = Path(note_path[1:]).read_text()
         release["draft"] = False
         release["prerelease"] = fields.get("prerelease") == "true"
         if state.pop("fail_publish_response", False):
@@ -151,8 +178,11 @@ class TauriReleaseFixture(unittest.TestCase):
         mock_bin.mkdir()
         for command in ("curl", "gh"):
             mock = mock_bin / command
-            mock.write_text(FAKE_GITHUB)
+            mock.write_text(f"#!{sys.executable}\n" + FAKE_GITHUB)
             mock.chmod(0o755)
+        notes_command = mock_bin / "python3"
+        notes_command.write_text(f"#!{sys.executable}\n" + FAKE_NOTES)
+        notes_command.chmod(0o755)
         self.asset_names = [
             f"project-0.1.0-{platform}.zip" for platform in self.platforms
         ]
@@ -163,6 +193,7 @@ class TauriReleaseFixture(unittest.TestCase):
             **os.environ,
             "PATH": f"{mock_bin}{os.pathsep}{os.environ['PATH']}",
             "FAKE_GITHUB_STATE": str(self.state_path),
+            "TEST_RELEASE_NOTES": NOTES,
             "GITHUB_API_URL": "https://api.github.example",
             "GITHUB_REPOSITORY": "owner/project",
             "GITHUB_OUTPUT": str(self.output),
@@ -231,6 +262,7 @@ class TauriReleaseFixture(unittest.TestCase):
         self.assertEqual(len(releases), 1)
         self.assertFalse(releases[0]["draft"])
         self.assertEqual(releases[0]["prerelease"], prerelease)
+        self.assertEqual(releases[0]["body"], NOTES)
         self.assertEqual(
             {a["name"] for a in releases[0]["assets"]}, set(self.asset_names)
         )
@@ -495,6 +527,22 @@ class TauriReleaseTest(TauriReleaseFixture):
         recovered = self.run_step("Create GitHub Release")
         self.assertEqual(recovered.returncode, 0, recovered.stdout)
         self.assertEqual(len([c for c in self.state()["calls"] if "PATCH" in c]), 1)
+        self.assertEqual(self.state()["notes_attempts"], 1)
+
+    def test_rerun_after_notes_failure_retains_all_uploaded_assets(self) -> None:
+        self.write_state(releases=[], fail_notes=True)
+        failed = self.run_step("Create GitHub Release")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("Could not generate notes", failed.stdout)
+        self.assertTrue(self.state()["releases"][0]["draft"])
+        uploads = self.uploads()
+        self.assertEqual(len(uploads), len(self.asset_names))
+        self.assertEqual(self.api_calls("PATCH"), [])
+        recovered = self.run_step("Create GitHub Release")
+        self.assertEqual(recovered.returncode, 0, recovered.stdout)
+        self.assert_published()
+        self.assertEqual(self.uploads(), uploads)
+        self.assertEqual(self.state()["notes_attempts"], 2)
 
     def test_published_missing_assets_is_rejected(self) -> None:
         self.write_state(releases=[self.release(2, draft=False)])
@@ -590,7 +638,7 @@ class TauriMacosOnlyReleaseTest(TauriReleaseFixture):
         self.assertEqual(publish.returncode, 0, publish.stdout)
         self.assert_published()
         creation, upload = self.api_calls("POST")
-        self.assertIn("body=Tauri application ZIPs for macOS ARM64.", creation)
+        self.assertFalse(any(arg.startswith("body=") for arg in creation))
         self.assertEqual(Path(upload[upload.index("--input") + 1]).name, self.asset_names[0])
 
         self.assertEqual(self.inspect()["release_asset_exists"], "true")

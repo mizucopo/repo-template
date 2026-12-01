@@ -276,6 +276,12 @@ class DeclarativeSourceTest(unittest.TestCase):
         spec = self.pipeline.read_build_spec(plan)
         calls = []
         text = None
+        controller = self.pipeline.release_controller()
+        gh = mock.Mock()
+        gh.pages.return_value = []
+        gh.repo.return_value = {
+            "body": f"**Full Changelog**: https://github.com/owner/project/commits/{plan['release_tag']}",
+        }
 
         def record(*args, **kwargs):
             nonlocal text
@@ -289,6 +295,8 @@ class DeclarativeSourceTest(unittest.TestCase):
             mock.patch.object(self.pipeline, "source_release_exists", return_value=exists),
             mock.patch.object(self.pipeline, "image_exists", side_effect=lambda p, tag, verify=False: verify or tag in existing_tags),
             mock.patch.object(self.pipeline, "docker_login"),
+            mock.patch.object(self.pipeline, "release_controller", return_value=controller),
+            mock.patch.object(controller, "GitHub", return_value=gh),
         ):
             self.pipeline.source_release(plan, version, spec, self.sha)
         return calls, text
@@ -302,6 +310,8 @@ class DeclarativeSourceTest(unittest.TestCase):
         self.assertLess(calls.index(pushes[-1]), calls.index(("git", "push", "origin", f"refs/tags/{tag}")))
         self.assertTrue(any(f"BASE_IMAGE={base}" in args for args in calls))
         self.assertFalse(any(arg.startswith("refs/heads/main") for args in calls for arg in args))
+        self.assertTrue(notes.startswith("## What's Changed"))
+        self.assertIn("**Full Changelog**", notes)
         self.assertIn(f"Base Worker Image: `{base}`", notes)
         self.assertIn("--latest=false", calls[-1])
         calls, _ = self.publish(existing_tags=(f"{VERSION}-base-r1",))
