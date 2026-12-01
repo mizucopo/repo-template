@@ -89,6 +89,7 @@ REPRESENTATIVE_CASES = {
         "test_release_workflows_use_stable_copier_author",
         "test_release_workflows_use_tag_as_release_title",
         "test_rerun_timing_uses_the_attempt_start",
+        "test_root_npm_dependabot_group_exclusions_preserve_other_rules",
         "test_tauri_build_releases_three_zips_after_main_merge",
         "test_tauri_tag_numbering_keeps_the_shared_distribution_workflow",
         "test_template_quality_workflow_is_not_generated",

@@ -1088,6 +1088,22 @@ codeql_languages:
     CodeQL の解析言語を1つ以上選択してください。
     {% endif %}
 
+dependabot_root_npm_group_exclude_patterns:
+  type: yaml
+  default: []
+  when: "{{ use_chrome_extension or use_tauri }}"
+  help: "ルート npm の minor/patch グループから外し、個別 PR で更新する依存名・パターン"
+  validator: >-
+    {% if dependabot_root_npm_group_exclude_patterns is string or dependabot_root_npm_group_exclude_patterns is mapping or dependabot_root_npm_group_exclude_patterns is not sequence %}
+    npm の更新グループから外す依存名・パターンは文字列のリストで指定してください。
+    {% else %}
+    {% for pattern in dependabot_root_npm_group_exclude_patterns %}
+    {% if pattern is not string or not pattern or pattern != (pattern | trim) %}
+    npm の更新グループから外す依存名・パターンに空文字列や前後の空白は使えません。
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+
 use_dependabot_github_actions:
   type: bool
   default: "{{ use_python or use_rust or use_chrome_extension or use_tauri or use_gh_actions_docker_quality or use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline or use_gh_actions_release or use_gh_actions_chrome_extension_release or use_gh_actions_codeql or use_gh_actions_bandit or use_gh_actions_cargo_audit }}"

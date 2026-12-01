@@ -4414,6 +4414,28 @@ except m.PreparationError as exc:
                         "version-update:semver-patch",
                     })
 
+    def test_root_npm_dependabot_group_exclusions_preserve_other_rules(self) -> None:
+        answers = ("use_python=false", "use_tauri=true")
+        config_path = ".github/dependabot.yml"
+        baseline_result, baseline = self.copy_template(*answers)
+        self.assertEqual(baseline_result.returncode, 0, baseline_result.stdout)
+        result, destination = self.copy_template(
+            *answers, 'dependabot_root_npm_group_exclude_patterns=["pdfmake", "@example/*"]',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+        config = yaml.safe_load((destination / config_path).read_text())
+        npm = next(
+            update for update in config["updates"]
+            if (update["package-ecosystem"], update["directory"]) == ("npm", "/")
+        )
+        patterns = npm["groups"]["minor-and-patch"].pop("exclude-patterns")
+        self.assertEqual(patterns, ["pdfmake", "@example/*"])
+        self.assertEqual(config, yaml.safe_load((baseline / config_path).read_text()))
+
+        recorded_answers = yaml.safe_load((destination / ".copier-answers.yml").read_text())
+        self.assertEqual(recorded_answers["dependabot_root_npm_group_exclude_patterns"], patterns)
+
     def test_github_actions_dependabot_selection_survives_recopy(self) -> None:
         configurations = {
             "custom_workflow_enabled": (
