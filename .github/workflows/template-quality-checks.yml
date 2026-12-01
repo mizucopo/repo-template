@@ -82,6 +82,7 @@ jobs:
             -d tauri_release_commit=tag -d tauri_distribution_smoke=true \
             . "$RUNNER_TEMP/tauri-project"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-build.yml"
+          test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-release-monitor.yml"
           mv "$RUNNER_TEMP/tauri-project" .generated-tauri
       - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
         with:
@@ -97,7 +98,8 @@ jobs:
           jq -e '
             [.runs[].results[]
              | select(any(.locations[]; .physicalLocation.artifactLocation.uri
-               | endswith(".github/workflows/tauri-build.yml")))]
+               | endswith(".github/workflows/tauri-build.yml") or
+                 endswith(".github/workflows/tauri-release-monitor.yml")))]
             | if length == 0 then true else halt_error(1) end
           ' "$RUNNER_TEMP/tauri-codeql-results/actions.sarif"
 

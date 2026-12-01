@@ -146,7 +146,10 @@ if args[0] == "api":
         release["prerelease"] = fields.get("prerelease") == "true"
         if state.pop("fail_publish_response", False):
             reject("Publication succeeded but the response was lost")
-    finish({**release, **state.get("get_response", {})} if method == "GET" else release)
+    overrides = state.get("get_response", {})
+    if not release["draft"]:
+        overrides = {**overrides, **state.get("published_get_response", {})}
+    finish({**release, **overrides} if method == "GET" else release)
 
 reject("Unexpected GitHub command: " + repr(args))
 '''
@@ -423,6 +426,15 @@ class TauriReleaseTest(TauriReleaseFixture):
         self.assert_published()
         listings = [c for c in self.state()["calls"] if c[-1].endswith("?per_page=100")]
         self.assertEqual(len(listings), 1)
+
+    def test_published_release_is_read_back_before_succeeding(self) -> None:
+        for response in ({"draft": True}, {"assets": []}, {"prerelease": True}):
+            with self.subTest(response=response):
+                self.write_state(releases=[], published_get_response=response)
+                result = self.run_step("Create GitHub Release")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("is not published with all required Tauri ZIPs", result.stdout)
+                self.assertEqual(len(self.api_calls("PATCH")), 1)
 
     def test_invalid_creation_metadata_blocks_upload_and_publication(self) -> None:
         for response in (

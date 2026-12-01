@@ -3017,6 +3017,10 @@ except m.PreparationError as exc:
                     (destination / ".github/workflows/tauri-build.yml").exists(),
                     expected,
                 )
+                self.assertEqual(
+                    (destination / ".github/workflows/tauri-release-monitor.yml").exists(),
+                    expected,
+                )
                 saved_answers = (destination / ".copier-answers.yml").read_text()
                 if "use_tauri=true" in answers:
                     self.assertIn(
@@ -4161,7 +4165,7 @@ except m.PreparationError as exc:
             ),
             "tauri_build": (
                 ("use_tauri=true", "use_gh_actions_tauri_build=true"),
-                {"tauri-quality-checks.yml", "tauri-build.yml"},
+                {"tauri-quality-checks.yml", "tauri-build.yml", "tauri-release-monitor.yml"},
             ),
             "chrome_release": (
                 (

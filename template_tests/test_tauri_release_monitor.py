@@ -1,0 +1,254 @@
+import importlib.util
+import io
+import unittest
+from contextlib import redirect_stderr
+from unittest.mock import patch
+
+import yaml
+
+from template_tests import test_template
+
+
+class TauriReleaseMonitorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        harness = test_template.TemplateTest()
+        cls.addClassCleanup(harness.doCleanups)
+        result, cls.project = harness.copy_template(
+            "use_tauri=true", "use_gh_actions_tauri_build=true",
+        )
+        if result.returncode:
+            raise AssertionError(result.stdout)
+        spec = importlib.util.spec_from_file_location(
+            "tauri_monitor", cls.project / ".github/scripts/release.py",
+        )
+        cls.release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.release)
+
+    def setUp(self):
+        self.repository = "owner/renamed"
+        self.receipt = {
+            "tag": "3.1.0", "version": "3.1.0", "repository": "owner/original",
+            "run": "123", "head": "a" * 40, "commit": "b" * 40, "oid": "c" * 40,
+            "created": 100, "prerelease": False,
+            "platforms": ["windows-x64", "windows-arm64", "macos-arm64"],
+        }
+        self.run_state = {
+            "id": 123, "head_sha": self.receipt["head"], "head_branch": "main",
+            "path": self.release.TAURI_WORKFLOW, "event": "push",
+            "status": "completed", "conclusion": "failure", "run_attempt": 1,
+        }
+        self.jobs = [{
+            "id": 1234, "name": "Build macos-arm64", "status": "completed",
+            "conclusion": "cancelled", "runner_id": 0, "runner_name": "", "steps": [],
+        }]
+        self.annotations = []
+        self.releases = []
+        self.issues = []
+        self.statuses = []
+        self.writes = []
+        self.failed_post = False
+        self.failed_status = False
+        self.before_retry = None
+        self.tag_oid = self.receipt["oid"]
+
+    def pages(self, path, key=None):
+        if path == "/releases":
+            return self.releases
+        if path.startswith("/issues?state=all&creator="):
+            return self.issues
+        if path == f"/commits/{self.receipt['commit']}/statuses":
+            return self.statuses
+        if path == "/actions/runs/123/attempts/1/jobs" and key == "jobs":
+            return self.jobs
+        if path == "/check-runs/1234/annotations":
+            return self.annotations
+        self.fail(f"Unexpected GET {path}")
+
+    def repo(self, path, method="GET", payload=None, missing=False):
+        if method == "GET":
+            if path == "/actions/runs/123":
+                return self.run_state
+            if path == f"/git/ref/tags/{self.receipt['tag']}":
+                return {"object": {"type": "tag", "sha": self.tag_oid}}
+            if path == "/check-runs/1234":
+                return {
+                    "status": "completed", "head_sha": self.receipt["head"],
+                    "app": {"slug": "github-actions"}, "conclusion": self.jobs[0]["conclusion"],
+                }
+        elif method == "POST":
+            self.writes.append(path)
+            if path == "/issues":
+                self.issues.append({**payload, "user": {"login": "github-actions[bot]"}})
+                return
+            if path == f"/statuses/{self.receipt['commit']}":
+                if self.failed_status:
+                    raise self.release.PreparationError("Status write denied")
+                self.statuses.append(payload)
+                if self.before_retry:
+                    self.before_retry()
+                return
+            if path == "/actions/runs/123/rerun-failed-jobs":
+                if self.failed_post:
+                    raise self.release.PreparationError("Response lost")
+                self.run_state.update(status="queued", conclusion=None, run_attempt=2)
+                return
+        self.fail(f"Unexpected {method} {path}")
+
+    def scan(self, *, age=60, receipts=True, older=()):
+        data = {
+            f"refs/tags/{receipt['tag']}".encode(): receipt
+            for receipt in (*older, self.receipt)
+        } if receipts else {}
+        with (
+            patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
+            patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
+        ):
+            self.release.monitor_tauri_releases(None, self, self.receipt["created"] + age)
+
+    def publication(self, *, draft=False, missing=(), prerelease=False):
+        return {
+            "tag_name": self.receipt["tag"], "draft": draft, "prerelease": prerelease,
+            "assets": [
+                {"name": f"original-{self.receipt['version']}-{platform}.zip",
+                 "state": "starter" if platform in missing else "uploaded", "size": 42}
+                for platform in self.receipt["platforms"]
+            ],
+        }
+
+    def runner_evidence(self):
+        self.annotations = [
+            {"annotation_level": "failure", "message": self.release.HOSTED_RUNNER_UNACQUIRED},
+            {"annotation_level": "notice", "message": "Longer runner queues"},
+        ]
+
+    def test_workflow_runs_independently_on_main_with_draft_release_visibility(self):
+        path = self.project / ".github/workflows/tauri-release-monitor.yml"
+        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(set(workflow["on"]), {"schedule", "workflow_dispatch"})
+        self.assertEqual(workflow["concurrency"]["group"], "tauri-release-monitor")
+        self.assertEqual(workflow["permissions"], {})
+        job = workflow["jobs"]["monitor"]
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(job["permissions"]["contents"], "write")
+        self.assertEqual(job["steps"][0]["with"]["persist-credentials"], "false")
+
+    def test_cancelled_build_alerts_once_across_scans_even_if_issue_closed(self):
+        self.scan()
+        self.issues[0]["state"] = "closed"
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        issue, = self.issues
+        self.assertIn("3.1.0", issue["title"])
+        for platform in self.receipt["platforms"]:
+            self.assertIn(f"original-3.1.0-{platform}.zip", issue["body"])
+        self.assertIn("https://github.com/owner/renamed/actions/runs/123", issue["body"])
+
+    def test_confirmed_runner_failure_retries_same_run_only_once_and_reports_remaining_failure(self):
+        self.runner_evidence()
+        self.scan()
+        self.scan(age=7200)
+        self.assertEqual(self.writes, [
+            f"/statuses/{self.receipt['commit']}", "/actions/runs/123/rerun-failed-jobs",
+        ])
+        self.run_state.update(status="completed", conclusion="failure")
+        self.scan()
+        self.scan()
+        self.assertEqual(len(self.issues), 1)
+        self.assertEqual(self.writes.count("/actions/runs/123/rerun-failed-jobs"), 1)
+
+    def test_lost_retry_response_leaves_a_durable_reservation(self):
+        self.runner_evidence()
+        self.failed_post = True
+        self.scan()
+        self.scan()
+        self.assertEqual(self.writes.count("/actions/runs/123/rerun-failed-jobs"), 1)
+        self.assertEqual(len(self.issues), 1)
+
+    def test_manual_stop_and_mixed_product_failure_never_retry(self):
+        self.runner_evidence()
+        self.run_state["conclusion"] = "cancelled"
+        self.scan()
+        self.run_state["conclusion"] = "failure"
+        self.jobs.append({
+            "id": 1235, "name": "Build windows-x64", "status": "completed",
+            "conclusion": "failure", "runner_id": 42, "runner_name": "hosted",
+            "steps": [{"name": "Build Windows application", "conclusion": "failure"}],
+        })
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+
+    def test_moved_tag_or_denied_retry_reservation_only_alerts(self):
+        self.runner_evidence()
+        self.tag_oid = "d" * 40
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.tag_oid = self.receipt["oid"]
+        self.failed_status = True
+        self.scan()
+        self.assertEqual(self.writes, ["/issues", f"/statuses/{self.receipt['commit']}"])
+
+    def test_run_or_release_can_recover_during_retry_reservation(self):
+        self.runner_evidence()
+        for recover in (
+            lambda: self.run_state.update(status="queued", conclusion=None, run_attempt=2),
+            lambda: self.releases.append(self.publication()),
+        ):
+            with self.subTest(recover=recover):
+                self.run_state.update(status="completed", conclusion="failure", run_attempt=1)
+                self.releases.clear()
+                self.statuses.clear()
+                self.writes.clear()
+                self.before_retry = recover
+                self.scan()
+                self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+
+    def test_draft_and_incomplete_public_release_are_distinct_states(self):
+        self.releases = [self.publication(draft=True, missing={"macos-arm64"})]
+        self.scan()
+        self.releases[0]["draft"] = False
+        self.runner_evidence()
+        self.scan()
+        self.scan()
+        self.releases = [self.publication()]
+        self.scan()
+        self.assertEqual(self.writes, ["/issues", "/issues"])
+        self.assertIn("is draft", self.issues[0]["title"])
+        self.assertIn("published with missing ZIPs", self.issues[1]["title"])
+        self.assertIn("original-3.1.0-macos-arm64.zip", self.issues[1]["body"])
+        self.assertNotIn("windows-x64.zip", self.issues[1]["body"])
+
+    def test_prerelease_and_original_target_subset_complete_without_latest(self):
+        self.receipt.update(tag="3.1.0-rc.1", version="3.1.0-rc.1", prerelease=True,
+                            platforms=["macos-arm64"])
+        self.releases = [self.publication(prerelease=True)]
+        self.scan()
+        self.assertEqual(self.writes, [])
+
+    def test_ambiguous_release_does_not_block_notifications_for_other_tags(self):
+        older = {**self.receipt, "tag": "3.0.0", "run": "122"}
+        self.releases = [
+            {**self.publication(), "tag_name": older["tag"]},
+            {**self.publication(draft=True), "tag_name": older["tag"]},
+        ]
+        errors = io.StringIO()
+        with (
+            redirect_stderr(errors),
+            self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
+        ):
+            self.scan(older=[older])
+        self.assertIn("Multiple GitHub Releases match Tauri tag 3.0.0", errors.getvalue())
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
+
+    def test_unneeded_in_progress_and_grace_period_do_not_alert(self):
+        self.scan(receipts=False, age=7200)
+        self.run_state.update(status="in_progress", conclusion=None)
+        self.scan(age=7200)
+        self.run_state.update(status="completed", conclusion="success")
+        self.scan(age=3599)
+        self.run_state = None
+        self.scan(age=3599)
+        self.assertEqual(self.writes, [])
+        self.scan(age=3600)
+        self.assertEqual(self.writes, ["/issues"])

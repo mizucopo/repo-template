@@ -1,13 +1,9 @@
 {% from "_action_pins.yml.jinja" import action -%}
 {% from "_native_targets.yml.jinja" import native_targets -%}
-{% set tauri_platforms = {
-    "x86_64-pc-windows-msvc": "windows-x64",
-    "aarch64-pc-windows-msvc": "windows-arm64",
-    "aarch64-apple-darwin": "macos-arm64",
-} -%}
+{% from "_tauri_platforms.jinja" import tauri_platforms -%}
 {% set platforms = [] -%}
 {% set excluded_platforms = [] -%}
-{% for target, platform in tauri_platforms.items() -%}
+{% for target, (platform, _) in tauri_platforms.items() -%}
 {% if target in tauri_release_targets -%}
 {% set _ = platforms.append(platform) -%}
 {% else -%}
@@ -177,7 +173,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-{% for target, platform in tauri_platforms.items() if target in tauri_release_targets %}          - platform: {{ platform }}
+{% for target, (platform, _) in tauri_platforms.items() if target in tauri_release_targets %}          - platform: {{ platform }}
             runner: {{ native_targets[target][0] }}
             target: {{ target }}
 {% endfor %}    env:
@@ -380,6 +376,18 @@ jobs:
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
           }
+          verify_release_assets() {
+            jq -e --arg tag "$TAG" --argjson id "$release_id" \
+              --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
+              --arg names "$RELEASE_ASSET_NAMES" \
+              '.id == $id and .tag_name == $tag and .draft == $draft and
+               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               (.assets as $assets | all($names | split("|")[];
+                 . as $name | any($assets[];
+                   .name == $name and .state == "uploaded" and
+                   (.size | type == "number" and . > 0))))' \
+              "$RELEASE_RESPONSE" > /dev/null
+          }
 {% if excluded_platforms %}          reject_unselected_distribution_assets() {
             local unselected_names="{% for platform in excluded_platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
             if ! jq -e --arg names "$unselected_names" \
@@ -446,14 +454,7 @@ jobs:
 
           gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
 {% if excluded_platforms %}          reject_unselected_distribution_assets
-{% endif %}          if ! jq -e --arg tag "$TAG" --argjson id "$release_id" \
-            --arg names "$RELEASE_ASSET_NAMES" \
-            '.id == $id and .tag_name == $tag and .draft == true and
-             (.assets as $assets | all($names | split("|")[];
-               . as $name | any($assets[];
-                 .name == $name and .state == "uploaded" and
-                 (.size | type == "number" and . > 0))))' \
-            "$RELEASE_RESPONSE" > /dev/null; then
+{% endif %}          if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
           fi
@@ -464,6 +465,12 @@ jobs:
             -F draft=false \
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
+
+          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          if ! verify_release_assets false; then
+            echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
+            exit 1
+          fi
 
   promote-latest:
     env:
