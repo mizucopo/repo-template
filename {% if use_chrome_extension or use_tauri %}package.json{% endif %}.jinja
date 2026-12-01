@@ -42,12 +42,12 @@
   },
 {%- if use_tauri %}
   "dependencies": {
-    "@tauri-apps/api": "^2.11.1"
+    "@tauri-apps/api": {{ tools.tauri_api_version | tojson }}
   },
 {%- endif %}
   "devDependencies": {
 {%- if use_tauri %}
-    "@tauri-apps/cli": "^2.11.4",
+    "@tauri-apps/cli": {{ tools.tauri_cli_version | tojson }},
 {%- endif %}
 {%- if use_chrome_extension %}
     "@types/chrome": {{ tools.npm_dev_tools["@types/chrome"] | tojson }},

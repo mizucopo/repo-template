@@ -2,6 +2,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -116,6 +117,14 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             "tauri_release_targets=" + targets,
             "tauri_distribution_smoke_script=scripts/check-webview.sh",
         )
+        package = json.loads((root / "package.json").read_text())
+        cargo = tomllib.loads((root / "src-tauri/Cargo.toml").read_text())
+        tauri_versions = (
+            package["dependencies"]["@tauri-apps/api"], package["devDependencies"]["@tauri-apps/cli"],
+            cargo["dependencies"]["tauri"]["version"],
+        )
+        self.assertTrue(all(version.startswith("~") for version in tauri_versions))
+        self.assertEqual(len({version.rsplit(".", 1)[0] for version in tauri_versions}), 1)
         pr = self.workflow(root, "tauri")
         release = root / ".github/workflows/tauri-build.yml"
         pr_job = yaml.safe_load(pr.read_text())["jobs"]["native-pr-checks"]
