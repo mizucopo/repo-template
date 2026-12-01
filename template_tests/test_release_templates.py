@@ -261,6 +261,8 @@ class ReleaseTemplateTest(unittest.TestCase):
                             installed.returncode, 0, installed.stdout + installed.stderr
                         )
                     checked_paths = ["CONTRIBUTING.md", "docs/release.md", ".github/release.json"]
+                    if "use_gh_actions_tauri_build=true" in answers:
+                        checked_paths.append(".github/workflows/tauri-build.yml")
                     if "use_gh_actions_docker_project_pipeline=true" in answers:
                         checked_paths.append(".github/workflows/docker-project-quality-checks.yml")
                     for path in checked_paths:
