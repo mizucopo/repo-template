@@ -264,4 +264,9 @@ jobs:
         env:
           TAURI_TARGET: ${{ matrix.target }}
         shell: bash
-        run: python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS"
+        run: |
+          bash_path="$BASH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bash_path="$(cygpath -w "$bash_path")"
+          fi
+          python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS" --bash "$bash_path"

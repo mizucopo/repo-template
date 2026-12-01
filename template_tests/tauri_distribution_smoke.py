@@ -88,7 +88,7 @@ fn fixture_ready() {
         stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
 
 
-def build(root, target, runner_os, scratch):
+def build(root, target, runner_os, bash_path, scratch):
     job = json.loads((root / "native-build.json").read_text(encoding="utf-8"))
     matrix = next(item for item in job["strategy"]["matrix"]["include"] if item["target"] == target)
     platform = matrix["platform"]
@@ -118,7 +118,7 @@ def build(root, target, runner_os, scratch):
             subprocess.run(command, cwd=root, env=step_env, check=True, timeout=300)
         else:
             subprocess.run(
-                ["bash", "--noprofile", "--norc", "-eo", "pipefail"],
+                [bash_path, "--noprofile", "--norc", "-eo", "pipefail"],
                 input=step["run"].encode(), cwd=root, env=step_env, check=True, timeout=2400,
             )
         if "id" in step:
@@ -137,6 +137,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path)
     parser.add_argument("--target")
+    parser.add_argument("--bash", default="bash")
     parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"))
     args = parser.parse_args()
     if args.export:
@@ -145,7 +146,7 @@ def main():
     if not args.target or not args.runner_os:
         parser.error("native smoke requires --target and --runner-os")
     with tempfile.TemporaryDirectory(prefix="tauri-fixture-") as directory:
-        build(Path(__file__).resolve().parent, args.target, args.runner_os, Path(directory).resolve())
+        build(Path(__file__).resolve().parent, args.target, args.runner_os, args.bash, Path(directory).resolve())
 
 
 if __name__ == "__main__":
