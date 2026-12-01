@@ -38,7 +38,7 @@
           rustup show
           rustup target add "$NATIVE_PR_TARGET"
 
-{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_native_pr_targets %}
+{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_native_pr_targets -%}
 {% set tauri_matrix = true -%}
 {% set tauri_smoke_linux = package_tauri -%}
 {% include '_tauri_linux_dependencies.yml.jinja' %}
@@ -75,7 +75,7 @@
           overwrite: true
 {% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'after' -%}
 {% include '_native_project_hook.yml.jinja' %}
-{% endif %}{% if package_tauri %}
+{% endif %}{% if package_tauri -%}
 {% set distribution_targets = tauri_native_pr_targets -%}
 {% set distribution_smoke = true -%}
 {% include '_tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution

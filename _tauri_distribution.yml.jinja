@@ -175,7 +175,7 @@
             exit 1
           fi
 
-{% endif %}
+{% endif -%}
 {% if 'x86_64-unknown-linux-gnu' in distribution_targets %}      - name: Smoke test Linux distribution ZIP
         if: runner.os == 'Linux'
         shell: bash
@@ -209,5 +209,5 @@
             exit 1
           fi
           BASH
-{% endif %}
-{% endif %}{% endif %}
+{% endif -%}
+{% endif %}{% endif -%}

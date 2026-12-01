@@ -3,4 +3,4 @@
 {% if native_project_phase == 'after' and use_rust %}        env:
           NATIVE_PR_ARTIFACT_DIR: {{ '${{ runner.temp }}/native-pr-artifacts' }}
 {% endif %}        shell: bash
-        run: bash scripts/native-pr-hook.sh {{ native_project_phase ~ "\n" }}
+        run: bash scripts/native-pr-hook.sh {{ native_project_phase ~ "\n" -}}

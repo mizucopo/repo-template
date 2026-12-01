@@ -4,15 +4,12 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
-
-import yaml
-
-from rust_release_smoke import NATIVE_TARGETS
 
 LICENSE = "Public Tauri native fixture license.\n"
 LAUNCH = '''import os
@@ -42,6 +39,10 @@ with tempfile.TemporaryDirectory() as directory:
 
 
 def render(root):
+    import yaml
+
+    from rust_release_smoke import NATIVE_TARGETS
+
     subprocess.run([
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
@@ -78,14 +79,17 @@ fn fixture_ready() {
 ''' + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
         encoding="utf-8",
     )
+    workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
+    (root / "native-build.json").write_text(json.dumps(workflow["jobs"]["build"]), encoding="utf-8")
+    shutil.copy2(__file__, root / "tauri_distribution_smoke.py")
+
     frontend = root / "src/main.ts"
     with frontend.open("a", encoding="utf-8") as stream:
         stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
 
 
 def build(root, target, runner_os, scratch):
-    workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["build"]
+    job = json.loads((root / "native-build.json").read_text(encoding="utf-8"))
     matrix = next(item for item in job["strategy"]["matrix"]["include"] if item["target"] == target)
     platform = matrix["platform"]
     env = {**os.environ, "RUNNER_TEMP": str(scratch), "RUST_TARGET": target,
@@ -131,14 +135,17 @@ def build(root, target, runner_os, scratch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=NATIVE_TARGETS, required=True)
-    parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"), required=True)
+    parser.add_argument("--export", type=Path)
+    parser.add_argument("--target")
+    parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"))
     args = parser.parse_args()
+    if args.export:
+        render(args.export)
+        return
+    if not args.target or not args.runner_os:
+        parser.error("native smoke requires --target and --runner-os")
     with tempfile.TemporaryDirectory(prefix="tauri-fixture-") as directory:
-        scratch = Path(directory).resolve()
-        root = scratch / "app"
-        render(root)
-        build(root, args.target, args.runner_os, scratch)
+        build(Path(__file__).resolve().parent, args.target, args.runner_os, Path(directory).resolve())
 
 
 if __name__ == "__main__":
