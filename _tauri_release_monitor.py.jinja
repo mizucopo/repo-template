@@ -42,9 +42,9 @@ def tauri_tag_annotations(git, *refs):
     return [row for row in rows.split(b"\0\n") if row.rpartition(b"\0")[2].strip()]
 
 
-def tauri_tag_receipt(git, row):
+def tauri_tag_receipt(git, row, prefix="refs/tags/"):
     ref, oid, commit, created, receipt_json = row.decode().split("\0")
-    tag = ref.rsplit("/", 1)[1]
+    tag = ref.removeprefix(prefix)
     receipt = json.loads(receipt_json)
     require(
         SEMVER.fullmatch(tag)
@@ -76,7 +76,7 @@ def tauri_tag_receipt(git, row):
 
 def tauri_release_state(receipt, releases):
     tag = receipt["tag"]
-    matches = [release for release in releases if release["tag_name"] == tag]
+    matches = [release for release in releases if release.get("tag_name") == tag]
     require(len(matches) <= 1, f"Multiple GitHub Releases match Tauri tag {tag}")
     release = matches[0] if matches else None
     uploaded = set()
@@ -143,7 +143,7 @@ def tauri_recovery_tag(gh, receipt, successors, releases):
     return None
 
 
-def tauri_fetch_successors(git, gh, tags):
+def tauri_fetch_successor(git, gh, tag):
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     endpoint = parse.urlsplit(server)
     require(
@@ -157,12 +157,12 @@ def tauri_fetch_successors(git, gh, tags):
     url = f"{server.rstrip('/')}/{gh.repository}.git"
     authorization = base64.b64encode(f"x-access-token:{os.environ['GH_TOKEN']}".encode()).decode()
     main_ref = "refs/tauri-monitor/main"
-    tag_refs = [f"refs/tauri-monitor/tags/{tag}" for tag in tags]
+    tag_ref = f"refs/tauri-monitor/tags/{tag}"
     # Refresh proof without changing the checkout or persisting the workflow token.
     git.command(
         "-c", "http.followRedirects=false", "fetch", "--no-tags", "--no-recurse-submodules",
         url, f"+refs/heads/main:{main_ref}",
-        *(f"+refs/tags/{tag}:{ref}" for tag, ref in zip(tags, tag_refs, strict=True)),
+        f"+refs/tags/{tag}:{tag_ref}",
         env={
             **os.environ,
             "GIT_CONFIG_COUNT": "1",
@@ -172,13 +172,10 @@ def tauri_fetch_successors(git, gh, tags):
         },
     )
     positions = {sha: index for index, sha in enumerate(git.ancestors(main_ref))}
-    receipts = []
-    for row in tauri_tag_annotations(git, *tag_refs):
-        try:
-            receipts.append(tauri_tag_receipt(git, row))
-        except (PreparationError, KeyError, ValueError, TypeError):
-            # Another candidate can still provide verifiable recovery.
-            continue
+    receipts = [
+        tauri_tag_receipt(git, row, "refs/tauri-monitor/tags/")
+        for row in tauri_tag_annotations(git, tag_ref)
+    ]
     return receipts, positions
 
 
@@ -192,23 +189,28 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
     # were not available in the checked-out refs.
     seen_tags = {r["tag"] for r in receipts if r["source"] in positions}
     version = version_key(receipt["version"], "semver")
-    tags = set()
     for release in releases:
-        tag = release["tag_name"]
+        tag = release.get("tag_name")
         if (
-            tag not in seen_tags and SEMVER.fullmatch(tag)
-            and version_key(tag, "semver") > version
-            and tauri_release_state(
-                {**receipt, "tag": tag, "version": tag, "repository": gh.repository},
-                [release],
-            )[0] == "complete"
+            not isinstance(tag, str) or tag in seen_tags or not SEMVER.fullmatch(tag)
+            or version_key(tag, "semver") <= version
         ):
-            tags.add(tag)
-    if not tags:
-        return None
-    refreshed, positions = tauri_fetch_successors(git, gh, sorted(tags))
-    successors = tauri_stable_successors(receipt, refreshed, positions)
-    return tauri_recovery_tag(gh, receipt, successors, releases)
+            continue
+        seen_tags.add(tag)
+        try:
+            if tauri_release_state(
+                {**receipt, "tag": tag, "version": tag, "repository": gh.repository},
+                releases,
+            )[0] != "complete":
+                continue
+            refreshed, refreshed_positions = tauri_fetch_successor(git, gh, tag)
+            successors = tauri_stable_successors(receipt, refreshed, refreshed_positions)
+            if verified := tauri_recovery_tag(gh, receipt, successors, releases):
+                return verified
+        except (PreparationError, KeyError, ValueError, TypeError):
+            # Missing or malformed proof for one tag leaves other candidates and alerts eligible.
+            continue
+    return None
 
 
 def tauri_original_run(gh, receipt):

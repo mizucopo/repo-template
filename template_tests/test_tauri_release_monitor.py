@@ -55,6 +55,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.successor_oid = "f" * 40
         self.main_history = [self.receipt["source"]]
         self.fetched_receipts = []
+        self.unavailable_tags = set()
 
     def pages(self, path, key=None):
         if path == "/releases":
@@ -112,16 +113,20 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
             patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
             patch.object(
-                self.release, "tauri_fetch_successors",
-                return_value=(
-                    self.fetched_receipts,
-                    {sha: index for index, sha in enumerate(self.main_history)},
-                ),
+                self.release, "tauri_fetch_successor", side_effect=self.fetch_successor,
             ) as fetch,
         ):
             git = Mock(ancestors=Mock(return_value=self.main_history))
             self.release.monitor_tauri_releases(git, self, self.receipt["created"] + age)
             return fetch
+
+    def fetch_successor(self, git, gh, tag):
+        if tag in self.unavailable_tags:
+            raise self.release.PreparationError("Could not fetch tag")
+        return (
+            [receipt for receipt in self.fetched_receipts if receipt["tag"] == tag],
+            {sha: index for index, sha in enumerate(self.main_history)},
+        )
 
     def publication(self, receipt=None, *, draft=False, missing=(), prerelease=False):
         receipt = receipt or self.receipt
@@ -243,8 +248,23 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.before_retry = lambda: self.releases.append(self.publication(successor))
         with redirect_stdout(io.StringIO()) as log:
             fetch = self.scan()
-        self.assertEqual(fetch.call_args.args[-1], ["3.1.1"])
+        self.assertEqual(fetch.call_args.args[-1], "3.1.1")
         self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+
+    def test_unavailable_newer_tag_keeps_old_alert_or_recovers_through_other_tag(self):
+        successor = {**self.successor(), "repository": self.repository}
+        unavailable = {**successor, "tag": "3.1.2", "version": "3.1.2"}
+        self.unavailable_tags = {unavailable["tag"]}
+        self.releases = [{"tag_name": "3.1.3"}, self.publication(unavailable)]
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.writes.clear()
+        self.fetched_receipts = [successor]
+        self.releases.append(self.publication(successor))
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan()
+        self.assertEqual(self.writes, [])
         self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
 
     def test_linux_zip_is_monitored_and_linux_runner_failure_is_retried(self):
