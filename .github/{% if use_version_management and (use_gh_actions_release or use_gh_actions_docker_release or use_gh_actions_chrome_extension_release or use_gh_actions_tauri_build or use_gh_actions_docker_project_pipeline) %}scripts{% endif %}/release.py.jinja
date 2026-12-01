@@ -539,10 +539,13 @@ class Git:
             .strip()
         )
 
-    def tag_object(self, commit, tag, tag_numbering=False):
+    def tag_object(self, commit, tag, tag_numbering=False, trailers=""):
         ident = self.text("var", "GIT_COMMITTER_IDENT")
         subject = f"{TAURI_NUMBERING_TAG}{tag}" if tag_numbering else f"Release {tag}"
-        data = f"object {commit}\ntype commit\ntag {tag}\ntagger {ident}\n\n{subject}\n"
+        data = (
+            f"object {commit}\ntype commit\ntag {tag}\ntagger {ident}\n\n"
+            f"{subject}\n{trailers}"
+        )
         return self.command("mktag", data=data.encode()).decode().strip()
 
 
@@ -1464,7 +1467,7 @@ def initial_baseline_version(git, baseline, introduction, policy):
     return baseline, version
 
 
-def prepare(git, gh, run_id, control_commit=None):
+def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
     for _ in range(3):
         candidate = preparation_input(git, gh, run_id, control_commit)
         if candidate is None:
@@ -1550,10 +1553,12 @@ def prepare(git, gh, run_id, control_commit=None):
             history = records(git, main)
             if next(iter(history), None) != candidate["last"]:
                 continue
-            tag = git.tag_object(commit, tag_name, tag_numbering=True)
         else:
-            tag = git.tag_object(commit, tag_name)
             refs.append(f"{commit}:refs/heads/main")
+        tag_options = {"trailers": tag_trailers(plan, version)} if tag_trailers else {}
+        if tag_numbering:
+            tag_options["tag_numbering"] = True
+        tag = git.tag_object(commit, tag_name, **tag_options)
         refs.append(f"{tag}:refs/tags/{tag_name}")
         try:
             git.command("push", "--atomic", "origin", *refs)
@@ -2070,7 +2075,8 @@ def latest(git, gh, commit):
     raise PreparationError("No completed release exists on main")
 
 
-def main():
+{% if use_tauri and use_gh_actions_tauri_build %}{% include '_tauri_release_monitor.py.jinja' %}
+{% endif %}def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
@@ -2089,7 +2095,8 @@ def main():
             "rust-matrix",
             "rust-build",
             "create",
-        ],
+{% if use_tauri and use_gh_actions_tauri_build %}            "tauri-monitor",
+{% endif %}        ],
     )
     parser.add_argument("--root", default=".")
     parser.add_argument("--image-tag")
@@ -2115,10 +2122,22 @@ def main():
             classification(pr)
         return
     require(os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main")
-    if args.action in {"intent", "prepare"}:
-        action = intent if args.action == "intent" else prepare
-        values = action(git, gh, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
-    else:
+{% if use_tauri and use_gh_actions_tauri_build %}    if args.action == "tauri-monitor":
+        monitor_tauri_releases(git, gh, time.time())
+        return
+{% endif %}    if args.action == "intent":
+        values = intent(git, gh, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
+    elif args.action == "prepare":
+        run_id, control_commit = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
+{% if use_tauri and use_gh_actions_tauri_build %}        values = prepare(
+            git, gh, run_id, control_commit,
+            tag_trailers=lambda plan, version: tauri_tag_trailers(
+                plan, version, run_id, control_commit,
+                Path(os.environ["GITHUB_EVENT_PATH"]),
+            ),
+        )
+{% else %}        values = prepare(git, gh, run_id, control_commit)
+{% endif %}    else:
         plan = checkout_plan(git)
         if args.action == "plan":
             Path(os.environ["RELEASE_PLAN_OUTPUT"]).write_bytes(canonical(plan))
