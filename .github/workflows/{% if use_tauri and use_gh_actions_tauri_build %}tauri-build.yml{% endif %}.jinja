@@ -119,7 +119,7 @@ jobs:
   quality:
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-{% if use_native_pr_hook and use_gh_actions_native_pr %}      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
+{% if tauri_release_native_hook %}      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
 {% endif %}    needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
     permissions:
@@ -135,7 +135,7 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-{% include '_tauri_linux_dependencies.yml.jinja' %}{% if use_native_pr_hook and use_gh_actions_native_pr %}{% set native_project_phase = 'before' -%}
+{% include '_tauri_linux_dependencies.yml.jinja' %}{% if tauri_release_native_hook %}{% set native_project_phase = 'before' -%}
 {% include '_native_project_hook.yml.jinja' %}
 {% endif %}      - name: Install dependencies
         run: |
@@ -160,7 +160,6 @@ jobs:
     if: needs.preflight.outputs.needs_build == 'true'
     permissions:
       contents: read
-    timeout-minutes: 60
     name: Build {{ '${{ matrix.platform }}' }}
     runs-on: {{ '${{ matrix.runner }}' }}
     strategy:
@@ -192,7 +191,7 @@ jobs:
 {% set tauri_matrix = true -%}
 {% set tauri_smoke_linux = 'x86_64-unknown-linux-gnu' in tauri_release_targets and (tauri_distribution_smoke or tauri_distribution_smoke_script) -%}
 {% if 'x86_64-unknown-linux-gnu' in tauri_release_targets %}{% include '_tauri_linux_dependencies.yml.jinja' %}{% endif %}
-{% if use_native_pr_hook and use_gh_actions_native_pr %}{% set native_project_phase = 'before' -%}
+{% if tauri_release_native_hook %}{% set native_project_phase = 'before' -%}
 {% include '_native_project_hook.yml.jinja' %}
 {% endif %}      - name: Install dependencies
         shell: bash
@@ -203,7 +202,7 @@ jobs:
             npm install
           fi
 
-{% if use_native_pr_hook and use_gh_actions_native_pr %}{% set native_project_phase = 'after' -%}
+{% if tauri_release_native_hook %}{% set native_project_phase = 'after' -%}
 {% include '_native_project_hook.yml.jinja' %}
 {% endif %}{% set distribution_targets = tauri_release_targets -%}
 {% set distribution_smoke = tauri_distribution_smoke or tauri_distribution_smoke_script -%}

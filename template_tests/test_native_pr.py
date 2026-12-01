@@ -112,6 +112,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             "use_tauri=true", "use_gh_actions_tauri_build=true",
             "use_gh_actions_native_pr=true", "use_native_pr_hook=true",
             "tauri_native_pr_distribution=true", "tauri_native_pr_targets=" + targets,
+            "tauri_release_native_hook=true",
             "tauri_release_targets=" + targets,
             "tauri_distribution_smoke_script=scripts/check-webview.sh",
         )

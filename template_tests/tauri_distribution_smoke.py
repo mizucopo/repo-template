@@ -46,6 +46,7 @@ def render(root):
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
         "-d", "use_gh_actions_native_pr=true", "-d", "use_native_pr_hook=true",
+        "-d", "tauri_release_native_hook=true",
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
         "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',
         "-d", "tauri_distribution_smoke_script=scripts/verify-launch.sh",

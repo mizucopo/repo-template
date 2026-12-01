@@ -198,7 +198,8 @@
             exit 1
           fi
 {% if tauri_distribution_smoke_script %}          dbus-run-session -- xvfb-run -a bash {{ tauri_distribution_smoke_script | tojson }} "$RUST_TARGET" "${applications[0]}" "$ZIP_PATH"
-{% else %}          dbus-run-session -- xvfb-run -a bash -e -s -- "${applications[0]}" <<'BASH'
+{% else %}          cd "$destination"
+          dbus-run-session -- xvfb-run -a bash -e -s -- "${applications[0]}" <<'BASH'
           "$1" &
           app_pid=$!
           trap 'kill -KILL "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT

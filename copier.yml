@@ -707,6 +707,10 @@ tauri_native_pr_distribution:
   default: false
   when: "{{ use_tauri and use_gh_actions_native_pr }}"
   help: "Tauri のネイティブ PR で共通の配布 ZIP の作成と起動検証を追加"
+  validator: >-
+    {% if tauri_native_pr_distribution and not (use_tauri and use_gh_actions_native_pr) %}
+    Tauri の配布 PR 検証には use_tauri=true と use_gh_actions_native_pr=true が必要です。
+    {% endif %}
 
 rust_release_verify_existing_script:
   type: str
@@ -722,7 +726,7 @@ use_native_pr_hook:
   type: bool
   default: false
   when: "{{ use_gh_actions_native_pr }}"
-  help: "各ネイティブ PR と Tauri 配布 runner で project 所有の scripts/native-pr-hook.sh を実行"
+  help: "各ネイティブ PR runner で project 所有の scripts/native-pr-hook.sh を前後に実行"
   validator: >-
     {% if use_native_pr_hook and not use_gh_actions_native_pr %}
     製品固有 hook にはネイティブ PR 検証の有効化が必要です。
@@ -750,6 +754,16 @@ use_gh_actions_tauri_build:
   validator: >-
     {% if use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
     Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
+    {% endif %}
+
+tauri_release_native_hook:
+  type: bool
+  default: false
+  when: "{{ use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook }}"
+  help: "公開前の Tauri runner からも scripts/native-pr-hook.sh を実行"
+  validator: >-
+    {% if tauri_release_native_hook and not (use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook) %}
+    公開前の Tauri hook には Tauri 配布とネイティブ PR hook の有効化が必要です。
     {% endif %}
 
 tauri_release_commit:
