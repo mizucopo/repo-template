@@ -2,17 +2,14 @@
 {% from "_native_targets.yml.jinja" import native_targets -%}
 {% from "_tauri_platforms.jinja" import tauri_platforms -%}
 {% set platforms = [] -%}
-{% set platform_names = [] -%}
 {% set excluded_platforms = [] -%}
-{% for target, (platform, display_name) in tauri_platforms.items() -%}
+{% for target, (platform, _) in tauri_platforms.items() -%}
 {% if target in tauri_release_targets -%}
 {% set _ = platforms.append(platform) -%}
-{% set _ = platform_names.append(display_name) -%}
 {% else -%}
 {% set _ = excluded_platforms.append(platform) -%}
 {% endif -%}
 {% endfor -%}
-{% set release_platform_names = (platform_names[:-1] | join(', ')) ~ ', and ' ~ platform_names[-1] if platform_names | length == 3 else platform_names | join(' and ') -%}
 {% macro checkout_numbered_release(read_only=false) %}
       - name: Checkout main event commit
         uses: {{ action('actions/checkout') }}
@@ -411,7 +408,6 @@ jobs:
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
-              -f body="Tauri application ZIPs for {{ release_platform_names }}." \
               -F draft=true -F prerelease="$IS_PRERELEASE" -f make_latest=false \
               > "$RELEASE_RESPONSE"
             if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
@@ -462,7 +458,10 @@ jobs:
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
           fi
+          notes_file="$RUNNER_TEMP/tauri-release-notes.md"
+          python3 -I .github/scripts/release.py notes > "$notes_file"
           gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F "body=@$notes_file" \
             -F draft=false \
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false

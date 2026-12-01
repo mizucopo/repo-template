@@ -203,7 +203,7 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
             "GITHUB_OUTPUT": str(self.output), "TAG": "0.1.0",
             "INSPECT_DRAFT_RELEASES": "true", "RELEASE_DRAFT": "true",
             "RELEASE_NOTES_PATH": str(self.notes), "RELEASE_ASSET_NAME": self.expected_name,
-            "ZIP_PATH": str(self.zip_path),
+            "ZIP_PATH": str(self.zip_path), "RUNNER_TEMP": str(self.project.parent),
         }
         self.plan_path = self.project.parent / "release-plan.json"
         self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": False}}))
@@ -242,7 +242,8 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
     def test_hidden_created_release_completes_and_published_rerun_preserves_assets(self):
         self.complete()
         self.assertFalse(self.releases[0]["draft"])
-        self.assertEqual(self.releases[0]["body"], self.notes.read_text())
+        self.assertTrue(self.releases[0]["body"].startswith("## What's Changed"))
+        self.assertTrue(self.releases[0]["body"].rstrip().endswith(self.notes.read_text().rstrip()))
         self.assertEqual(self.releases[0]["make_latest"], "false")
         self.assertEqual(next(payload for method, path, payload in self.calls if "/uploads/" in path), self.zip_bytes)
         self.hide_created = False
@@ -309,10 +310,12 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
                     self.complete()
                     self.assertFalse(release["draft"])
                     self.assertEqual(release["prerelease"], expected)
-                    self.assertEqual(release["body"], "Project notes")
+                    self.assertTrue(release["body"].startswith("## What's Changed"))
+                    self.assertTrue(release["body"].endswith("\n\nProject notes\n"))
                     if complete:
                         self.assertEqual(release["assets"], assets)
-                        self.assertFalse(any(method == "POST" for method, _, _ in self.calls))
+                        self.assertFalse(any(method == "POST" and "/uploads/" in path
+                                             for method, path, _ in self.calls))
                     self.assertEqual(release["make_latest"], "false")
 
     def test_invalid_plan_classification_blocks_reuse_and_draft_publication(self):
@@ -389,7 +392,7 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
         self.env["RELEASE_DRAFT"] = "false"
         self.env.pop("RELEASE_NOTES_PATH")
         self.env["RELEASE_ID"] = self.succeeded("Create draft")["release_id"]
-        self.assertEqual(self.releases[0]["body"], "Generated notes")
+        self.assertTrue(self.releases[0]["body"].startswith("## What's Changed\n\nGenerated notes"))
         self.releases[0]["assets"] = [{"id": 10, "name": self.expected_name,
             "state": "uploaded", "size": 10, "browser_download_url": self.base + "/download.zip"}]
         plan = {"release_tag": "0.1.0", "is_prerelease": False, "images": []}
@@ -400,7 +403,8 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
             m.distribution(m.Git(self.project), m.GitHub(), plan)
         self.assertEqual(self.releases, before)
         self.assertFalse(any(method != "GET" for method, _, _ in self.calls))
-        self.assertIn(self.base + "/download.zip", self.releases[0]["body"])
+        self.assertNotIn(self.base + "/download.zip", self.releases[0]["body"])
+        self.assertEqual(self.releases[0]["assets"][0]["browser_download_url"], self.base + "/download.zip")
 
     def test_rust_upload_uses_created_id_and_preserves_completed_archive(self):
         self.env["RELEASE_ID"] = self.succeeded("Create draft")["release_id"]

@@ -136,7 +136,7 @@ def publish_or_check(git, gh, plan, commit, version, source, expected_id, *, pub
         verify_product(downloaded, version, commit)
         if publish:
             # The exact retained ID and verified uploaded bytes are authoritative.
-            # Delegate Downloads and the draft-to-published transition to the
+            # Delegate the draft-to-published transition to the
             # common controller, never allowing a second asset write.
             previous = {key: os.environ.get(key) for key in ("RELEASE_ID", "BUILD_RUST_BINARY")}
             os.environ.update(RELEASE_ID=str(release_id), BUILD_RUST_BINARY="false")

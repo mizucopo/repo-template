@@ -696,7 +696,16 @@ def source_release(plan, version, spec, tree):
         command("bash", str(OWNER), "remove", image["tag"])
     with tempfile.TemporaryDirectory() as directory:
         notes_file = Path(directory) / "release-notes.md"
-        notes_file.write_text(source_notes(plan, spec), encoding="utf-8")
+        controller = release_controller()
+        gh = controller.GitHub()
+        notes_file.write_text(
+            controller.release_notes(
+                controller.Git(), gh,
+                {"release_tag": tag, "is_prerelease": False},
+                gh.pages("/releases"), source_notes(plan, spec),
+            ),
+            encoding="utf-8",
+        )
         command("gh", "release", "create", tag, "--verify-tag", "--latest=false",
                 "--title", f"Release {tag}", "--notes-file", str(notes_file))
 

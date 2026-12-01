@@ -86,6 +86,8 @@ class RustReleaseTest(unittest.TestCase):
         gh = mock.Mock(repository="owner/app")
         gh.pages.side_effect = lambda path: [release] if path == "/releases" else assets.copy()
         def repo(path, **kwargs):
+            if path == "/releases/generate-notes":
+                return {"body": "Generated notes"}
             if kwargs.get("method") == "DELETE":
                 assets[:] = [a for a in assets if a["id"] != int(path.rsplit("/", 1)[1])]
             elif kwargs:
@@ -213,15 +215,16 @@ class RustReleaseTest(unittest.TestCase):
             self.distribute(gh, run)
         self.assertFalse(uploads)
 
-    def test_rerun_preserves_retained_archive_bytes_and_links_all_actual_assets(self):
+    def test_rerun_preserves_retained_archive_bytes_and_published_notes(self):
         self.seed_artifacts()
         gh, release, assets, content, uploads, run = self.github()
         self.distribute(gh, run)
         self.assertFalse(release["draft"])
         body = release["body"]
-        self.assertTrue(body.startswith("Hand-written notes."))
+        self.assertTrue(body.startswith("## What's Changed"))
+        self.assertTrue(body.endswith("Hand-written notes."))
         for asset in assets:
-            self.assertIn(asset["browser_download_url"], body)
+            self.assertNotIn(asset["browser_download_url"], body)
         first = dict(content)
         # A fresh rebuild can change compression bytes; uploaded assets are immutable.
         self.seed_artifacts()
@@ -289,10 +292,11 @@ class RustReleaseTest(unittest.TestCase):
     def test_metadata_and_tag_separator_are_literal_in_names_and_encoded_in_upload_urls(self):
         self.plan["release_tag"] = "releases/1.2.3+build.1"
         self.seed_artifacts()
-        gh, release, _, _, uploads, run = self.github()
+        gh, release, assets, _, uploads, run = self.github()
         self.distribute(gh, run)
         self.assertIn("app-releases%2F1.2.3+build.1-linux-x86_64.tar.gz", uploads)
-        self.assertIn("%252F1.2.3%2Bbuild.1", release["body"])
+        self.assertIn("%252F1.2.3%2Bbuild.1", assets[0]["browser_download_url"])
+        self.assertNotIn(assets[0]["browser_download_url"], release["body"])
 
     def test_smoke_failed_process_timeout_and_missing_member_are_errors(self):
         root, _ = self.build(TARGETS[0])
