@@ -90,7 +90,7 @@ REPRESENTATIVE_CASES = {
         "test_rerun_timing_uses_the_attempt_start",
         "test_tauri_build_releases_three_zips_after_main_merge",
         "test_tauri_tag_numbering_keeps_the_shared_distribution_workflow",
-        "test_template_quality_workflow_runs_template_tests",
+        "test_template_quality_workflow_is_not_generated",
         "test_workflow_pins_have_one_source_of_truth",
     ),
     "test_template_policy_languages.TemplateLanguagePolicyTests": (

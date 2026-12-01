@@ -50,14 +50,19 @@ class TemplateCIRunnerTest(unittest.TestCase):
             "workflow_dispatch": "",
         })
         jobs = workflow["jobs"]
-        strategy = jobs["template-regression-tests"]["strategy"]
+        regression = jobs["template-regression-tests"]
+        self.assertEqual(regression["runs-on"],
+                         "${{ matrix.shard == 0 && 'macos-latest' || 'ubuntu-latest' }}")
+        strategy = regression["strategy"]
         pr_shards = list(range(1, runner.PR_SHARDS + 1))
         self.assertEqual(strategy["matrix"]["shard"],
                          "${{ fromJSON(github.event_name == 'pull_request' && "
                          f"'{pr_shards}' || '[0]') }}}}")
         self.assertEqual(strategy["fail-fast"], "false")
-        steps = {step["name"]: step for step in jobs["template-regression-tests"]["steps"]}
+        steps = {step["name"]: step for step in regression["steps"]}
         self.assertEqual(steps["Run the full regression suite"]["if"], "matrix.shard == 0")
+        self.assertEqual(steps["Run the full regression suite"]["run"],
+                         "python -m template_tests.run_template_tests --jobs 3")
         self.assertEqual(steps["Run the PR regression shard"]["if"], "matrix.shard != 0")
 
         gate = jobs["template-quality-checks"]
