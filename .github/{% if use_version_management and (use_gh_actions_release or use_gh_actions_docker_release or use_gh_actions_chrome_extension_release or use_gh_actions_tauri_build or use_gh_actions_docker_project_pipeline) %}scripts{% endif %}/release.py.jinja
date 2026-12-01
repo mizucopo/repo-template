@@ -1555,8 +1555,10 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
                 continue
         else:
             refs.append(f"{commit}:refs/heads/main")
-        trailers = tag_trailers(plan, version) if tag_trailers else ""
-        tag = git.tag_object(commit, tag_name, tag_numbering, trailers)
+        tag_options = {"trailers": tag_trailers(plan, version)} if tag_trailers else {}
+        if tag_numbering:
+            tag_options["tag_numbering"] = True
+        tag = git.tag_object(commit, tag_name, **tag_options)
         refs.append(f"{tag}:refs/tags/{tag_name}")
         try:
             git.command("push", "--atomic", "origin", *refs)
