@@ -85,6 +85,7 @@ REPRESENTATIVE_CASES = {
     "test_template.TemplateTest": (
         "test_copier_update_merges_template_and_project_code_changes",
         "test_docker_build_context_policy_is_generated_only_for_docker",
+        "test_generated_python_projects_pass_local_quality_gate",
         "test_generated_workflows_pin_current_github_actions",
         "test_release_workflows_classify_partial_release_states",
         "test_release_workflows_use_stable_copier_author",
@@ -92,6 +93,7 @@ REPRESENTATIVE_CASES = {
         "test_rerun_timing_uses_the_attempt_start",
         "test_root_npm_dependabot_group_exclusions_preserve_other_rules",
         "test_tauri_build_releases_three_zips_after_main_merge",
+        "test_tauri_template_generates_desktop_project",
         "test_tauri_tag_numbering_keeps_the_shared_distribution_workflow",
         "test_template_quality_workflow_is_not_generated",
         "test_workflow_pins_have_one_source_of_truth",
