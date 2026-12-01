@@ -133,7 +133,6 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
-            "GITHUB_SHA": base,
             "POLICY_BASE_SHA": base,
             "POLICY_HEAD_SHA": head,
             "POLICY_PR_NUMBER": "17",
