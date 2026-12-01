@@ -486,13 +486,13 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
                             self.assertEqual(values["release_id"], "42")
                             self.assertTrue(release["draft"])
-                            self.assertTrue(release["body"].endswith("\n\nProject notes"))
+                            self.assertEqual(release["body"], controller.DRAFT_SUPPLEMENT + "Project notes")
                             self.assertEqual(release["prerelease"], prerelease)
                             with mock.patch.dict(os.environ, {"RELEASE_ID": values["release_id"]}):
                                 with self.assertRaises(controller.PreparationError):
                                     controller.distribution(controller.Git(self.destination), gh, publication)
                             self.assertTrue(release["draft"])
-                            self.assertTrue(release["body"].endswith("\n\nProject notes"))
+                            self.assertEqual(release["body"], controller.DRAFT_SUPPLEMENT + "Project notes")
                             self.assertEqual(release["make_latest"], "false")
                             # Resume after listing catches up; completed images are retained.
                             visible = True

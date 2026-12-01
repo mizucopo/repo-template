@@ -87,30 +87,78 @@ class ReleaseNotesTest(unittest.TestCase):
             "/releases/generate-notes", method="POST", payload={"tag_name": "2.0.0"},
         )
 
-    def test_initial_release_covers_history_if_github_automatically_picks_a_tag(self):
+    def test_initial_release_combines_native_notes_when_github_picks_a_tag(self):
         self.commit("Earlier PR")
         self.git.text("tag", "1.0.0")
         self.commit("Release")
         self.git.text("tag", "2.0.0")
         responses = {
-            "/releases/generate-notes": {
-                "body": "**Full Changelog**: https://github.com/team/app/compare/1.0.0...2.0.0",
-            },
-            "/pulls/7": {"title": "Earlier PR", "user": {"login": "alice"},
-                         "html_url": "https://github.com/team/app/pull/7"},
+            "2.0.0": (
+                "## What's Changed\n### Fixes\n"
+                "* Later fix by @bob in https://github.com/team/app/pull/8\n\n"
+                "### Features\n* Feature by @carl in https://github.com/team/app/pull/9\n\n"
+                "**Full Changelog**: https://github.com/team/app/compare/1.0.0...2.0.0"
+            ),
+            "1.0.0": (
+                "## What's Changed\n### Fixes\n"
+                "* Earlier fix by @alice in https://github.com/team/app/pull/7\n\n"
+                "## New Contributors\n* @alice made their first contribution in "
+                "https://github.com/team/app/pull/7\n\n"
+                "**Full Changelog**: https://github.com/team/app/commits/1.0.0"
+            ),
         }
-        self.gh.repo.side_effect = lambda path, **kwargs: responses[path]
-        merged = {"number": 7, "merged": True, "baseRefName": "main"}
-        self.gh.commit_prs.return_value = [
-            merged, merged, {**merged, "number": 8, "merged": False},
-        ]
+        self.gh.repo.side_effect = lambda path, *, method, payload: {
+            "body": responses[payload["tag_name"]],
+        }
         self.assertEqual(
             m.release_notes(self.git, self.gh, self.plan, []),
-            "## What's Changed\n\n"
-            "* Earlier PR by @alice in https://github.com/team/app/pull/7\n\n"
+            "## What's Changed\n\n### Fixes\n"
+            "* Later fix by @bob in https://github.com/team/app/pull/8\n"
+            "* Earlier fix by @alice in https://github.com/team/app/pull/7\n\n"
+            "### Features\n* Feature by @carl in https://github.com/team/app/pull/9\n\n"
+            "## New Contributors\n* @alice made their first contribution in "
+            "https://github.com/team/app/pull/7\n\n"
             "**Full Changelog**: https://github.com/team/app/commits/2.0.0",
         )
-        self.gh.commit_prs.assert_called_once_with(self.git.ancestors("refs/tags/2.0.0"))
+
+    def test_draft_retry_refreshes_the_comparison_and_keeps_supplement(self):
+        self.commit("First release")
+        self.git.text("tag", "1.0.0")
+        self.commit("Unpublished at creation")
+        self.git.text("tag", "1.5.0")
+        self.commit("Draft")
+        self.git.text("tag", "2.0.0")
+        draft = self.release("2.0.0", id=42, draft=True, body=(
+            "## What's Changed\n* Old generated notes\n\n"
+            "**Full Changelog**: https://github.com/team/app/compare/1.0.0...2.0.0"
+            "\n\nDocker image: team/app:2.0.0"
+        ))
+        self.gh.pages.return_value = [
+            draft, self.release("1.0.0"), self.release("1.5.0"),
+        ]
+
+        def repo(path, *, method="GET", payload=None):
+            if path == "/releases/generate-notes":
+                self.assertEqual(payload["previous_tag_name"], "1.5.0")
+                return {"body": (
+                    "## What's Changed\n* Current PR by @alice in https://github.com/team/app/pull/8\n\n"
+                    "**Full Changelog**: https://github.com/team/app/compare/1.5.0...2.0.0"
+                )}
+            if method == "PATCH":
+                draft.update(payload)
+            return dict(draft)
+
+        self.gh.repo.side_effect = repo
+        with mock.patch.dict(os.environ, {"RELEASE_ID": "", "BUILD_RUST_BINARY": ""}):
+            m.distribution(self.git, self.gh, {**self.plan, "images": []})
+            first_body = draft["body"]
+            m.distribution(self.git, self.gh, {**self.plan, "images": []})
+        self.assertFalse(draft["draft"])
+        self.assertEqual(draft["body"], first_body)
+        self.assertNotIn("Old generated notes", first_body)
+        self.assertEqual(first_body.count("What's Changed"), 1)
+        self.assertIn("/compare/1.5.0...2.0.0", first_body)
+        self.assertTrue(first_body.endswith("Docker image: team/app:2.0.0"))
 
 
 class ReleaseDistributionTest(unittest.TestCase):
@@ -193,6 +241,8 @@ class ReleaseDistributionTest(unittest.TestCase):
         gh.pages.side_effect = lambda path: [release] if path == "/releases" else [self.asset()]
 
         def repo(path, **kwargs):
+            if path == "/releases/generate-notes":
+                return {"body": "Generated notes"}
             if kwargs:
                 release.update(kwargs["payload"])
             return dict(release)
@@ -206,7 +256,7 @@ class ReleaseDistributionTest(unittest.TestCase):
         with mock.patch.object(m, "image_digest", return_value="sha256:test"):
             m.distribution(m.Git(), gh, plan)
             m.distribution(m.Git(), gh, plan)
-        writes = [call for call in gh.repo.call_args_list if call.kwargs]
+        writes = [call for call in gh.repo.call_args_list if call.kwargs.get("method") == "PATCH"]
         self.assertEqual(len(writes), 1)
         self.assertFalse(release["draft"])
         self.assertTrue(release["prerelease"])
@@ -244,7 +294,7 @@ class ReleaseDistributionTest(unittest.TestCase):
                             }), 42)
                         payload = gh.repo.call_args.kwargs["payload"]
                         self.assertEqual(payload, {
-                            "tag_name": tag, "name": tag, "body": (
+                            "tag_name": tag, "name": tag, "body": m.DRAFT_SUPPLEMENT if draft else (
                                 "## What's Changed\n\nGenerated notes\n\n"
                                 f"**Full Changelog**: https://github.com/team/app/commits/{m.parse.quote(tag, safe='')}"
                             ),
@@ -360,7 +410,9 @@ class ReleaseDistributionTest(unittest.TestCase):
                 self.assertEqual(m.create_release(gh, plan), 42)
                 gh.repo.assert_not_called()
                 m.distribution(m.Git(), gh, plan)
-                self.assertEqual(gh.repo.call_args.kwargs["payload"], {
+                payload = gh.repo.call_args.kwargs["payload"]
+                self.assertTrue(payload.pop("body").startswith("## What's Changed"))
+                self.assertEqual(payload, {
                     "draft": False, "prerelease": prerelease, "make_latest": "false",
                 })
 
@@ -438,7 +490,7 @@ class ReleaseDistributionTest(unittest.TestCase):
                             with self.assertRaises(controller.PreparationError):
                                 controller.distribution(controller.Git(root), gh, plan)
                         self.assertTrue(release["draft"])
-                        self.assertTrue(release["body"].startswith("## What's Changed\n\nGenerated notes"))
+                        self.assertEqual(release["body"], controller.DRAFT_SUPPLEMENT)
                         self.assertEqual(release["make_latest"], "false")
                         failing = False
                         gh.pages.side_effect = lambda path: [release] if path == "/releases" else []

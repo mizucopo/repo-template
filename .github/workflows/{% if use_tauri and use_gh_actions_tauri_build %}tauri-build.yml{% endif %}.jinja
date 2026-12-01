@@ -332,7 +332,6 @@ jobs:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     permissions:
       contents: write
-      pull-requests: read
     needs: [preflight, quality, build]
     if: {{ "${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
     runs-on: ubuntu-latest

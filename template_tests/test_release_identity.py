@@ -203,7 +203,7 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
             "GITHUB_OUTPUT": str(self.output), "TAG": "0.1.0",
             "INSPECT_DRAFT_RELEASES": "true", "RELEASE_DRAFT": "true",
             "RELEASE_NOTES_PATH": str(self.notes), "RELEASE_ASSET_NAME": self.expected_name,
-            "ZIP_PATH": str(self.zip_path),
+            "ZIP_PATH": str(self.zip_path), "RUNNER_TEMP": str(self.project.parent),
         }
         self.plan_path = self.project.parent / "release-plan.json"
         self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": False}}))
@@ -243,7 +243,7 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
         self.complete()
         self.assertFalse(self.releases[0]["draft"])
         self.assertTrue(self.releases[0]["body"].startswith("## What's Changed"))
-        self.assertTrue(self.releases[0]["body"].endswith(self.notes.read_text().strip()))
+        self.assertTrue(self.releases[0]["body"].rstrip().endswith(self.notes.read_text().rstrip()))
         self.assertEqual(self.releases[0]["make_latest"], "false")
         self.assertEqual(next(payload for method, path, payload in self.calls if "/uploads/" in path), self.zip_bytes)
         self.hide_created = False
@@ -310,10 +310,12 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
                     self.complete()
                     self.assertFalse(release["draft"])
                     self.assertEqual(release["prerelease"], expected)
-                    self.assertEqual(release["body"], "Project notes")
+                    self.assertTrue(release["body"].startswith("## What's Changed"))
+                    self.assertTrue(release["body"].endswith("\n\nProject notes\n"))
                     if complete:
                         self.assertEqual(release["assets"], assets)
-                        self.assertFalse(any(method == "POST" for method, _, _ in self.calls))
+                        self.assertFalse(any(method == "POST" and "/uploads/" in path
+                                             for method, path, _ in self.calls))
                     self.assertEqual(release["make_latest"], "false")
 
     def test_invalid_plan_classification_blocks_reuse_and_draft_publication(self):

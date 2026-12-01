@@ -55,6 +55,8 @@ class DockerImageOwnerTest(unittest.TestCase):
         )
 
     def repo(self, path, **kwargs):
+        if path == "/releases/generate-notes":
+            return {"body": "Generated notes"}
         if kwargs:
             self.release.update(kwargs["payload"])
         return dict(self.release)
