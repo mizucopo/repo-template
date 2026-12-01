@@ -1,7 +1,8 @@
 import importlib.util
 import io
+import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 import yaml
@@ -51,6 +52,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.failed_status = False
         self.before_retry = None
         self.tag_oid = self.receipt["oid"]
+        self.other_tags = {}
 
     def pages(self, path, key=None):
         if path == "/releases":
@@ -71,6 +73,10 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 return self.run_state
             if path == f"/git/ref/tags/{self.receipt['tag']}":
                 return {"object": {"type": "tag", "sha": self.tag_oid}}
+            if path.startswith("/git/ref/tags/"):
+                return self.other_tags.get(path.removeprefix("/git/ref/tags/"))
+            if path.startswith("/actions/runs/"):
+                return None
             if path == "/check-runs/1234":
                 return {
                     "status": "completed", "head_sha": self.receipt["head"],
@@ -95,26 +101,50 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 return
         self.fail(f"Unexpected {method} {path}")
 
-    def scan(self, *, age=60, receipts=True, older=()):
+    def scan(self, *, age=60, receipts=True, other=(), git=None):
         data = {
             f"refs/tags/{receipt['tag']}".encode(): receipt
-            for receipt in (*older, self.receipt)
+            for receipt in (self.receipt, *other)
         } if receipts else {}
         with (
             patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
             patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
         ):
-            self.release.monitor_tauri_releases(None, self, self.receipt["created"] + age)
+            self.release.monitor_tauri_releases(git, self, self.receipt["created"] + age)
 
-    def publication(self, *, draft=False, missing=(), prerelease=False):
+    def publication(self, receipt=None, *, draft=False, missing=(), prerelease=False):
+        receipt = receipt or self.receipt
+        name = receipt["repository"].split("/")[1]
         return {
-            "tag_name": self.receipt["tag"], "draft": draft, "prerelease": prerelease,
+            "tag_name": receipt["tag"], "draft": draft, "prerelease": prerelease,
             "assets": [
-                {"name": f"original-{self.receipt['version']}-{platform}.zip",
+                {"name": f"{name}-{receipt['version']}-{platform}.zip",
                  "state": "starter" if platform in missing else "uploaded", "size": 42}
-                for platform in self.receipt["platforms"]
+                for platform in receipt["platforms"]
             ],
         }
+
+    def release_history(self):
+        git = self.release.Git(self.enterContext(tempfile.TemporaryDirectory()))
+        git.command("init", "-q")
+        git.command("config", "user.name", "Template Test")
+        git.command("config", "user.email", "test@example.com")
+        tree = git.text("mktree")
+        base = git.text("commit-tree", tree, "-m", "base")
+        source = git.commit(tree, base, "3.1.0 source")
+        # In tag mode neither numbering commit is an ancestor of the other.
+        self.receipt.update(source=source, commit=git.commit(tree, source, "number 3.1.0"))
+        next_source = git.commit(tree, source, "3.1.1 source")
+        successor = {
+            **self.receipt,
+            "tag": "3.1.1", "version": "3.1.1", "run": "124", "source": next_source,
+            "commit": git.commit(tree, next_source, "number 3.1.1"), "oid": "d" * 40,
+            "repository": self.repository,
+        }
+        self.other_tags[successor["tag"]] = {
+            "object": {"type": "tag", "sha": successor["oid"]},
+        }
+        return git, successor, base
 
     def runner_evidence(self):
         self.annotations = [
@@ -215,6 +245,77 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 self.scan()
                 self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
 
+    def test_complete_stable_successor_covers_unpublished_and_draft_release(self):
+        git, successor, _ = self.release_history()
+        self.runner_evidence()
+        complete = self.publication(successor)
+        for old in ([], [self.publication(draft=True)]):
+            with self.subTest(old=old), redirect_stdout(io.StringIO()) as log:
+                expected_state = "draft" if old else "unpublished"
+                self.releases = [*old, complete]
+                self.scan(other=[successor], git=git)
+                self.assertEqual(self.writes, [])
+                self.assertIn(
+                    f"Tauri tag 3.1.0 is {expected_state}; "
+                    "distribution recovered by stable release 3.1.1",
+                    log.getvalue(),
+                )
+                self.assertEqual(self.run_state["run_attempt"], 1)
+                self.assertEqual(self.releases, [*old, complete])
+
+    def test_successor_available_during_retry_reservation_prevents_rerun_and_alert(self):
+        git, successor, _ = self.release_history()
+        self.runner_evidence()
+        self.before_retry = lambda: self.releases.append(self.publication(successor))
+        self.scan(other=[successor], git=git)
+        self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+
+    def test_unconfirmed_successor_does_not_suppress_alert(self):
+        git, successor, base = self.release_history()
+        old_platforms = self.receipt["platforms"]
+        cases = {
+            "lower version": ({"tag": "3.0.9", "version": "3.0.9"}, {}),
+            "divergent": ({"source": git.commit(git.text("mktree"), base, "unrelated")}, {}),
+            "draft": ({}, {"draft": True}),
+            "prerelease": ({}, {"prerelease": True}),
+            "missing target": ({"platforms": old_platforms[:-1]}, {}),
+            "incomplete asset": ({}, {"missing": {"macos-arm64"}}),
+            "incomplete extra target": (
+                {"platforms": [*old_platforms, "linux-x86_64"]},
+                {"missing": {"linux-x86_64"}},
+            ),
+        }
+        for reason, (receipt_update, release_options) in cases.items():
+            with self.subTest(reason=reason):
+                candidate = {**successor, **receipt_update}
+                self.other_tags[candidate["tag"]] = self.other_tags[successor["tag"]]
+                self.releases = [self.publication(candidate, **release_options)]
+                self.writes.clear()
+                self.issues.clear()
+                self.scan(other=[candidate], git=git)
+                self.assertEqual(self.writes, ["/issues"])
+                self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
+
+    def test_published_but_incomplete_release_still_alerts(self):
+        git, successor, _ = self.release_history()
+        self.releases = [
+            self.publication(missing={"macos-arm64"}),
+            self.publication(successor),
+        ]
+        self.scan(other=[successor], git=git)
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is published with missing ZIPs", self.issues[0]["title"])
+
+    def test_moved_successor_tag_keeps_limited_retry(self):
+        git, successor, _ = self.release_history()
+        self.runner_evidence()
+        self.releases = [self.publication(successor)]
+        self.other_tags[successor["tag"]]["object"]["sha"] = "e" * 40
+        self.scan(other=[successor], git=git)
+        self.assertEqual(self.writes, [
+            f"/statuses/{self.receipt['commit']}", "/actions/runs/123/rerun-failed-jobs",
+        ])
+
     def test_draft_and_incomplete_public_release_are_distinct_states(self):
         self.releases = [self.publication(draft=True, missing={"macos-arm64"})]
         self.scan()
@@ -248,7 +349,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             redirect_stderr(errors),
             self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
         ):
-            self.scan(older=[older])
+            self.scan(other=[older])
         self.assertIn("Multiple GitHub Releases match Tauri tag 3.0.0", errors.getvalue())
         self.assertEqual(self.writes, ["/issues"])
         self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])

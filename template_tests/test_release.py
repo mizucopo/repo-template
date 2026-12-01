@@ -317,6 +317,7 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         self.assertEqual(receipt["tag"], "3.0.0")
         self.assertEqual(receipt["run"], "144")
         self.assertEqual(receipt["head"], source)
+        self.assertEqual(receipt["source"], source)
         self.assertEqual(receipt["repository"], "owner/original-name")
         self.assertEqual(receipt["platforms"], ["macos-arm64"])
         self.assertEqual(receipt["oid"], command(self.remote, "rev-parse", "3.0.0"))
