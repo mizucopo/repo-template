@@ -542,7 +542,10 @@ class Git:
     def tag_object(self, commit, tag, tag_numbering=False, trailers=""):
         ident = self.text("var", "GIT_COMMITTER_IDENT")
         subject = f"{TAURI_NUMBERING_TAG}{tag}" if tag_numbering else f"Release {tag}"
-        data = f"object {commit}\ntype commit\ntag {tag}\ntagger {ident}\n\n{subject}\n{trailers}"
+        data = (
+            f"object {commit}\ntype commit\ntag {tag}\ntagger {ident}\n\n"
+            f"{subject}\n{trailers}"
+        )
         return self.command("mktag", data=data.encode()).decode().strip()
 
 
@@ -2127,7 +2130,8 @@ def latest(git, gh, commit):
 {% if use_tauri and use_gh_actions_tauri_build %}        values = prepare(
             git, gh, run_id, control_commit,
             tag_trailers=lambda plan, version: tauri_tag_trailers(
-                plan, version, run_id, control_commit, Path(os.environ["GITHUB_EVENT_PATH"])
+                plan, version, run_id, control_commit,
+                Path(os.environ["GITHUB_EVENT_PATH"]),
             ),
         )
 {% else %}        values = prepare(git, gh, run_id, control_commit)

@@ -68,7 +68,9 @@ def tauri_tag_receipt(git, row):
         and publication_at(git, commit)["is_prerelease"] == receipt["prerelease"],
         f"Tauri tag {tag} does not match its numbering record",
     )
-    return {**receipt, "tag": tag, "oid": oid, "commit": commit, "created": int(created)}
+    return {
+        **receipt, "tag": tag, "oid": oid, "commit": commit, "created": int(created),
+    }
 
 
 def tauri_release_state(receipt, releases):
@@ -86,7 +88,8 @@ def tauri_release_state(receipt, releases):
         )
         uploaded = {
             asset["name"] for asset in release["assets"]
-            if asset["state"] == "uploaded" and type(asset["size"]) is int and asset["size"] > 0
+            if asset["state"] == "uploaded"
+            and type(asset["size"]) is int and asset["size"] > 0
         }
     name = receipt["repository"].split("/")[1]
     missing = [
@@ -153,14 +156,19 @@ def tauri_retry(gh, receipt):
     run_id, tag, commit = receipt["run"], receipt["tag"], receipt["commit"]
     context = f"repo-template/tauri-retry/{run_id}"
     try:
-        if any(
-            status["context"] == context for status in gh.pages(f"/commits/{commit}/statuses")
-        ) or not tauri_confirmed_runner_failure(gh, receipt):
+        statuses = gh.pages(f"/commits/{commit}/statuses")
+        if any(status["context"] == context for status in statuses):
+            return False
+        if not tauri_confirmed_runner_failure(gh, receipt):
             return False
         ref = gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True)
-        if not ref or ref["object"]["type"] != "tag" or ref["object"]["sha"] != receipt["oid"]:
+        if (
+            not ref
+            or ref["object"]["type"] != "tag"
+            or ref["object"]["sha"] != receipt["oid"]
+        ):
             return False
-        # Reserve the request before POST so a lost response cannot cause a second attempt.
+        # Reserve before POST so a lost response cannot cause a second attempt.
         gh.repo(f"/statuses/{commit}", method="POST", payload={
             "state": "success",
             "context": context,
@@ -172,15 +180,20 @@ def tauri_retry(gh, receipt):
     if tauri_release_state(receipt, gh.pages("/releases"))[2]:
         return False
     current = tauri_original_run(gh, receipt)
-    if not current or (current["status"], current["conclusion"], current["run_attempt"]) != (
-        "completed", "failure", 1
+    if not current or (
+        current["status"], current["conclusion"], current["run_attempt"]
+    ) != (
+        "completed", "failure", 1,
     ):
         return False
     try:
         gh.repo(f"/actions/runs/{run_id}/rerun-failed-jobs", method="POST")
         print(f"Requested failed-job rerun for Tauri tag {tag} (run {run_id})")
     except PreparationError:
-        print(f"::warning::Could not confirm the retry request for Tauri tag {tag} (run {run_id})")
+        print(
+            f"::warning::Could not confirm the retry request for Tauri tag "
+            f"{tag} (run {run_id})"
+        )
     # Check the resulting attempt in the next independent scan.
     return True
 
@@ -222,7 +235,10 @@ def monitor_tauri_releases(git, gh, now):
             monitor_tauri_release(gh, receipt, releases, now)
         except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
             tag = annotation.partition(b"\0")[0].decode(errors="replace")
-            print(f"::error::Could not check Tauri release {tag!r}: {exc}", file=sys.stderr)
+            print(
+                f"::error::Could not check Tauri release {tag!r}: {exc}",
+                file=sys.stderr,
+            )
             failed = True
     require(not failed, "Some Tauri releases could not be checked")
 
