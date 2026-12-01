@@ -25,6 +25,8 @@ _exclude:
   - "_release_validate.yml"
   - "_release_distribution.yml"
   - "_release_rust_builds.yml"
+  - "_tauri_platforms"
+  - "_tauri_release_monitor.py"
   - "_native_targets.yml"
   - "_native_pr_job.yml"
   - "_rust_quality_steps.yml"

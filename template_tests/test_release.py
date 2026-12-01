@@ -248,6 +248,41 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         (self.root / "src/manifest.json").unlink()
         return tauri
 
+    def test_tauri_prepare_records_original_monitor_data_in_the_remote_tag(self):
+        self.number_chrome("2.1.0")
+        tauri = self.start_tauri(
+            "2.1.1", "tauri_release_commit=tag",
+            'tauri_release_targets=["aarch64-apple-darwin"]',
+        )
+        source = self.merge_pr(144, "major")
+        git = tauri.Git(self.root)
+        event = self.root.parent / "event.json"
+        event.write_text(json.dumps({"repository": {"full_name": "owner/original-name"}}))
+        env = {
+            "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ID": "144",
+            "GITHUB_SHA": source, "GITHUB_EVENT_PATH": str(event),
+        }
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(sys, "argv", ["release.py", "prepare", "--root", str(self.root)]),
+            mock.patch.object(tauri, "GitHub", return_value=self.gh),
+            mock.patch.object(tauri, "output"),
+        ):
+            tauri.main()
+
+        receipt, = tauri.tauri_tag_receipts(git)
+        self.assertEqual(receipt["tag"], "3.0.0")
+        self.assertEqual(receipt["run"], "144")
+        self.assertEqual(receipt["head"], source)
+        self.assertEqual(receipt["repository"], "owner/original-name")
+        self.assertEqual(receipt["platforms"], ["macos-arm64"])
+        self.assertEqual(receipt["oid"], command(self.remote, "rev-parse", "3.0.0"))
+        self.assertEqual(receipt["commit"], command(self.remote, "rev-parse", "3.0.0^{}"))
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        # A later run without a new merge must not write a tag or receipt.
+        self.assertEqual(tauri.prepare(git, self.gh, "145"), {"publish": "false"})
+        self.assertEqual(list(tauri.tauri_tag_receipts(git)), [receipt])
+
     def test_chrome_to_tauri_uses_verified_chrome_version_for_major_release(self):
         chrome = self.number_chrome("2.1.0")
         self.assertEqual(chrome["version"], "2.1.1")
