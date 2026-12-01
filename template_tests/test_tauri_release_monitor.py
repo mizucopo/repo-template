@@ -54,6 +54,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.tag_oid = self.receipt["oid"]
         self.successor_oid = "f" * 40
         self.main_history = [self.receipt["source"]]
+        self.fetched_receipts = []
 
     def pages(self, path, key=None):
         if path == "/releases":
@@ -110,9 +111,17 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         with (
             patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
             patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
+            patch.object(
+                self.release, "tauri_fetch_successors",
+                return_value=(
+                    self.fetched_receipts,
+                    {sha: index for index, sha in enumerate(self.main_history)},
+                ),
+            ) as fetch,
         ):
             git = Mock(ancestors=Mock(return_value=self.main_history))
             self.release.monitor_tauri_releases(git, self, self.receipt["created"] + age)
+            return fetch
 
     def publication(self, receipt=None, *, draft=False, missing=(), prerelease=False):
         receipt = receipt or self.receipt
@@ -188,6 +197,15 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
         self.assertEqual(self.writes, [])
 
+    def test_complete_successor_after_repository_rename_covers_old_zip_platforms(self):
+        self.runner_evidence()
+        successor = {**self.successor(), "repository": self.repository}
+        self.releases = [self.publication(successor)]
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan(others=[successor])
+        self.assertEqual(self.writes, [])
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+
     def test_candidate_without_complete_stable_coverage_leaves_old_release_tracked(self):
         successor = self.successor()
         for candidate, options in (
@@ -200,7 +218,6 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             ({**successor, "source": self.receipt["source"]}, {}),
             ({**successor, "oid": "e" * 40}, {}),
             ({**successor, "tag": "3.0.0", "version": "3.0.0"}, {}),
-            ({**successor, "repository": "owner/other"}, {}),
         ):
             with self.subTest(candidate=candidate, release=options):
                 self.releases = [self.publication(candidate, **options)]
@@ -216,6 +233,17 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.before_retry = lambda: self.releases.append(self.publication(successor))
         with redirect_stdout(io.StringIO()) as log:
             self.scan(others=[successor])
+        self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+
+    def test_successor_tag_created_after_checkout_is_verified_before_rerun(self):
+        self.runner_evidence()
+        successor = {**self.successor(), "repository": self.repository}
+        self.fetched_receipts = [successor]
+        self.before_retry = lambda: self.releases.append(self.publication(successor))
+        with redirect_stdout(io.StringIO()) as log:
+            fetch = self.scan()
+        self.assertEqual(fetch.call_args.args[-1], ["3.1.1"])
         self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
         self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
 
