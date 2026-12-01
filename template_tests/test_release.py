@@ -270,7 +270,8 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         ):
             tauri.main()
 
-        receipt, = tauri.tauri_tag_receipts(git)
+        annotation, = tauri.tauri_tag_annotations(git)
+        receipt = tauri.tauri_tag_receipt(git, annotation)
         self.assertEqual(receipt["tag"], "3.0.0")
         self.assertEqual(receipt["run"], "144")
         self.assertEqual(receipt["head"], source)
@@ -281,7 +282,7 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         # A later run without a new merge must not write a tag or receipt.
         self.assertEqual(tauri.prepare(git, self.gh, "145"), {"publish": "false"})
-        self.assertEqual(list(tauri.tauri_tag_receipts(git)), [receipt])
+        self.assertEqual(tauri.tauri_tag_annotations(git), [annotation])
 
     def test_chrome_to_tauri_uses_verified_chrome_version_for_major_release(self):
         chrome = self.number_chrome("2.1.0")

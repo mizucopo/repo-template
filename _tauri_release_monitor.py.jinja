@@ -32,44 +32,43 @@ def tauri_tag_trailers(plan, version, run_id, head, event_path):
     return f"\n{TAURI_RECEIPT}: {canonical(receipt).decode().strip()}\n"
 
 
-def tauri_tag_receipts(git):
+def tauri_tag_annotations(git):
     rows = git.command(
         "for-each-ref",
         "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(taggerdate:unix)%00"
         f"%(trailers:key={TAURI_RECEIPT},valueonly,unfold)%00",
         "refs/tags",
     )
-    for row in rows.split(b"\0\n"):
-        if not row:
-            continue
-        ref, oid, commit, created, receipt_json = row.decode().split("\0")
-        if not receipt_json.strip():
-            continue
-        tag = ref.removeprefix("refs/tags/")
-        receipt = json.loads(receipt_json)
-        require(
-            SEMVER.fullmatch(tag)
-            and SHA.fullmatch(oid)
-            and SHA.fullmatch(commit)
-            and created.isdecimal()
-            and REPOSITORY_NAME.fullmatch(receipt["repository"])
-            and SHA.fullmatch(receipt["head"])
-            and re.fullmatch(r"[1-9][0-9]*", receipt["run"])
-            and receipt["version"] == tag
-            and type(receipt["prerelease"]) is bool
-            and isinstance(receipt["platforms"], list)
-            and bool(receipt["platforms"])
-            and len(set(receipt["platforms"])) == len(receipt["platforms"])
-            and set(receipt["platforms"]) <= set(TAURI_PLATFORMS),
-            f"Invalid Tauri distribution annotation on {tag!r}",
-        )
-        record = record_at(git, commit)
-        require(
-            record and record["Tag"] == tag and record["Run"] == receipt["run"]
-            and publication_at(git, commit)["is_prerelease"] == receipt["prerelease"],
-            f"Tauri tag {tag} does not match its numbering record",
-        )
-        yield {**receipt, "tag": tag, "oid": oid, "commit": commit, "created": int(created)}
+    return [row for row in rows.split(b"\0\n") if row.rpartition(b"\0")[2].strip()]
+
+
+def tauri_tag_receipt(git, row):
+    ref, oid, commit, created, receipt_json = row.decode().split("\0")
+    tag = ref.removeprefix("refs/tags/")
+    receipt = json.loads(receipt_json)
+    require(
+        SEMVER.fullmatch(tag)
+        and SHA.fullmatch(oid)
+        and SHA.fullmatch(commit)
+        and created.isdecimal()
+        and REPOSITORY_NAME.fullmatch(receipt["repository"])
+        and SHA.fullmatch(receipt["head"])
+        and re.fullmatch(r"[1-9][0-9]*", receipt["run"])
+        and receipt["version"] == tag
+        and type(receipt["prerelease"]) is bool
+        and isinstance(receipt["platforms"], list)
+        and bool(receipt["platforms"])
+        and len(set(receipt["platforms"])) == len(receipt["platforms"])
+        and set(receipt["platforms"]) <= set(TAURI_PLATFORMS),
+        f"Invalid Tauri distribution annotation on {tag!r}",
+    )
+    record = record_at(git, commit)
+    require(
+        record and record["Tag"] == tag and record["Run"] == receipt["run"]
+        and publication_at(git, commit)["is_prerelease"] == receipt["prerelease"],
+        f"Tauri tag {tag} does not match its numbering record",
+    )
+    return {**receipt, "tag": tag, "oid": oid, "commit": commit, "created": int(created)}
 
 
 def tauri_release_state(receipt, releases):
@@ -170,10 +169,12 @@ def tauri_retry(gh, receipt):
     except (PreparationError, KeyError, ValueError, TypeError):
         # Missing or ambiguous evidence leaves recovery to the maintainer.
         return False
+    if tauri_release_state(receipt, gh.pages("/releases"))[2]:
+        return False
     current = tauri_original_run(gh, receipt)
     if not current or (current["status"], current["conclusion"], current["run_attempt"]) != (
         "completed", "failure", 1
-    ) or tauri_release_state(receipt, gh.pages("/releases"))[2]:
+    ):
         return False
     try:
         gh.repo(f"/actions/runs/{run_id}/rerun-failed-jobs", method="POST")
@@ -210,32 +211,44 @@ def tauri_alert(gh, receipt, state, missing, run):
 
 
 def monitor_tauri_releases(git, gh, now):
-    receipts = list(tauri_tag_receipts(git))
-    if not receipts:
+    annotations = tauri_tag_annotations(git)
+    if not annotations:
         return
     releases = gh.pages("/releases")
-    for receipt in receipts:
-        state, _, published = tauri_release_state(receipt, releases)
-        if state == "complete":
-            continue
-        run = tauri_original_run(gh, receipt)
-        age = now - receipt["created"]
-        if not tauri_release_due(run, age):
-            continue
-        if (
-            not published
-            and run and run["conclusion"] == "failure" and run["run_attempt"] == 1
-            and age < TAURI_RETRY_MAX_AGE
-            and tauri_retry(gh, receipt)
-        ):
-            continue
-        # Re-read after checking for a retry or a concurrent manual recovery.
-        run = tauri_original_run(gh, receipt)
-        if not tauri_release_due(run, age):
-            continue
-        state, missing, _ = tauri_release_state(receipt, gh.pages("/releases"))
-        if state != "complete":
-            tauri_alert(gh, receipt, state, missing, run)
+    failed = False
+    for annotation in annotations:
+        try:
+            receipt = tauri_tag_receipt(git, annotation)
+            monitor_tauri_release(gh, receipt, releases, now)
+        except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
+            tag = annotation.partition(b"\0")[0].decode(errors="replace")
+            print(f"::error::Could not check Tauri release {tag!r}: {exc}", file=sys.stderr)
+            failed = True
+    require(not failed, "Some Tauri releases could not be checked")
+
+
+def monitor_tauri_release(gh, receipt, releases, now):
+    state, _, published = tauri_release_state(receipt, releases)
+    if state == "complete":
+        return
+    run = tauri_original_run(gh, receipt)
+    age = now - receipt["created"]
+    if not tauri_release_due(run, age):
+        return
+    if (
+        not published
+        and run and run["conclusion"] == "failure" and run["run_attempt"] == 1
+        and age < TAURI_RETRY_MAX_AGE
+        and tauri_retry(gh, receipt)
+    ):
+        return
+    # Re-read after checking for a retry or a concurrent manual recovery.
+    run = tauri_original_run(gh, receipt)
+    if not tauri_release_due(run, age):
+        return
+    state, missing, _ = tauri_release_state(receipt, gh.pages("/releases"))
+    if state != "complete":
+        tauri_alert(gh, receipt, state, missing, run)
 
 
 def tauri_release_due(run, age):

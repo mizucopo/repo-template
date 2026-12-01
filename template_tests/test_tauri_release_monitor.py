@@ -1,5 +1,7 @@
 import importlib.util
+import io
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 import yaml
@@ -93,9 +95,14 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 return
         self.fail(f"Unexpected {method} {path}")
 
-    def scan(self, *, age=60, receipts=True):
-        with patch.object(
-            self.release, "tauri_tag_receipts", return_value=[self.receipt] if receipts else [],
+    def scan(self, *, age=60, receipts=True, older=()):
+        data = {
+            f"refs/tags/{receipt['tag']}".encode(): receipt
+            for receipt in (*older, self.receipt)
+        } if receipts else {}
+        with (
+            patch.object(self.release, "tauri_tag_annotations", return_value=list(data)),
+            patch.object(self.release, "tauri_tag_receipt", side_effect=lambda _, row: data[row]),
         ):
             self.release.monitor_tauri_releases(None, self, self.receipt["created"] + age)
 
@@ -217,6 +224,22 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.releases = [self.publication(prerelease=True)]
         self.scan()
         self.assertEqual(self.writes, [])
+
+    def test_ambiguous_release_does_not_block_notifications_for_other_tags(self):
+        older = {**self.receipt, "tag": "3.0.0", "run": "122"}
+        self.releases = [
+            {**self.publication(), "tag_name": older["tag"]},
+            {**self.publication(draft=True), "tag_name": older["tag"]},
+        ]
+        errors = io.StringIO()
+        with (
+            redirect_stderr(errors),
+            self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
+        ):
+            self.scan(older=[older])
+        self.assertIn("Multiple GitHub Releases match Tauri tag 3.0.0", errors.getvalue())
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
 
     def test_unneeded_in_progress_and_grace_period_do_not_alert(self):
         self.scan(receipts=False, age=7200)
