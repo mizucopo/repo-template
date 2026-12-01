@@ -1,0 +1,144 @@
+"""Build a rendered Tauri ZIP and wait for its WebView on a native runner."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile
+
+import yaml
+
+from rust_release_smoke import NATIVE_TARGETS
+
+LICENSE = "Public Tauri native fixture license.\n"
+LAUNCH = '''import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as directory:
+    ready = Path(directory, "ready.txt")
+    with subprocess.Popen([sys.argv[1]], env={**os.environ, "TAURI_FIXTURE_READY": str(ready)}) as app:
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if ready.exists() and ready.read_bytes() == b"ready":
+                    break
+                if app.poll() is not None:
+                    raise RuntimeError(f"Packaged Tauri app exited with {app.returncode}")
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("Packaged Tauri WebView did not invoke the readiness command")
+        finally:
+            if app.poll() is None:
+                app.kill()
+'''
+
+
+def render(root):
+    subprocess.run([
+        sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
+        "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
+        "-d", "use_gh_actions_native_pr=true", "-d", "use_native_pr_hook=true",
+        "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
+        "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',
+        "-d", "tauri_distribution_smoke_script=scripts/verify-launch.sh",
+        str(Path(__file__).resolve().parents[1]), str(root),
+    ], check=True)
+    (root / "fixture-license.txt").write_bytes(LICENSE.encode())
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts/native-pr-hook.sh").write_text(
+        'set -eu\ncase "$1" in\n'
+        '  before) printf "%s\\n" "$NATIVE_PR_TARGET" > prepared-target ;;\n'
+        '  after) test "$(cat prepared-target)" = "$NATIVE_PR_TARGET" ;;\n'
+        '  *) exit 1 ;;\nesac\n',
+        encoding="utf-8", newline="\n",
+    )
+    (root / "scripts/verify-launch.sh").write_text(
+        'set -eu\ntest "$1" = "$(cat prepared-target)"\ntest -s "$3"\npython scripts/verify-launch.py "$2"\n',
+        encoding="utf-8", newline="\n",
+    )
+    (root / "scripts/verify-launch.py").write_text(LAUNCH, encoding="utf-8")
+
+    backend = root / "src-tauri/src/lib.rs"
+    backend.write_text(
+        '''#[tauri::command]
+fn fixture_ready() {
+    let path = std::env::var_os("TAURI_FIXTURE_READY").expect("smoke marker path");
+    std::fs::write(path, b"ready").expect("write smoke marker");
+}
+
+''' + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
+        encoding="utf-8",
+    )
+    frontend = root / "src/main.ts"
+    with frontend.open("a", encoding="utf-8") as stream:
+        stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
+
+
+def build(root, target, runner_os, scratch):
+    workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["build"]
+    matrix = next(item for item in job["strategy"]["matrix"]["include"] if item["target"] == target)
+    platform = matrix["platform"]
+    env = {**os.environ, "RUNNER_TEMP": str(scratch), "RUST_TARGET": target,
+           "NATIVE_PR_TARGET": target, "ARTIFACT_PLATFORM": platform, "ZIP_PREFIX": "fixture"}
+    outputs = {}
+    run_build_steps = False
+    for step in job["steps"]:
+        if step["name"] == "Install Rust toolchain":
+            run_build_steps = True
+        if step["name"] == "Upload distribution ZIP":
+            break
+        if not run_build_steps or step.get("if") not in (None, f"runner.os == '{runner_os}'"):
+            continue
+        step_env = dict(env)
+        for key, value in step.get("env", {}).items():
+            ref = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.path \}\}", value)
+            step_env[key] = outputs[ref[1]] if ref else value
+        output = scratch / "step-output.txt"
+        output.write_text("", encoding="utf-8")
+        step_env["GITHUB_OUTPUT"] = str(output)
+        print(step["name"], flush=True)
+        if step["shell"] == "pwsh":
+            script = scratch / "native-step.ps1"
+            script.write_text("$ErrorActionPreference = 'Stop'\n" + step["run"], encoding="utf-8")
+            command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(script)]
+            subprocess.run(command, cwd=root, env=step_env, check=True, timeout=300)
+        else:
+            subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail"],
+                input=step["run"].encode(), cwd=root, env=step_env, check=True, timeout=2400,
+            )
+        if "id" in step:
+            outputs[step["id"]] = output.read_text(encoding="utf-8").strip().removeprefix("path=")
+
+    archive, = (path for step_id, path in outputs.items() if step_id.endswith("-zip"))
+    assert Path(archive).name == f"fixture-{platform}.zip", archive
+    with ZipFile(archive) as zipped:
+        assert zipped.testzip() is None
+        license_path, = [name for name in zipped.namelist() if name.endswith("fixture-license.txt")]
+        assert zipped.read(license_path) == LICENSE.encode()
+    print(f"{target}: native ZIP, license and extracted WebView startup verified")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=NATIVE_TARGETS, required=True)
+    parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"), required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="tauri-fixture-") as directory:
+        scratch = Path(directory).resolve()
+        root = scratch / "app"
+        render(root)
+        build(root, args.target, args.runner_os, scratch)
+
+
+if __name__ == "__main__":
+    main()

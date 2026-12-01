@@ -1449,10 +1449,18 @@ def initial_baseline_version(git, baseline, introduction, policy):
         introductory_policy is not None
         and introductory_policy["version"]["scheme"] == "chrome"
     )
+    baseline_policy = policy
+    if introductory_policy is not None and (
+        chrome_to_tauri or (
+            policy["version"].get("use_recorded_version_sources") is True
+            and introductory_policy["version"]["scheme"] == policy["version"]["scheme"]
+        )
+    ):
+        baseline_policy = introductory_policy
     version = read_version(
         git,
         baseline,
-        introductory_policy if chrome_to_tauri else policy,
+        baseline_policy,
         allow_missing=True,
         allow_legacy_prefix=baseline != introduction,
     )

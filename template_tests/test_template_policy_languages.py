@@ -228,6 +228,59 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         )
         record(head, "Apply the canonical Tauri profile")
 
+    def test_verified_rust_cli_migrates_only_to_canonical_tauri_distribution(self):
+        targets = json.dumps([
+            "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+            "aarch64-pc-windows-msvc", "aarch64-apple-darwin",
+        ])
+        retired = (
+            ".github/workflows/release.yml", ".github/workflows/rust-quality-checks.yml",
+            ".github/scripts/rust-verified-distribution.py",
+        )
+        base, head = self.project(
+            "verified-cli", "use_rust=true", "use_gh_actions_release=true",
+            "use_gh_actions_cargo_audit=true", "rust_quality_locked=true",
+            "rust_release_targets=" + targets,
+            'rust_verified_distribution={"license_check":"scripts/check-license.sh"}',
+        )
+        cli = git(head, "rev-parse", "HEAD").strip()
+        for path in retired:
+            self.assertTrue((base / path).is_file())
+        (head / retired[2]).unlink()
+        record(head, "Drop the product-independent CLI verification")
+        self.verify(base, head, retired[2])
+        git(head, "reset", "--hard", cli)
+
+        migration_answers = (
+            "use_rust=false", "use_gh_actions_release=false", "rust_verified_distribution={}",
+            "tauri_native_pr_distribution=true", "tauri_distribution_smoke=true",
+            "tauri_release_targets=" + targets, "tauri_native_pr_targets=" + targets,
+        )
+        self.migrate_to_tauri(head, *migration_answers, codeql=False, coverage=False)
+        for path in retired:
+            self.assertFalse((head / path).exists())
+        self.verify(base, head)
+        migrated = git(head, "rev-parse", "HEAD").strip()
+
+        (head / TAURI_RELEASE).write_text((head / TAURI_RELEASE).read_text() + "\n# local edit\n")
+        record(head, "Modify the canonical distribution workflow")
+        self.verify(base, head, TAURI_RELEASE)
+        git(head, "reset", "--hard", migrated)
+
+        git(head, "reset", "--hard", cli)
+        self.migrate_to_tauri(
+            head, *migration_answers, "use_gh_actions_cargo_audit=false",
+            codeql=False, coverage=False,
+        )
+        self.verify(base, head, ".copier-answers.yml:use_gh_actions_cargo_audit")
+
+        git(head, "reset", "--hard", cli)
+        self.migrate_to_tauri(
+            head, *migration_answers[:-2], "tauri_release_targets=[aarch64-apple-darwin]",
+            "tauri_native_pr_targets=" + targets, codeql=False, coverage=False,
+        )
+        self.verify(base, head, "every previous Rust release target")
+
     def test_chrome_to_tauri_migration_at_same_and_new_revisions(self):
         for update_revision in (False, True):
             with self.subTest(update_revision=update_revision):

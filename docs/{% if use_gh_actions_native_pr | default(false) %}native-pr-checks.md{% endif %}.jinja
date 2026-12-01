@@ -16,10 +16,11 @@ SHA-256 検証を行います。実行可能ファイルがないライブラリ
 manifest のみを保持します。成果物は検証用 artifact としてのみ保存します。
 
 {% endif %}{% if use_tauri %}対象は `tauri_native_pr_targets` です。Windows x64 / ARM64、macOS ARM64
-が初期値で、既存の Linux 品質ジョブはそのままです。
+が初期値です。Linux x86_64 を追加で選択できます。既存の Linux 品質ジョブも動作します。
 コミット済みの `package-lock.json` と `src-tauri/Cargo.lock` を用意し、
 `npm ci`、frontend build、`cargo clippy --locked` と `cargo test --locked` でネイティブの Rust 回帰を検証します。
-Tauri Release の配布先や公開用マトリクスは変更しません。
+`tauri_native_pr_distribution=true` にすると共通の配布 ZIP を作り、展開済みのアプリを起動してから
+検証用 artifact を保持します。公開対象は `tauri_release_targets` で別に指定します。
 
 {% endif %}## 製品固有の拡張
 
@@ -30,7 +31,10 @@ LF 改行を使い、Git for Windows の Bash でも実行できるようにし�
 診断および追加データなど製品固有の処理を hook に入れます。
 `NATIVE_PR_TARGET`、Rust の `after` では `NATIVE_PR_ARTIFACT_DIR` が参照できます。
 いずれかの hook の失敗も CI を失敗させます。
-認証情報、公開、production リソースへの書き込みを hook に含めません。
+{% if use_tauri %}Tauri 配布では各 build runner も同じ hook を呼び、`after` の成功後に ZIP を作ります。
+PR と公開前の Linux 共通品質ジョブは `before` を呼びます。
+`tauri_distribution_smoke_script` の引数と同梱ファイルの指定は [共通配布設定](native-distribution-configuration.md) を参照してください。
+{% endif %}認証情報、公開、production リソースへの書き込みを hook に含めません。
 
 ## 既存 PR CI から移行
 

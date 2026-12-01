@@ -157,6 +157,18 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.assertEqual(len(self.issues), 1)
         self.assertEqual(self.writes.count("/actions/runs/123/rerun-failed-jobs"), 1)
 
+    def test_linux_zip_is_monitored_and_linux_runner_failure_is_retried(self):
+        self.receipt["platforms"].insert(0, "linux-x86_64")
+        self.releases = [self.publication(draft=True, missing=("linux-x86_64",))]
+        self.jobs[0]["name"] = "Build linux-x86_64"
+        self.runner_evidence()
+        self.scan()
+        self.assertIn("/actions/runs/123/rerun-failed-jobs", self.writes)
+        self.run_state.update(status="completed", conclusion="failure")
+        self.scan()
+        issue, = self.issues
+        self.assertIn("original-3.1.0-linux-x86_64.zip", issue["body"])
+
     def test_lost_retry_response_leaves_a_durable_reservation(self):
         self.runner_evidence()
         self.failed_post = True

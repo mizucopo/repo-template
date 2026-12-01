@@ -1,5 +1,10 @@
 {% set tauri_platforms = {
+    "x86_64-unknown-linux-gnu": ("linux-x86_64", "Linux x86_64"),
     "x86_64-pc-windows-msvc": ("windows-x64", "Windows x64"),
     "aarch64-pc-windows-msvc": ("windows-arm64", "Windows ARM64"),
     "aarch64-apple-darwin": ("macos-arm64", "macOS ARM64"),
 } -%}
+{% set tauri_runner_overrides = {"x86_64-unknown-linux-gnu": "ubuntu-22.04"} -%}
+{% macro tauri_zip_output(targets) -%}
+${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path{% if 'x86_64-unknown-linux-gnu' in targets %} || steps.linux-zip.outputs.path{% endif %} }}
+{%- endmacro %}

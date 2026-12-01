@@ -56,7 +56,7 @@ Tauri と Chrome Extension は同時に選べません。Tauri の表示名 `tau
 
 `use_rust` の通常 Release / Docker Release は `rust_release_targets` で Linux x64（既定）・Windows x64/ARM64・macOS ARM64 の CLI バイナリを選択できます。native runner で archive の展開・起動と SHA-256 を検証してから公開します。製品固有の同梱 hook と Copier 更新手順は生成先の **docs/release.md** を参照します。
 
-Tauri は `tauri_distribution_smoke=true` で、ZIP を対象のネイティブ runner で展開してアプリを起動する検証を追加できます。
+Tauri は `tauri_release_targets` で Linux x86_64 も選べます。`tauri_distribution_smoke=true` で、ZIP を対象のネイティブ runner で展開してアプリを起動します。WebView の起動完了を製品固有の方法で確認する場合は `tauri_distribution_smoke_script` を指定します。
 
 公開方式は一つ選びます。任意の `use_gh_actions_tauri_homebrew_notify` は、安定版公開後に別 repository の Tap を通知します。Tap 側が配布物を検証し、Cask を更新します。
 
@@ -70,7 +70,7 @@ Tauri 配布を使う project で main が PR 必須の場合は、`tauri_releas
 
 PR 品質 CI は read-only・secret なしで、project の品質コマンドを実行します。利用する技術に対応する native job は `quality-checks`、`rust-quality-checks`、`chrome-extension-quality-checks`、`tauri-quality-checks`、`docker-quality-checks`、`docker-project-quality-checks` です。公開する project には `release-classification` も生成します。upstream-revision では分類ラベルの検証をスキップします。
 
-`use_gh_actions_native_pr` は初期値OFFです。既存の Linux 品質ゲートを置き換えず、Rust CLI の native 配布・スモークと Tauri の Windows/macOS 回帰を PR に追加します。対象・hook・移行手順は生成先の **docs/native-pr-checks.md** を参照してください。
+`use_gh_actions_native_pr` は初期値OFFです。既存の Linux 品質ゲートを置き換えず、Rust CLI の native 配布・スモークと Tauri のネイティブ回帰を PR に追加します。Tauri は `tauri_native_pr_distribution=true` で公開側と同じ ZIP の作成・起動検証も行います。対象・hook・移行手順は生成先の **docs/native-pr-checks.md** を参照してください。
 
 採番には標準 `GITHUB_TOKEN` で公開タグを作れる repository 設定が必要です。main 採番方式では main への push も許可します。GitHub が必要な push を拒否した場合は、workflow が公開を停止します。
 
@@ -99,7 +99,7 @@ python3 -m unittest discover -s template_tests -p 'test_*.py'
 
 CI は Copier 9.17.1、固定版のactionlint・Bandit・cargo-auditを使い、生成・更新・実行動作を検証します。scannerの回帰検証には公開fixtureだけを使い、実サービス・実認証情報を使いません。Actions の参照は full commit SHA に固定します。
 
-PR は採番・リリースノート・公開とドラフト復旧・Tauri 配布と監視・Rust/Docker 配布・セキュリティを中心に、Ubuntu 4 ジョブ、それぞれ 2 プロセスで約 310 件の回帰テストを実行します。ジョブの失敗は `template-quality-checks` に反映されます。CodeQL、Rust の全 4 ターゲットの起動確認、Docker の実ビルドも実行します。
+PR は採番・リリースノート・公開とドラフト復旧・Tauri 配布と監視・Rust/Docker 配布・セキュリティを中心に、Ubuntu 4 ジョブ、それぞれ 2 プロセスで約 310 件の回帰テストを実行します。ジョブの失敗は `template-quality-checks` に反映されます。CodeQL、Rust と Tauri の各 4 ターゲットでの配布物の起動確認、Docker の実ビルドも実行します。
 
 `main` への push と Actions の手動実行は、従来の macOS 上で全件を実行します。公開 17 構成の整形検査、Chrome → Tauri 移行の拒否ケース、Homebrew・Docker・各言語の Copier 更新を含みます。PR で実行する主要モジュールと代表ケースは `template_tests/pr_suite.py` に定義します。
 
@@ -135,7 +135,7 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 共通の `repo-template-policy` ワークフローは、言語・Docker・公開の有無に関係なく既定で生成されます。既存の回答で明示的に無効化している採用先は、初回の導入 PR で `use_repo_template_policy=true` に更新します。
 標準の生成ワークフローとCI補助スクリプト、ツールチェーンと、pyproject.toml／Cargo.toml／package.json の一部の共通キーを、正本の main から回答と固定リビジョンで再生成して照合します。通常の Copier 更新で生成結果と一致する変更は通過します。既存の差分を後から自動で消さず、新しく変更を加える箇所だけ検査します。回答だけを変更して既存の共通 workflow やチェック自体を削除する操作は拒否します。廃止が必要な場合は先に repo-template の管理方針を変更してください。
 
-Chrome 拡張から Tauri に切り替える場合は、移行対応のチェッカーを採用先の `main` に先に導入します。[プロファイル移行手順](docs/repo-template-policy-trust.md#chrome-拡張から-tauri-に切り替える)
+Rust CLI または Chrome 拡張から Tauri に切り替える場合は、移行対応のチェッカーを採用先の `main` に先に導入します。[Rust CLI の移行手順](docs/repo-template-policy-trust.md#検証付き-rust-cli-配布から-tauri-に切り替える)・[Chrome 拡張の移行手順](docs/repo-template-policy-trust.md#chrome-拡張から-tauri-に切り替える)
 
 - 製品のソース、依存関係、ロックファイル、バージョン・識別子、テストや公開の固有データは引き続き採用側で管理します。
 - 下流で workflow や共通キーの例外を新設する PR は、例外リストだけを変更する場合も拒否します。必要な処理は repo-template 側で共通プロファイルや製品固有フックとして実装します。`.github/repo-template-policy.json` の既存の例外は移行のため読み取りますが、新しい例外は作らず、共通の実装に置き換えて削除します。最初の導入 PR ではポリシーと既存差分を人が確認します。

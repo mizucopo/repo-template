@@ -66,6 +66,7 @@ REPRESENTATIVE_CASES = {
     "test_native_pr.NativePullRequestTemplateTest": (
         "test_native_checks_are_opt_in_without_replacing_the_existing_job",
         "test_rust_target_matrix_and_release_are_consistent",
+        "test_tauri_pr_and_release_share_linux_packaging_and_project_checks",
     ),
     "test_python_project_options.PythonProjectOptionsTest": (
         "test_render_existing_coverage_and_compatibility_settings",
@@ -97,5 +98,6 @@ REPRESENTATIVE_CASES = {
     "test_template_policy_languages.TemplateLanguagePolicyTests": (
         "test_chrome_to_tauri_migration_at_same_and_new_revisions",
         "test_disabling_chrome_without_selecting_tauri_is_still_rejected",
+        "test_verified_rust_cli_migrates_only_to_canonical_tauri_distribution",
     ),
 }
