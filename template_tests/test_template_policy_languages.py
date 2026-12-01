@@ -267,6 +267,13 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.verify(base, head, TAURI_RELEASE)
         git(head, "reset", "--hard", migrated)
 
+        release_config = head / ".github/release.json"
+        config = json.loads(release_config.read_text())
+        config["publication"]["filter_release_push"] = True
+        release_config.write_text(json.dumps(config))
+        record(head, "Introduce a noncanonical release suppression flag")
+        self.verify(base, head, ".github/release.json:publication")
+
         git(head, "reset", "--hard", cli)
         self.migrate_to_tauri(
             head, *migration_answers, "use_gh_actions_cargo_audit=false",

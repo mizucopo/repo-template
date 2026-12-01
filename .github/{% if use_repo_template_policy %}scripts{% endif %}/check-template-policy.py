@@ -355,10 +355,7 @@ def differences(base, head, old, new, migration, rules, chrome_to_tauri, rust_to
                 ".github/workflows/release-classification.yml",
                 ".github/scripts/release.py",
             })
-            configs_to_check[RELEASE_CONFIG] = TAURI_RELEASE_KEYS + (
-                ("publication", "release_tag"), ("publication", "release_paths"),
-                ("publication", "rust"),
-            )
+            configs_to_check[RELEASE_CONFIG] = (("version",), ("publication",))
         # Vite's configuration is product-owned, but the build needs the file.
         if head.read("vite.config.ts") is None:
             failures.append("vite.config.ts")
@@ -436,10 +433,7 @@ def differences(base, head, old, new, migration, rules, chrome_to_tauri, rust_to
             before_value, after_value, old_value, expected_value, migration_value = values
             # A profile switch must apply its canonical settings even where
             # the PR left the old product file or key untouched.
-            retired_key = (
-                chrome_to_tauri and key in CHROME_ONLY_KEYS.get(name, ())
-                or rust_to_tauri and name == RELEASE_CONFIG and key == ("publication", "rust")
-            )
+            retired_key = chrome_to_tauri and key in CHROME_ONLY_KEYS.get(name, ())
             profile_change = replacement and (
                 expected_value != migration_value or (retired_key and old_value != expected_value)
             )
