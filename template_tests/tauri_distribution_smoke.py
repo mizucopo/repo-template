@@ -1,6 +1,7 @@
-"""Build a rendered Tauri ZIP and wait for its WebView on a native runner."""
+"""Verify a numbered Tauri checkout, build its ZIP and wait for its WebView."""
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -46,6 +47,7 @@ def render(root):
     subprocess.run([
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
+        "-d", "tauri_release_commit=tag",
         "-d", "use_gh_actions_native_pr=true", "-d", "use_native_pr_hook=true",
         "-d", "tauri_release_native_hook=true",
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
@@ -88,20 +90,53 @@ fn fixture_ready() {
         stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
 
 
+def number_fixture(root, run_id):
+    """Seed the event checkout with a locally reserved Tauri release tag."""
+    spec = importlib.util.spec_from_file_location("release", root / ".github/scripts/release.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    git = release.Git(root)
+    git.command("init", "-b", "main")
+    git.command("config", "user.name", "Template Smoke")
+    git.command("config", "user.email", "test@example.invalid")
+    git.command("add", ".")
+    git.command("-c", "commit.gpgsign=false", "commit", "-m", "Tauri fixture")
+    source = git.text("rev-parse", "HEAD")
+    git.command("update-ref", "refs/remotes/origin/main", source)
+
+    version = "0.1.1"
+    policy = release.policy_at(git, source)
+    tag = release.publication(policy, version)["release_tag"]
+    tree = release.update_versions(git, source, policy, version, None)
+    commit = git.commit(
+        tree, source,
+        f"chore(release): {tag}\n\nRepo-Template-Release: 1\n"
+        f"Release-Source: {source}\nRelease-Run: {run_id}\n"
+        f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs: 1\n",
+    )
+    git.command("update-ref", f"refs/tags/{tag}", git.tag_object(commit, tag, tag_numbering=True))
+    git.command("checkout", "--detach", source)
+    return git, commit
+
+
 def build(root, target, runner_os, bash_path, scratch):
     job = json.loads((root / "native-build.json").read_text(encoding="utf-8"))
     matrix = next(item for item in job["strategy"]["matrix"]["include"] if item["target"] == target)
     platform = matrix["platform"]
     env = {**os.environ, "RUNNER_TEMP": str(scratch), "RUST_TARGET": target,
            "NATIVE_PR_TARGET": target, "ARTIFACT_PLATFORM": platform, "ZIP_PREFIX": "fixture"}
+    run_id = env.get("GITHUB_RUN_ID", "1")
+    git, release_sha = number_fixture(root, run_id)
+    env.update(GITHUB_REF="refs/heads/main", GITHUB_RUN_ID=run_id, RELEASE_SHA=release_sha)
+    default_shell = "pwsh" if runner_os == "Windows" else "bash"
     outputs = {}
-    run_build_steps = False
     for step in job["steps"]:
         if step["name"] == "Install Rust toolchain":
-            run_build_steps = True
+            assert git.text("rev-parse", "HEAD") == release_sha, "Expected a verified numbering checkout"
         if step["name"] == "Upload distribution ZIP":
             break
-        if not run_build_steps or step.get("if") not in (None, f"runner.os == '{runner_os}'"):
+        # The CI job already downloads the fixture and installs Python and Node.
+        if "run" not in step or step.get("if") not in (None, f"runner.os == '{runner_os}'"):
             continue
         step_env = dict(env)
         for key, value in step.get("env", {}).items():
@@ -111,9 +146,13 @@ def build(root, target, runner_os, bash_path, scratch):
         output.write_text("", encoding="utf-8")
         step_env["GITHUB_OUTPUT"] = str(output)
         print(step["name"], flush=True)
-        if step["shell"] == "pwsh":
+        if step.get("shell", default_shell) == "pwsh":
             script = scratch / "native-step.ps1"
-            script.write_text("$ErrorActionPreference = 'Stop'\n" + step["run"], encoding="utf-8")
+            script.write_text(
+                "$ErrorActionPreference = 'Stop'\n" + step["run"]
+                + "\nif (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }\n",
+                encoding="utf-8",
+            )
             command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(script)]
             subprocess.run(command, cwd=root, env=step_env, check=True, timeout=300)
         else:
