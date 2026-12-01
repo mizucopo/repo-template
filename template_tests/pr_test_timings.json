@@ -1,0 +1,21 @@
+{
+  "test_codeql_templates.CodeQLTemplateTest.test_selected_languages_have_independent_secretless_analysis": 8.2,
+  "test_common_native_workflows.CommonNativeWorkflowTest.test_generated_native_builder_and_aggregate_verifier": 10.4,
+  "test_docker_image_owner.DockerImageOwnerTest.test_copier_update_adds_public_checksum_validation_and_keeps_project_changes": 7.1,
+  "test_release_distribution.ReleaseDistributionTest.test_generated_release_paths_call_distribution_once": 6.4,
+  "test_release_identity.ReleaseIdentityTest.test_draft_classification_is_corrected_only_on_completion": 7.9,
+  "test_release_identity.ReleaseIdentityTest.test_public_classification_rejected_before_completed_asset_skip": 7.5,
+  "test_release_templates.ReleaseTemplateTest.test_all_publication_jobs_checkout_numbered_commit": 11.0,
+  "test_release_templates.ReleaseTemplateTest.test_all_publication_workflows_reject_non_main_before_preparation": 9.7,
+  "test_release_templates.ReleaseTemplateTest.test_pr_ci_uses_local_quality_commands_and_read_only_permissions": 6.2,
+  "test_release_templates.ReleaseTemplateTest.test_release_classifies_version_and_skips_prerelease_latest": 12.8,
+  "test_release_templates.ReleaseTemplateTest.test_representative_publication_projects_are_already_formatted": 7.8,
+  "test_security_templates.SecurityTemplateTest.test_generated_security_files_are_prettier_formatted": 8.8,
+  "test_security_templates.SecurityTemplateTest.test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings": 8.2,
+  "test_template.TemplateTest.test_copier_update_merges_template_and_project_code_changes": 43.7,
+  "test_template.TemplateTest.test_docker_build_context_policy_is_generated_only_for_docker": 9.8,
+  "test_template.TemplateTest.test_generated_workflows_pin_current_github_actions": 10.3,
+  "test_template.TemplateTest.test_release_workflows_use_stable_copier_author": 6.7,
+  "test_template_policy_languages.TemplateLanguagePolicyTests.test_chrome_to_tauri_migration_at_same_and_new_revisions": 14.3,
+  "test_template_policy_languages.TemplateLanguagePolicyTests.test_disabling_chrome_without_selecting_tauri_is_still_rejected": 8.3
+}

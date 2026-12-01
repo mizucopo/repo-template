@@ -4209,16 +4209,7 @@ except m.PreparationError as exc:
                     )
                     self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
-    def test_template_quality_workflow_runs_template_tests(self) -> None:
-        workflow = (
-            REPO_ROOT / ".github/workflows/template-quality-checks.yml"
-        ).read_text()
-        self.assertIn("  template-quality-checks:", workflow)
-        self.assertIn("    runs-on: macos-latest", workflow)
-        self.assertIn("enable-cache: false", workflow)
-        self.assertIn("copier==9.17.1", workflow)
-        self.assertIn("python -m template_tests.run_template_tests --jobs 3", workflow)
-
+    def test_template_quality_workflow_is_not_generated(self) -> None:
         result, destination = self.copy_template("use_python=false")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertFalse(

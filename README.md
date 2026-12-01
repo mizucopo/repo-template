@@ -99,7 +99,11 @@ python3 -m unittest discover -s template_tests -p 'test_*.py'
 
 CI は Copier 9.17.1、固定版のactionlint・Bandit・cargo-auditを使い、生成・更新・実行動作を検証します。scannerの回帰検証には公開fixtureだけを使い、実サービス・実認証情報を使いません。Actions の参照は full commit SHA に固定します。
 
-Actions の実行サマリーにはテストファイルごとの結果・所要時間・Copier などのコマンド時間と、`cargo-audit` バイナリのキャッシュヒットを表示します。ローカルで同じタイミング計測を行うには `python3 -m template_tests.run_template_tests --jobs 3` を使います。`--jobs 1` で直列実行と比較できます。
+PR は採番・リリースノート・公開とドラフト復旧・Tauri 配布と監視・Rust/Docker 配布・セキュリティを中心に、Ubuntu 4 ジョブ、それぞれ 2 プロセスで約 310 件の回帰テストを実行します。ジョブの失敗は `template-quality-checks` に反映されます。CodeQL、Rust の全 4 ターゲットの起動確認、Docker の実ビルドも実行します。
+
+`main` への push と Actions の手動実行は、従来の macOS 上で全件を実行します。公開 17 構成の整形検査、Chrome → Tauri 移行の拒否ケース、Homebrew・Docker・各言語の Copier 更新を含みます。PR で実行する主要モジュールと代表ケースは `template_tests/pr_suite.py` に定義します。
+
+PR の Actions ログにはテストケースの実行時間、実行サマリーにはワーカーごとの結果・所要時間・Copier などのコマンド時間を表示します。時間に偏りが出た場合は、時間のかかるケースの実測値を `template_tests/pr_test_timings.json` に反映します。ローカルで分割一覧を表示するには `python3 -m template_tests.run_template_tests --list-pr-shards`、PR の 1 ジョブを実行するには `python3 -m template_tests.run_template_tests --pr-shard 1`、全件を実行するには `python3 -m template_tests.run_template_tests --jobs 3` を使います。
 
 GitHub CLI からは、実行 ID と試行番号を明示して初回と再実行を比較できます。
 
