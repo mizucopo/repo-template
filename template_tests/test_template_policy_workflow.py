@@ -82,6 +82,8 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         standard_job = standard["jobs"]["repo-template-policy"]
         self.assertIn("github.event.repository.default_branch", standard_job["if"])
+        self.assertEqual("${{ github.sha }}", standard_job["env"]["POLICY_BASE_SHA"])
+        self.assertEqual("${{ env.POLICY_BASE_SHA }}", standard_job["steps"][1]["with"]["ref"])
         self.assertIn("--head-commit", standard_job["steps"][-1]["run"])
         self.assertNotIn("cache:", str(standard_job))
         self.assertTrue(all("POLICY_READ_TOKEN" not in str(step)
@@ -105,7 +107,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         answers = self.trusted / ".copier-answers.yml"
         answers.write_text(answers.read_text().replace(str(REPO), "gh:mizucopo/repo-template"))
         git(self.trusted, "init", "--quiet", "-b", "main")
-        base = record(self.trusted, "Install common policy")
+        stale_base = record(self.trusted, "Install common policy")
         source = self.root / "pull-source"
         git(self.root, "clone", "--quiet", str(self.trusted), str(source))
         git(source, "switch", "-c", "topic")
@@ -113,7 +115,16 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         head = record(source, "Update product data")
         git(source, "switch", "main")
         git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "merge", "--no-ff", "topic", "-m", "Simulate GitHub merge ref")
+            "merge", "--no-ff", "topic", "-m", "Simulate old GitHub merge ref")
+        stale_merge = git(source, "rev-parse", "HEAD")
+        # The PR can still report stale_base after the default branch advances.
+        (self.trusted / "base-note.txt").write_text("Default branch advanced.\n")
+        base = record(self.trusted, "Advance default branch")
+        git(source, "switch", "-c", "latest-base", stale_base)
+        git(source, "fetch", "origin", "main")
+        git(source, "merge", "--ff-only", "FETCH_HEAD")
+        git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "merge", "--no-ff", "topic", "-m", "Simulate current GitHub merge ref")
         merge = git(source, "rev-parse", "HEAD")
         git(source, "update-ref", "refs/pull/17/merge", merge)
         git(self.trusted, "remote", "add", "origin", source.as_uri())
@@ -122,7 +133,6 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
-            "GITHUB_SHA": base,
             "POLICY_BASE_SHA": base,
             "POLICY_HEAD_SHA": head,
             "POLICY_PR_NUMBER": "17",
@@ -145,8 +155,14 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         wrong_source = step_result(steps[-1], POLICY_HEAD_SHA=base)
         self.assertNotEqual(0, wrong_source.returncode)
         self.assertIn("does not match this event", wrong_source.stdout)
-        wrong_base = step_result(steps[0], GITHUB_SHA=head)
+        git(source, "update-ref", "refs/pull/17/merge", stale_merge)
+        stale_fetch = step_result(steps[2], POLICY_READ_TOKEN="test-only")
+        self.assertEqual(0, stale_fetch.returncode, stale_fetch.stdout + stale_fetch.stderr)
+        wrong_base = step_result(steps[-1])
         self.assertNotEqual(0, wrong_base.returncode)
+        self.assertIn("does not match this event", wrong_base.stdout)
+        invalid_base = step_result(steps[0], POLICY_BASE_SHA="")
+        self.assertNotEqual(0, invalid_base.returncode)
         missing_ref = step_result(steps[2], POLICY_PR_NUMBER="18", POLICY_READ_TOKEN="test-only")
         self.assertNotEqual(0, missing_ref.returncode)
 
