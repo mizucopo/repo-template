@@ -51,6 +51,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.failed_post = False
         self.failed_status = False
         self.before_retry = None
+        self.on_release_read = None
         self.tag_oid = self.receipt["oid"]
         self.successor_oid = "f" * 40
         self.main_history = [self.receipt["source"]]
@@ -59,6 +60,8 @@ class TauriReleaseMonitorTest(unittest.TestCase):
 
     def pages(self, path, key=None):
         if path == "/releases":
+            if self.on_release_read:
+                self.on_release_read()
             return self.releases
         if path.startswith("/issues?state=all&creator="):
             return self.issues
@@ -324,6 +327,16 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 self.before_retry = recover
                 self.scan()
                 self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+
+    def test_retry_checks_original_run_after_reloading_publication_state(self):
+        self.runner_evidence()
+        self.before_retry = lambda: setattr(self, "on_release_read", self.manually_retry)
+        self.scan()
+        self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
+
+    def manually_retry(self):
+        self.on_release_read = None
+        self.run_state.update(status="queued", conclusion=None, run_attempt=2)
 
     def test_draft_and_incomplete_public_release_are_distinct_states(self):
         self.releases = [self.publication(draft=True, missing={"macos-arm64"})]

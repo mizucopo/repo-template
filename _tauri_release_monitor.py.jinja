@@ -285,15 +285,15 @@ def tauri_retry(gh, receipt, recovery_tag):
         })
     except (PreparationError, KeyError, ValueError, TypeError):
         return False
+    releases = gh.pages("/releases")
+    if tauri_release_state(receipt, releases)[2] or recovery_tag(releases):
+        return False
     current = tauri_original_run(gh, receipt)
     if not current or (
         current["status"], current["conclusion"], current["run_attempt"]
     ) != (
         "completed", "failure", 1,
     ):
-        return False
-    releases = gh.pages("/releases")
-    if tauri_release_state(receipt, releases)[2] or recovery_tag(releases):
         return False
     try:
         gh.repo(f"/actions/runs/{run_id}/rerun-failed-jobs", method="POST")
