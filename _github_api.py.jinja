@@ -84,13 +84,14 @@ def github_read_failure(operation, exc, attempt):
 
 def github_read_recovered(operation, attempt):
     print(
-        f"{operation}: GitHub API responded on attempt {attempt}/{GITHUB_READ_ATTEMPTS}",
+        f"{operation}: GitHub API responded on attempt "
+        f"{attempt}/{GITHUB_READ_ATTEMPTS}",
         file=sys.stderr,
         flush=True,
     )
 
 
-def github_read_timeout(signum, frame):
+def github_read_timeout(_signum, _frame):
     raise TimeoutError
 
 
@@ -186,21 +187,19 @@ class GitHubAPI:
             else nullcontext()
         )
         try:
-            with deadline:
-                # The configured GitHub API URL is validated as HTTPS above.
-                with github_open(req, timeout=timeout) as response:
-                    if req.method == "GET":
-                        require(
-                            response.status == 200,
-                            f"Unexpected GitHub HTTP {response.status} for {path}",
-                        )
-                    body = response.read()
-                    has_next = paged and bool(
-                        re.search(
-                            r';\s*rel="next"(?:\s*[,;]|\s*$)',
-                            response.headers.get("Link", ""),
-                        )
+            with deadline, github_open(req, timeout=timeout) as response:
+                if req.method == "GET":
+                    require(
+                        response.status == 200,
+                        f"Unexpected GitHub HTTP {response.status} for {path}",
                     )
+                body = response.read()
+                has_next = paged and bool(
+                    re.search(
+                        r';\s*rel="next"(?:\s*[,;]|\s*$)',
+                        response.headers.get("Link", ""),
+                    )
+                )
         except error.HTTPError as exc:
             exc.close()
             if missing and exc.code == 404:
