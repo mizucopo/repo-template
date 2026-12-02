@@ -41,6 +41,99 @@ class SecurityTemplateTest(unittest.TestCase):
                 self.assertIs(answers["use_gh_actions_bandit"], False)
                 self.assertIs(answers["use_gh_actions_cargo_audit"], False)
 
+    def scheduled_audit_fixture(self):
+        root = self.render("use_rust=true", "use_gh_actions_cargo_audit=true")
+        workflow = yaml.safe_load((root / ".github/workflows/security-checks.yml").read_text())
+        job = workflow["jobs"]["notify-rust-audit"]
+        self.assertEqual(job["permissions"], {"issues": "write"})
+        script = job["steps"][0]["run"]
+        tools = root.parent / "tools"
+        tools.mkdir()
+        python = tools / "python3"
+        python.write_text(f"#!{sys.executable}\n" + '''
+import io
+import json
+import os
+import sys
+import time
+from types import SimpleNamespace
+from urllib import error, request
+from urllib.parse import parse_qs, urlsplit
+
+outcomes = json.loads(os.environ["TEST_ISSUE_RESPONSES"])
+
+def transport(req, *, timeout):
+    page, status, payload = outcomes.pop(0)
+    url = urlsplit(req.full_url)
+    assert req.method == "GET" and url.path == "/repos/owner/project/issues"
+    assert parse_qs(url.query) == {"page": [str(page)], "per_page": ["100"], "state": ["open"]}
+    with open(os.environ["TEST_CALLS"], "a") as calls:
+        print(page, file=calls)
+    if status != 200:
+        raise error.HTTPError(req.full_url, status, "", {}, None)
+    response = io.BytesIO(json.dumps(payload).encode())
+    response.status = 200
+    response.headers = (
+        {"Link": '<next>; rel="next"'} if any(row[0] > page for row in outcomes) else {}
+    )
+    return response
+
+request.build_opener = lambda *handlers: SimpleNamespace(open=transport)
+time.sleep = lambda _: None
+assert sys.argv[1:3] == ["-I", "-"]
+sys.argv = sys.argv[2:]
+exec(compile(sys.stdin.read(), "<workflow>", "exec"), {"__name__": "__main__"})
+''')
+        python.chmod(0o755)
+        gh = tools / "gh"
+        gh.write_text("""#!/bin/bash
+set -e
+[[ "$1 $2" == "issue create" ]]
+printf '%s\\n' "$@" > "$CREATED_ISSUE"
+echo create >> "$TEST_CALLS"
+""")
+        gh.chmod(0o755)
+        calls = tools / "calls"
+        created = tools / "created-issue"
+        env = {
+            **os.environ,
+            "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+            "GH_TOKEN": "test-token",
+            "GITHUB_REPOSITORY": "owner/project",
+            "GITHUB_SERVER_URL": "https://github.example",
+            "GITHUB_API_URL": "https://api.github.example",
+            "GITHUB_RUN_ID": "123",
+            "AUDIT_ASSIGNEE": "maintainer",
+            "TEST_CALLS": str(calls),
+            "CREATED_ISSUE": str(created),
+        }
+        return root, script, env, calls, created
+
+    def test_scheduled_audit_decides_after_all_issue_pages_are_read(self):
+        root, script, env, calls, _ = self.scheduled_audit_fixture()
+        issue = {"number": 7, "user": {"type": "Bot"}, "body": "<!-- scheduled-rust-audit:test -->"}
+        for second_page, exit_success, expected in (
+            ([[2, 503, None], [2, 200, [issue]]], True, ["1", "2", "2"]),
+            ([[2, 504, None], [2, 200, []]], True, ["1", "2", "2", "create"]),
+            ([[2, 502, None], [2, 503, None], [2, 504, None]], False, ["1", "2", "2", "2"]),
+            ([[2, 403, None]], False, ["1", "2"]),
+            ([[2, 200, [{}]]], False, ["1", "2"]),
+        ):
+            with self.subTest(responses=second_page):
+                calls.write_text("")
+                result = self.helper.run_process(
+                    ["bash", "-e", "-o", "pipefail"],
+                    root,
+                    env={
+                        **env,
+                        "AUDIT_FINGERPRINT": "test",
+                        "TEST_ISSUE_RESPONSES": json.dumps([[1, 200, []], *second_page]),
+                    },
+                    script=script,
+                )
+                self.assertEqual(result.returncode == 0, exit_success, result.stdout)
+                self.assertEqual(calls.read_text().splitlines(), expected)
+
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
         cases = (
             ["use_gh_actions_release=true"],
@@ -120,7 +213,7 @@ class SecurityTemplateTest(unittest.TestCase):
                             "GITHUB_GRAPHQL_URL": endpoint,
                         },
                     ),
-                    mock.patch.object(module.request, "urlopen") as opened,
+                    mock.patch.object(module, "github_open") as opened,
                 ):
                     client = module.GitHub("owner/project")
                     with self.assertRaisesRegex(module.PreparationError, "HTTPS"):
@@ -134,8 +227,9 @@ class SecurityTemplateTest(unittest.TestCase):
                     "GH_TOKEN": "fixture",
                 },
             ),
-            mock.patch.object(module.request, "urlopen") as opened,
+            mock.patch.object(module, "github_open") as opened,
         ):
+            opened.return_value.__enter__.return_value.status = 200
             opened.return_value.__enter__.return_value.read.return_value = b"{}"
             self.assertEqual(
                 module.GitHub("owner/project").api("/repos/owner/project"), {}
@@ -357,24 +451,11 @@ class SecurityTemplateTest(unittest.TestCase):
                     )
 
     def test_scheduled_notification_opens_an_issue_only_if_needed(self):
-        root = self.render("use_rust=true", "use_gh_actions_cargo_audit=true")
-        workflow = yaml.safe_load(
-            (root / ".github/workflows/security-checks.yml").read_text()
-        )
-        command = workflow["jobs"]["notify-rust-audit"]["steps"][0]["run"]
-        gh = root / "gh"
-        gh.write_text("""#!/bin/bash
-case "$1" in
-  api) printf '%s' "$OPEN_ISSUES"; exit "$LOOKUP_STATUS" ;;
-  issue) printf '%s\n' "$@" > "$CREATED_ISSUE" ;;
-  *) exit 1 ;;
-esac
-""")
-        gh.chmod(0o755)
-        created = root / "created-issue"
+        root, script, env, _, created = self.scheduled_audit_fixture()
         fingerprint = "a" * 64
-        for prior, status in ((fingerprint, 0), ("", 1), ("b" * 64, 0)):
+        for prior, status in ((fingerprint, 200), ("", 403), ("b" * 64, 200)):
             with self.subTest(prior=prior, status=status):
+                created.unlink(missing_ok=True)
                 issues = [
                     {
                         "number": 42,
@@ -382,27 +463,18 @@ esac
                         "body": f"<!-- scheduled-rust-audit:{prior} -->",
                     }
                 ]
-                result = subprocess.run(
-                    ["bash", "-e", "-o", "pipefail", "-c", command],
-                    cwd=root,
+                result = self.helper.run_process(
+                    ["bash", "-e", "-o", "pipefail"],
+                    root,
                     env={
-                        **os.environ,
-                        "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
-                        "GITHUB_REPOSITORY": "owner/project",
-                        "GITHUB_SERVER_URL": "https://github.com",
-                        "GITHUB_RUN_ID": "123",
-                        "AUDIT_ASSIGNEE": "maintainer",
+                        **env,
                         "AUDIT_FINGERPRINT": fingerprint,
-                        "OPEN_ISSUES": json.dumps(issues),
-                        "LOOKUP_STATUS": str(status),
-                        "CREATED_ISSUE": str(created),
+                        "TEST_ISSUE_RESPONSES": json.dumps([[1, status, issues]]),
                     },
-                    check=False,
-                    capture_output=True,
-                    text=True,
+                    script=script,
                 )
-                self.assertEqual(result.returncode, status, result.stderr)
-                if prior == fingerprint or status:
+                self.assertEqual(result.returncode, 0 if status == 200 else 1, result.stdout)
+                if prior == fingerprint or status != 200:
                     self.assertFalse(created.exists())
                 else:
                     arguments = created.read_text()

@@ -67,6 +67,7 @@ REPRESENTATIVE_CASES = {
         "test_native_checks_are_opt_in_without_replacing_the_existing_job",
         "test_rust_target_matrix_and_release_are_consistent",
         "test_tauri_pr_and_release_share_linux_packaging_and_project_checks",
+        "test_tauri_quality_workflow_ends_with_one_newline",
     ),
     "test_python_project_options.PythonProjectOptionsTest": (
         "test_render_existing_coverage_and_compatibility_settings",

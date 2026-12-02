@@ -19,6 +19,7 @@ _exclude:
       or use_gh_actions_bandit or use_gh_actions_cargo_audit) %}.github/scripts/install-actionlint.sh{% endif %}
   - "_action_pins.yml"
   - "_release_state_reader.sh"
+  - "_github_api.py"
   - "_release_config_paths.yml"
   - "_release_prepare.yml"
   - "_release_checkout.yml"

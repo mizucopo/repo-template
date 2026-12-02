@@ -66,6 +66,8 @@ Tauri 配布を使う project で main が PR 必須の場合は、`tauri_releas
 
 生成先の **docs/release.md** が設定・採番・復旧手順の正本です。Docker hook は **docs/docker-project-pipeline.md**、Tap 通知は **docs/homebrew-tap-notification.md** を参照します。旧マージ準備・署名・二段階 bootstrap は生成しません。
 
+GitHub REST の読み取りは、HTTP 502・503・504 または通信タイムアウト時に、1 回 30 秒、最大 3 回まで試行します。再試行前の待機は 1 秒、2 秒です。一覧では失敗したページだけを再取得し、最初の失敗した試行の開始から 93 秒、または一時障害 12 回で打ち切ります。コミットと PR の GraphQL 照会は既存のバッチ縮小と全体上限を使います。公開や Issue 作成などの書き込みは、それぞれの処理で定めた照合や再開手順に従います。
+
 ## CI と作業指示
 
 PR 品質 CI は read-only・secret なしで、project の品質コマンドを実行します。利用する技術に対応する native job は `quality-checks`、`rust-quality-checks`、`chrome-extension-quality-checks`、`tauri-quality-checks`、`docker-quality-checks`、`docker-project-quality-checks` です。公開する project には `release-classification` も生成します。upstream-revision では分類ラベルの検証をスキップします。

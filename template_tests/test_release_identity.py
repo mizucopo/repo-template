@@ -158,10 +158,8 @@ class ReleaseIdentityTest(unittest.TestCase):
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         # urllib caches its default opener; give each fixture its own trusted CA.
         client_context = ssl.create_default_context(cafile=str(certificate))
-        real_open = m.request.urlopen
-        transport = mock.patch.object(m.request, "urlopen", side_effect=lambda req, **kw: (
-            real_open(req, context=client_context, **kw)
-        ))
+        opener = m.request.build_opener(m.GitHubRedirect(), m.request.HTTPSHandler(context=client_context))
+        transport = mock.patch.object(m, "github_open", side_effect=opener.open)
         transport.start()
         self.addCleanup(transport.stop)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
