@@ -52,6 +52,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.failed_status = False
         self.before_retry = None
         self.on_release_read = None
+        self.on_issue_read = None
         self.tag_oid = self.receipt["oid"]
         self.successor_oid = "f" * 40
         self.main_history = [self.receipt["source"]]
@@ -64,6 +65,8 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 self.on_release_read()
             return self.releases
         if path.startswith("/issues?state=all&creator="):
+            if self.on_issue_read:
+                self.on_issue_read()
             return self.issues
         if path == f"/commits/{self.receipt['commit']}/statuses":
             return self.statuses
@@ -221,6 +224,69 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 ):
                     self.scan()
                 self.assertEqual(self.writes, [])
+
+    def test_original_release_completed_during_issue_lookup_prevents_alert(self):
+        self.on_issue_read = lambda: self.releases.append(self.publication())
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan()
+        self.assertEqual(self.writes, [])
+        self.assertIn("Distribution for Tauri release 3.1.0 is complete", log.getvalue())
+
+    def test_successor_published_during_issue_lookup_prevents_alert(self):
+        successor = {**self.successor(), "repository": self.repository}
+        self.fetched_receipts = [successor]
+        self.on_issue_read = lambda: self.releases.append(self.publication(successor))
+        with redirect_stdout(io.StringIO()) as log:
+            fetch = self.scan()
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.args[-1], "3.1.1")
+        self.assertEqual(self.writes, [])
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+
+    def test_incomplete_or_unverified_successor_during_issue_lookup_still_alerts(self):
+        successor = {**self.successor(), "repository": self.repository}
+        for missing, verifiable in ((["macos-arm64"], True), ([], False)):
+            with self.subTest(missing=missing, verifiable=verifiable):
+                self.fetched_receipts = [successor] if verifiable else []
+                self.releases.clear()
+                self.issues.clear()
+                self.writes.clear()
+                self.on_issue_read = lambda missing=missing: self.releases.append(
+                    self.publication(successor, missing=missing)
+                )
+                with redirect_stdout(io.StringIO()) as log:
+                    fetch = self.scan()
+                self.assertEqual(fetch.call_count, 0 if missing else 1)
+                self.assertEqual(self.writes, ["/issues"])
+                self.assertIn("3.1.0 is unpublished", self.issues[0]["title"])
+                self.assertNotIn("Distribution recovered", log.getvalue())
+
+    def test_issue_lookup_uses_latest_alert_state_and_deduplicates_it(self):
+        self.scan()
+        self.on_issue_read = lambda: self.releases.append(
+            self.publication(draft=True, missing=["macos-arm64"])
+        )
+        self.scan()
+        self.releases.clear()
+        self.scan()
+        self.assertEqual(self.writes, ["/issues", "/issues"])
+        issue = self.issues[1]
+        self.assertIn("3.1.0 is draft", issue["title"])
+        self.assertIn("original-3.1.0-macos-arm64.zip", issue["body"])
+        self.assertNotIn("windows-x64.zip", issue["body"])
+
+    def test_unreadable_release_refresh_after_issue_lookup_prevents_alert(self):
+        def failed_read():
+            raise self.release.PreparationError("Read budget exhausted")
+
+        self.on_issue_read = lambda: setattr(self, "on_release_read", failed_read)
+        with (
+            redirect_stderr(io.StringIO()) as errors,
+            self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
+        ):
+            self.scan()
+        self.assertEqual(self.writes, [])
+        self.assertIn("Read budget exhausted", errors.getvalue())
 
     def test_confirmed_runner_failure_retries_same_run_only_once_and_reports_remaining_failure(self):
         self.runner_evidence()
