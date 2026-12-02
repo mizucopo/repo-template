@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -260,7 +261,7 @@ class DeclarativeSourceTest(unittest.TestCase):
             with (
                 self.subTest(status=status, image=image),
                 mock.patch.dict(os.environ, {"PR_BASE_SHA": self.sha, "PR_HEAD_SHA": head}),
-                mock.patch.object(self.pipeline, "api_json", return_value=(status, None)) as api,
+                mock.patch.object(self.pipeline, "github_read", return_value={} if status == 200 else None) as api,
                 mock.patch.object(self.pipeline, "image_exists", return_value=image) as registry,
             ):
                 if fails:
@@ -331,15 +332,36 @@ class DeclarativeSourceTest(unittest.TestCase):
 
     def test_existing_github_release_must_be_regular_and_public(self):
         tag = f"{VERSION}-r1"
-        regular = {"tag_name": tag, "draft": False, "prerelease": False}
-        with mock.patch.object(self.pipeline, "api_json", return_value=(200, regular)):
+        regular = {"id": 41, "tag_name": tag, "draft": False, "prerelease": False}
+        with mock.patch.object(self.pipeline, "github_read", return_value=regular):
             self.assertTrue(self.pipeline.source_release_exists(tag))
         draft = {**regular, "draft": True}
         with (
-            mock.patch.object(self.pipeline, "api_json", return_value=(200, draft)),
+            mock.patch.object(self.pipeline, "github_read", return_value=draft),
             self.assertRaisesRegex(self.pipeline.PipelineError, "Unexpected existing"),
         ):
             self.pipeline.source_release_exists(tag)
+
+    def test_source_release_lookup_uses_the_shared_read_retry(self):
+        tag = f"{VERSION}-r1"
+        release = {"id": 41, "tag_name": tag, "draft": False, "prerelease": False}
+        controller = self.pipeline.release_controller()
+        unavailable = controller.error.HTTPError("", 503, "", {}, None)
+        response = io.BytesIO(json.dumps(release).encode())
+        response.status = 200
+        with (
+            mock.patch.dict(os.environ, {"GH_TOKEN": "test-token"}),
+            mock.patch.object(self.pipeline, "release_controller", return_value=controller),
+            mock.patch.object(controller.time, "sleep") as wait,
+            mock.patch.object(
+                controller, "github_open",
+                side_effect=[unavailable, response],
+            ) as transport,
+        ):
+            self.assertTrue(self.pipeline.source_release_exists(tag))
+        self.assertEqual(transport.call_count, 2)
+        self.assertTrue(all(call.args[0].method == "GET" for call in transport.call_args_list))
+        wait.assert_called_once_with(1)
 
     def test_invalid_forward_dependency_does_not_reach_docker(self):
         _, plan = self.current_plan()

@@ -41,6 +41,83 @@ class SecurityTemplateTest(unittest.TestCase):
                 self.assertIs(answers["use_gh_actions_bandit"], False)
                 self.assertIs(answers["use_gh_actions_cargo_audit"], False)
 
+    def test_scheduled_audit_decides_after_all_issue_pages_are_read(self):
+        root = self.render("use_rust=true", "use_gh_actions_cargo_audit=true")
+        workflow = yaml.safe_load((root / ".github/workflows/security-checks.yml").read_text())
+        job = workflow["jobs"]["notify-rust-audit"]
+        self.assertEqual(job["permissions"], {"issues": "write"})
+        script = job["steps"][0]["run"]
+        tools = root.parent / "tools"
+        tools.mkdir()
+        python = tools / "python3"
+        python.write_text(f"#!{sys.executable}\n" + '''
+import io
+import json
+import os
+import sys
+import time
+from types import SimpleNamespace
+from urllib import error, request
+from urllib.parse import parse_qs, urlsplit
+
+outcomes = iter(json.loads(os.environ["TEST_ISSUE_RESPONSES"]))
+
+def transport(req, *, timeout):
+    page, status, payload = next(outcomes)
+    url = urlsplit(req.full_url)
+    assert req.method == "GET" and url.path == "/repos/owner/project/issues"
+    assert parse_qs(url.query) == {"page": [str(page)], "per_page": ["100"], "state": ["open"]}
+    with open(os.environ["TEST_CALLS"], "a") as calls:
+        print(page, file=calls)
+    if status != 200:
+        raise error.HTTPError(req.full_url, status, "", {}, None)
+    response = io.BytesIO(json.dumps(payload).encode())
+    response.status = 200
+    response.headers = {"Link": '<next>; rel="next"'} if page == 1 else {}
+    return response
+
+request.build_opener = lambda *handlers: SimpleNamespace(open=transport)
+time.sleep = lambda _: None
+assert sys.argv[1:3] == ["-I", "-"]
+sys.argv = sys.argv[2:]
+exec(compile(sys.stdin.read(), "<workflow>", "exec"), {"__name__": "__main__"})
+''')
+        python.chmod(0o755)
+        gh = tools / "gh"
+        gh.write_text('#!/bin/sh\n[ "$1 $2" = "issue create" ] && echo create >> "$TEST_CALLS"\n')
+        gh.chmod(0o755)
+        calls = tools / "calls"
+        issue = {"number": 7, "user": {"type": "Bot"}, "body": "<!-- scheduled-rust-audit:test -->"}
+        for second_page, exit_success, expected in (
+            ([[2, 503, None], [2, 200, [issue]]], True, ["1", "2", "2"]),
+            ([[2, 504, None], [2, 200, []]], True, ["1", "2", "2", "create"]),
+            ([[2, 502, None], [2, 503, None], [2, 504, None]], False, ["1", "2", "2", "2"]),
+            ([[2, 403, None]], False, ["1", "2"]),
+            ([[2, 200, [{}]]], False, ["1", "2"]),
+        ):
+            with self.subTest(responses=second_page):
+                calls.write_text("")
+                result = self.helper.run_process(
+                    ["bash", "-e", "-o", "pipefail"],
+                    root,
+                    env={
+                        **os.environ,
+                        "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                        "GH_TOKEN": "test-token",
+                        "GITHUB_REPOSITORY": "owner/project",
+                        "GITHUB_SERVER_URL": "https://github.example",
+                        "GITHUB_API_URL": "https://api.github.example",
+                        "GITHUB_RUN_ID": "123",
+                        "AUDIT_FINGERPRINT": "test",
+                        "AUDIT_ASSIGNEE": "",
+                        "TEST_ISSUE_RESPONSES": json.dumps([[1, 200, []], *second_page]),
+                        "TEST_CALLS": str(calls),
+                    },
+                    script=script,
+                )
+                self.assertEqual(result.returncode == 0, exit_success, result.stdout)
+                self.assertEqual(calls.read_text().splitlines(), expected)
+
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
         cases = (
             ["use_gh_actions_release=true"],
@@ -120,7 +197,7 @@ class SecurityTemplateTest(unittest.TestCase):
                             "GITHUB_GRAPHQL_URL": endpoint,
                         },
                     ),
-                    mock.patch.object(module.request, "urlopen") as opened,
+                    mock.patch.object(module, "github_open") as opened,
                 ):
                     client = module.GitHub("owner/project")
                     with self.assertRaisesRegex(module.PreparationError, "HTTPS"):
@@ -134,8 +211,9 @@ class SecurityTemplateTest(unittest.TestCase):
                     "GH_TOKEN": "fixture",
                 },
             ),
-            mock.patch.object(module.request, "urlopen") as opened,
+            mock.patch.object(module, "github_open") as opened,
         ):
+            opened.return_value.__enter__.return_value.status = 200
             opened.return_value.__enter__.return_value.read.return_value = b"{}"
             self.assertEqual(
                 module.GitHub("owner/project").api("/repos/owner/project"), {}

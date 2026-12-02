@@ -69,6 +69,146 @@ def command(root, *args):
     return result.stdout.strip()
 
 
+class GitHubReadTest(unittest.TestCase):
+    def setUp(self):
+        self.api = m.GitHub("owner/project")
+        self.enterContext(mock.patch.dict(os.environ, {"GH_TOKEN": "secret-test-token"}))
+        self.transport = self.enterContext(mock.patch.object(m, "github_open"))
+        self.sleep = self.enterContext(mock.patch.object(m.time, "sleep"))
+        self.log = self.enterContext(redirect_stderr(io.StringIO()))
+
+    def response(self, body, *, status=200, headers=None):
+        response = io.BytesIO(body)
+        response.status = status
+        response.headers = headers or {}
+        return response
+
+    def test_rest_recovers_after_gateway_and_read_timeout(self):
+        timeout = mock.MagicMock()
+        timeout.__enter__.return_value.status = 200
+        timeout.__enter__.return_value.read.side_effect = TimeoutError("secret-test-token")
+        self.transport.side_effect = [
+            HTTPError("", 503, "secret-test-token", {}, None),
+            timeout,
+            self.response(b'{"id":41}'),
+        ]
+        self.assertEqual(self.api.repo("/releases/41"), {"id": 41})
+        self.assertEqual(self.transport.call_count, 3)
+        self.assertEqual(self.sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertTrue(all(c.kwargs == {"timeout": 30} for c in self.transport.call_args_list))
+        self.assertNotIn("secret-test-token", self.log.getvalue())
+
+    def test_missing_and_permanent_errors_do_not_retry(self):
+        for status, missing, expected in (
+            (404, True, None),
+            (404, False, "HTTP 404"),
+            (401, True, "HTTP 401"),
+            (403, True, "HTTP 403"),
+        ):
+            with self.subTest(status=status, missing=missing):
+                self.transport.reset_mock(side_effect=True)
+                self.transport.side_effect = HTTPError("", status, "", {}, None)
+                if expected:
+                    with self.assertRaisesRegex(m.PreparationError, expected):
+                        self.api.repo("/releases/41", missing=missing)
+                else:
+                    self.assertIsNone(self.api.repo("/releases/41", missing=missing))
+                self.transport.assert_called_once()
+        for payload in (b"", b"malformed", b"null", b"true"):
+            with self.subTest(payload=payload):
+                self.transport.reset_mock(side_effect=True)
+                self.transport.return_value = self.response(payload)
+                with self.assertRaisesRegex(m.PreparationError, "Invalid GitHub"):
+                    self.api.repo("/releases/41", missing=True)
+                self.transport.assert_called_once()
+        self.sleep.assert_not_called()
+
+    @unittest.skipUnless(hasattr(m.signal, "setitimer"), "requires a POSIX timer")
+    def test_attempt_deadline_bounds_a_slow_body_read(self):
+        stream = mock.MagicMock()
+        stream.__enter__.return_value.status = 200
+        stream.__enter__.return_value.read.side_effect = lambda: threading.Event().wait(0.5)
+        self.transport.return_value = stream
+        with (
+            mock.patch.object(m, "GITHUB_REQUEST_TIMEOUT", 0.01),
+            self.assertRaisesRegex(m.PreparationError, "retry budget exhausted"),
+        ):
+            self.api.repo("/releases/41")
+        self.assertEqual(stream.__enter__.return_value.read.call_count, 3)
+        self.assertEqual(self.log.getvalue().count("communication timeout"), 3)
+
+    def test_pagination_budget_includes_failures_on_separate_pages(self):
+        def transport(req, *, timeout):
+            if self.transport.call_count % 2:
+                raise HTTPError(req.full_url, 503, "", {}, None)
+            return self.response(b"[{}]", headers={"Link": '<next>; rel="next"'})
+
+        self.transport.side_effect = transport
+        with self.assertRaisesRegex(m.PreparationError, "retry budget exhausted"):
+            self.api.pages("/releases")
+        self.assertEqual(self.transport.call_count, 23)
+        self.assertTrue(self.transport.call_args.args[0].full_url.endswith("page=12"))
+
+    def test_pagination_shares_elapsed_time_budget_after_first_failure(self):
+        elapsed = 0.0
+        responses = iter([(503, 30), (200, 10), (504, 25), (200, 10), (504, 20)])
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def transport(req, *, timeout):
+            status, duration = next(responses)
+            advance(min(duration, timeout))
+            if status != 200:
+                raise HTTPError(req.full_url, status, "", {}, None)
+            return self.response(b"[{}]", headers={"Link": '<next>; rel="next"'})
+
+        self.sleep.side_effect = advance
+        self.transport.side_effect = transport
+        with (
+            mock.patch.object(m.time, "monotonic", side_effect=lambda: elapsed),
+            self.assertRaisesRegex(m.PreparationError, "retry budget exhausted"),
+        ):
+            self.api.pages("/releases")
+        self.assertEqual(self.transport.call_count, 5)
+        self.assertEqual(elapsed, 93)
+
+    def test_pagination_stops_at_a_full_final_page_without_next_link(self):
+        input_rows = [{"id": number} for number in range(100)]
+        self.transport.return_value = self.response(json.dumps(input_rows).encode())
+        self.assertEqual(self.api.pages("/releases"), input_rows)
+        self.transport.assert_called_once()
+
+    def test_partial_http_response_cannot_be_used_as_an_empty_list(self):
+        self.transport.return_value = self.response(b"[]", status=206)
+        with self.assertRaisesRegex(m.PreparationError, "HTTP 206"):
+            self.api.pages("/issues?state=open")
+        self.transport.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_redirect_retains_credentials_only_for_same_https_origin(self):
+        source = m.request.Request(
+            "https://api.example.test/repos/old/project",
+            headers={"Authorization": "Bearer secret-test-token"},
+        )
+        redirect = m.GitHubRedirect()
+        target = redirect.redirect_request(
+            source, None, 301, "", {}, "https://api.example.test:443/repositories/42"
+        )
+        self.assertEqual(target.get_header("Authorization"), "Bearer secret-test-token")
+        for url in (
+            "http://api.example.test/repositories/42",
+            "https://other.example.test/repositories/42",
+            "https://api.example.test:444/repositories/42",
+        ):
+            with (
+                self.subTest(url=url),
+                self.assertRaisesRegex(m.PreparationError, "changed the HTTPS origin"),
+            ):
+                redirect.redirect_request(source, None, 301, "", {}, url)
+
+
 class FakeGitHub(m.GitHub):
     def __init__(self, remote):
         super().__init__("owner/project")
@@ -1550,7 +1690,7 @@ class NumberMainTest(NumberingRepository):
         )
         api = super(FakeGitHub, self.gh).api
         self.enterContext(mock.patch.object(self.gh, "api", wraps=api))
-        return self.enterContext(mock.patch.object(m.request, "urlopen", transport))
+        return self.enterContext(mock.patch.object(m, "github_open", transport))
 
     def test_commit_association_recovers_from_http_504_and_read_timeout(self):
         source = self.merge_pr(1)
@@ -2587,18 +2727,19 @@ path = Path(os.environ["MOCK_RELEASES"])
 state = json.loads(path.read_text())
 args = sys.argv[1:]
 if Path(sys.argv[0]).name == "python3":
-    assert args[:4] == ["-I", ".github/scripts/release.py", "notes", "--draft-response"]
-    draft = json.loads(Path(args[4]).read_text())
-    assert draft["draft"] and draft["tag_name"] == os.environ["TAG"]
-    print("## What's Changed")
-elif Path(sys.argv[0]).name == "curl":
-    tag = args[-1].rsplit("/", 1)[1]
-    release = next(r for r in state["releases"] if r["tag_name"] == tag)
-    public = not release["draft"]
-    Path(args[args.index("--output") + 1]).write_text(json.dumps(release if public else {}))
-    print("200" if public else "404", end="")
-elif args == ["api", "--paginate", "--slurp", "/repos/owner/extension/releases?per_page=100"]:
-    print(json.dumps([state["releases"]]))
+    if args[:3] == ["-I", ".github/scripts/release.py", "read-api"]:
+        if args[3:] == ["--paginate", "--path", "/releases"]:
+            print(json.dumps(state["releases"]))
+        else:
+            tag = os.environ["TAG"]
+            assert args[3:] == ["--missing", "--path", f"/releases/tags/{tag}"]
+            release = next(r for r in state["releases"] if r["tag_name"] == tag)
+            print(json.dumps(None if release["draft"] else release))
+    else:
+        assert args[:4] == ["-I", ".github/scripts/release.py", "notes", "--draft-response"]
+        draft = json.loads(Path(args[4]).read_text())
+        assert draft["draft"] and draft["tag_name"] == os.environ["TAG"]
+        print("## What's Changed")
 elif args[:3] == ["api", "--method", "PATCH"]:
     release_id = int(args[3].rsplit("/", 1)[1])
     release = next(r for r in state["releases"] if r["id"] == release_id)
@@ -2627,7 +2768,7 @@ elif args[:2] == ["release", "edit"]:
 else:
     raise AssertionError(args)
 '''
-        for name in ("gh", "curl", "python3"):
+        for name in ("gh", "python3"):
             executable = mock_bin / name
             executable.write_text(api_mock)
             executable.chmod(0o755)

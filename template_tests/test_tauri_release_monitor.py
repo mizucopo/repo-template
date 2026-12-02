@@ -178,6 +178,50 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             self.assertIn(f"original-3.1.0-{platform}.zip", issue["body"])
         self.assertIn("https://github.com/owner/renamed/actions/runs/123", issue["body"])
 
+    def test_unreadable_runner_evidence_prevents_rerun(self):
+        self.runner_evidence()
+        with patch.object(
+            self, "pages", side_effect=self.release.PreparationError("Read budget exhausted")
+        ):
+            self.assertFalse(self.release.tauri_retry(self, self.receipt, Mock()))
+        self.assertEqual(self.writes, [])
+
+    def test_invalid_release_list_or_run_cannot_be_treated_as_missing(self):
+        self.runner_evidence()
+        for releases, run in (
+            ([{}], self.run_state),
+            ([], {}),
+            ([], {**self.run_state, "id": 999}),
+        ):
+            with self.subTest(releases=releases, run=run):
+                self.releases = releases
+                self.run_state = run
+                with (
+                    redirect_stderr(io.StringIO()),
+                    self.assertRaises(self.release.PreparationError),
+                ):
+                    self.scan(age=7200)
+                self.assertEqual(self.writes, [])
+
+    def test_unreadable_or_invalid_issue_list_prevents_alert(self):
+        original_pages = self.pages
+        for result in (self.release.PreparationError("Read budget exhausted"), [{}]):
+            with self.subTest(result=result):
+                def pages(path, key=None):
+                    if path.startswith("/issues?"):
+                        if isinstance(result, Exception):
+                            raise result
+                        return result
+                    return original_pages(path, key)
+
+                with (
+                    patch.object(self, "pages", side_effect=pages),
+                    redirect_stderr(io.StringIO()),
+                    self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
+                ):
+                    self.scan()
+                self.assertEqual(self.writes, [])
+
     def test_confirmed_runner_failure_retries_same_run_only_once_and_reports_remaining_failure(self):
         self.runner_evidence()
         self.scan()
