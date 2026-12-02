@@ -327,12 +327,24 @@ def tauri_retry(gh, receipt, recovery_tag):
     return True
 
 
-def tauri_alert(gh, receipt, state, missing, run):
+def tauri_alert(gh, receipt, run, recovery_tag):
     tag, run_id = receipt["tag"], receipt["run"]
+    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
+    issues = gh.pages(f"/issues?state=all&creator={creator}")
+    # Distribution can recover while the Issue lookup is in progress.
+    releases = tauri_releases(gh)
+    state, missing, published = tauri_release_state(receipt, releases)
+    if state == "complete":
+        print(f"Distribution for Tauri release {tag} is complete.")
+        return
+    if not published and tauri_log_recovery(
+        receipt, state, missing, run, recovery_tag(releases)
+    ):
+        return
+
     fingerprint = hashlib.sha256(canonical([tag, state, sorted(missing)])).hexdigest()
     marker = f"<!-- repo-template:tauri-release-alert:{fingerprint} -->"
-    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
-    for issue in gh.pages(f"/issues?state=all&creator={creator}"):
+    for issue in issues:
         if issue.get("pull_request") is not None:
             continue
         author, body = issue["user"], issue["body"]
@@ -428,17 +440,11 @@ def monitor_tauri_release(git, gh, receipt, receipts, main_positions, releases, 
         and tauri_retry(gh, receipt, recovery_tag)
     ):
         return
-    # Re-read after checking for a retry or a concurrent manual recovery.
+    # Recheck the run after checking for a retry or a concurrent manual recovery.
     run = tauri_original_run(gh, receipt)
     if not tauri_release_due(run, age):
         return
-    releases = tauri_releases(gh)
-    state, missing, published = tauri_release_state(receipt, releases)
-    if state == "complete":
-        return
-    if not published and tauri_log_recovery(receipt, state, missing, run, recovery_tag(releases)):
-        return
-    tauri_alert(gh, receipt, state, missing, run)
+    tauri_alert(gh, receipt, run, recovery_tag)
 
 
 def tauri_release_due(run, age):
