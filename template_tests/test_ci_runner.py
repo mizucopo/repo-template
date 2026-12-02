@@ -157,6 +157,7 @@ class TemplateCIRunnerTest(unittest.TestCase):
         self.assertEqual(step["if"], "github.event_name == 'pull_request'")
         cases = (
             ("none", "skipped", "", "", True),
+            ("none", "skipped", "skipped", "skipped", True),
             ("rust", "success", "success", "skipped", True),
             ("tauri", "success", "skipped", "success", True),
             ("both", "success", "success", "success", True),

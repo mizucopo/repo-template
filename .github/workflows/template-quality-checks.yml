@@ -29,16 +29,16 @@ jobs:
           RUST_RESULT: ${{ needs.macos-distribution-smoke.outputs.rust }}
           TAURI_RESULT: ${{ needs.macos-distribution-smoke.outputs.tauri }}
         run: |
+          actual="$MACOS_RESULT:$RUST_RESULT:$TAURI_RESULT"
           case "$SCOPE" in
-            none)  expected=skipped:: ;;
+            none)  expected=skipped; actual="$MACOS_RESULT" ;;
             rust)  expected=success:success:skipped ;;
             tauri) expected=success:skipped:success ;;
             both)  expected=success:success:success ;;
             *)     expected=invalid ;;
           esac
-          actual="$MACOS_RESULT:$RUST_RESULT:$TAURI_RESULT"
           if [[ "$SCOPE_RESULT" != success || "$actual" != "$expected" ]]; then
-            printf '::error::macOS plan=%s (%s), job:Rust:Tauri=%s (expected %s)\n' \
+            printf '::error::macOS plan=%s (%s), result=%s (expected %s)\n' \
               "$SCOPE" "$SCOPE_RESULT" "$actual" "$expected"
             exit 1
           fi
