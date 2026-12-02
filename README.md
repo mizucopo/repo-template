@@ -101,7 +101,9 @@ python3 -m unittest discover -s template_tests -p 'test_*.py'
 
 CI は Copier 9.17.1、固定版のactionlint・Bandit・cargo-auditを使い、生成・更新・実行動作を検証します。scannerの回帰検証には公開fixtureだけを使い、実サービス・実認証情報を使いません。Actions の参照は full commit SHA に固定します。
 
-PR は採番・リリースノート・公開とドラフト復旧・Tauri 配布と監視・Rust/Docker 配布・セキュリティを中心に、Ubuntu 4 ジョブ、それぞれ 2 プロセスで約 310 件の回帰テストを実行します。ジョブの失敗は `template-quality-checks` に反映されます。CodeQL、Rust と Tauri の各 4 ターゲットでの配布物の起動確認、Docker の実ビルドも実行します。
+PR は採番・リリースノート・公開とドラフト復旧・Tauri 配布と監視・Rust/Docker 配布・セキュリティを中心に、Ubuntu 4 ジョブ、それぞれ 2 プロセスで回帰テストを実行します。CodeQL、Rust と Tauri の Linux x64／Windows x64／Windows ARM64 での配布物の起動確認、Docker の実ビルドも実行します。
+
+PR の macOS ARM64 配布確認は、Linux ジョブが検査対象のマージ差分を判定してから実行します。文書だけの差分は macOS を起動せず、Rust または Tauri に限定できる差分は該当する検査を実行します。共通の入力に変更がある場合や差分を判定できない場合は、同じ macOS ジョブで両方を実行します。判定理由は実行サマリーに表示し、`template-quality-checks` は回帰テストまたは必要な macOS 検査が失敗・キャンセル・欠落した場合に失敗します。
 
 `main` への push と Actions の手動実行は、従来の macOS 上で全件を実行します。公開 17 構成の整形検査、Chrome → Tauri 移行の拒否ケース、Homebrew・Docker・各言語の Copier 更新を含みます。PR で実行する主要モジュールと代表ケースは `template_tests/pr_suite.py` に定義します。
 
