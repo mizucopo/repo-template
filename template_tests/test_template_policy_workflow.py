@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
+PR_EVENT = ".github/workflows/repo-template-policy-pr.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
 
 
@@ -55,19 +57,33 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             self.required, "use_repo_template_policy=true",
             "repo_template_policy_ruleset_source=true",
         )
-        self.assertEqual({"pull_request_target"}, set(standard["on"]))
+        signal = yaml.load((self.trusted / PR_EVENT).read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual({"workflow_run"}, set(standard["on"]))
+        self.assertEqual({"pull_request"}, set(signal["on"]))
+        self.assertEqual(
+            ["opened", "reopened", "synchronize", "ready_for_review", "edited"],
+            signal["on"]["pull_request"]["types"],
+        )
+        self.assertEqual({"workflows": [signal["name"]], "types": ["completed"]}, standard["on"]["workflow_run"])
+        self.assertEqual({}, signal["permissions"])
+        self.assertEqual([{"name": "Signal the default-branch policy workflow", "run": "exit 0"}],
+                         signal["jobs"]["signal"]["steps"])
         self.assertEqual({"pull_request", "merge_group"}, set(strict["on"]))
-        self.assertEqual(["repo-template-policy"], list(standard["jobs"]))
+        self.assertFalse((self.required / PR_EVENT).exists())
+        self.assertEqual(["resolve-policy-pr", "repo-template-policy"], list(standard["jobs"]))
         self.assertEqual(["repo-template-policy-required"], list(strict["jobs"]))
         for directory, workflow in ((self.trusted, standard), (self.required, strict)):
             with self.subTest(workflow=directory.name):
+                paths = [str(directory / WORKFLOW)]
+                if directory == self.trusted:
+                    paths.append(str(directory / PR_EVENT))
                 lint = subprocess.run(
-                    ["actionlint", str(directory / WORKFLOW)], cwd=directory,
+                    ["actionlint", *paths], cwd=directory,
                     text=True, capture_output=True, timeout=30,
                 )
                 self.assertEqual(0, lint.returncode, lint.stdout + lint.stderr)
                 self.assertEqual({"contents": "read"}, workflow["permissions"])
-                job = next(iter(workflow["jobs"].values()))
+                job = list(workflow["jobs"].values())[-1]
                 self.assertNotIn("permissions", job)
                 self.assertEqual("ubuntu-latest", job["runs-on"])
                 self.assertFalse(any("secrets." in str(step) for step in job["steps"]))
@@ -81,11 +97,18 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                              if step.get("uses", "").startswith("actions/checkout@")]
                 self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         standard_job = standard["jobs"]["repo-template-policy"]
-        self.assertIn("github.event.repository.default_branch", standard_job["if"])
+        resolver = standard["jobs"]["resolve-policy-pr"]
+        self.assertIn(f"github.event.workflow_run.path == '{PR_EVENT}'", resolver["if"])
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", resolver["if"])
+        self.assertEqual({"pull-requests": "read"}, resolver["permissions"])
+        self.assertEqual("resolve-policy-pr", standard_job["needs"])
+        self.assertEqual("needs.resolve-policy-pr.outputs.number != ''", standard_job["if"])
         self.assertEqual("${{ github.sha }}", standard_job["env"]["POLICY_BASE_SHA"])
+        self.assertEqual("${{ github.event.workflow_run.head_sha }}", standard_job["env"]["POLICY_HEAD_SHA"])
         self.assertEqual("${{ env.POLICY_BASE_SHA }}", standard_job["steps"][1]["with"]["ref"])
         self.assertIn("--head-commit", standard_job["steps"][-1]["run"])
-        self.assertNotIn("cache:", str(standard_job))
+        self.assertNotIn("cache:", str(standard))
+        self.assertNotIn("download-artifact", str(standard))
         self.assertTrue(all("POLICY_READ_TOKEN" not in str(step)
                             for index, step in enumerate(standard_job["steps"]) if index != 2))
         job = strict["jobs"]["repo-template-policy-required"]
@@ -100,6 +123,65 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual("${{ github.sha }}", job["env"]["POLICY_CANDIDATE_SHA"])
         self.assertEqual("${{ env.POLICY_BASE_SHA }}", job["steps"][1]["with"]["ref"])
         self.assertEqual("${{ env.POLICY_CANDIDATE_SHA }}", job["steps"][2]["with"]["ref"])
+
+    def test_resolves_same_repository_and_fork_prs_and_rejects_stale_metadata(self):
+        standard = render(self.trusted)
+        resolve = standard["jobs"]["resolve-policy-pr"]["steps"][0]["run"]
+        stub = self.root / "gh"
+        stub.write_text("#!/bin/bash\n[[ $* == 'api --method GET repos/example/project/pulls --paginate "
+                        "-f state=open -f head=example:topic -F per_page=100' ]] || exit 1\n"
+                        "printf '%s\\n' \"$TEST_GH_RESPONSE\"\nexit \"$TEST_GH_STATUS\"\n")
+        stub.chmod(0o755)
+        head = "a" * 40
+        output = self.root / "outputs"
+        summary = self.root / "summary"
+        env = {
+            **os.environ,
+            "PATH": f"{self.root}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_REPOSITORY": "example/project",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "POLICY_HEAD_OWNER": "example",
+            "POLICY_HEAD_BRANCH": "topic",
+            "POLICY_HEAD_SHA": head,
+            "POLICY_BASE_REPO_ID": "123",
+            "POLICY_BASE_BRANCH": "trunk",
+        }
+
+        def pr(number, repo_id, *, sha=head, base="trunk"):
+            return {"number": number, "state": "open", "head": {"sha": sha, "ref": "topic", "repo": {"id": repo_id}},
+                    "base": {"ref": base, "repo": {"id": 123}}}
+
+        def resolve_pages(repo_id, *pages, status="0"):
+            output.write_text("")
+            summary.write_text("")
+            return subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", resolve], cwd=self.root,
+                env={**env, "POLICY_HEAD_REPO_ID": str(repo_id), "TEST_GH_STATUS": status,
+                     "TEST_GH_RESPONSE": "\n".join(map(json.dumps, pages))},
+                text=True, capture_output=True, timeout=30,
+            )
+
+        same_repo = resolve_pages(123, [pr(17, 123)])
+        self.assertEqual(0, same_repo.returncode, same_repo.stdout + same_repo.stderr)
+        self.assertEqual("number=17\n", output.read_text())
+        fork = resolve_pages(456, [pr(17, 123)], [pr(21, 456, base="release"), pr(22, 456)])
+        self.assertEqual(0, fork.returncode, fork.stdout + fork.stderr)
+        self.assertEqual("number=22\n", output.read_text())
+        self.assertIn(f"https://github.com/example/project/pull/22) at `{head}`", summary.read_text())
+        other_base = resolve_pages(456, [pr(21, 456, base="release")])
+        self.assertEqual(0, other_base.returncode, other_base.stdout + other_base.stderr)
+        self.assertEqual("", output.read_text())
+        stale = resolve_pages(456, [pr(22, 456, sha="b" * 40)])
+        self.assertNotEqual(0, stale.returncode)
+        self.assertIn("No open PR matches", stale.stderr)
+        ambiguous = resolve_pages(456, [pr(22, 456), pr(23, 456)])
+        self.assertNotEqual(0, ambiguous.returncode)
+        self.assertIn("More than one open PR matches", ambiguous.stderr)
+        api_error = resolve_pages(456, [pr(22, 456)], status="1")
+        self.assertNotEqual(0, api_error.returncode)
+        self.assertEqual("", output.read_text())
 
     def test_advisory_fetches_and_validates_exact_merge_without_checkout(self):
         standard = render(self.trusted, "use_repo_template_policy=true")
@@ -151,6 +233,20 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertFalse((self.trusted / "product-note.txt").exists())
         self.assertFalse((self.root / "candidate").exists())
         self.assertIn("no unapproved managed changes", result.stdout)
+
+        git(source, "switch", "-c", "unapproved-topic", head)
+        (source / WORKFLOW).write_text("name: Unapproved policy change\n")
+        unapproved_head = record(source, "Alter managed workflow")
+        git(source, "switch", "-c", "unapproved-merge", base)
+        git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "merge", "--no-ff", "unapproved-topic", "-m", "Simulate unapproved GitHub merge ref")
+        git(source, "update-ref", "refs/pull/17/merge", "HEAD")
+        fetch_unapproved = step_result(steps[2], POLICY_READ_TOKEN="test-only")
+        self.assertEqual(0, fetch_unapproved.returncode, fetch_unapproved.stdout + fetch_unapproved.stderr)
+        rejected = step_result(steps[-1], POLICY_HEAD_SHA=unapproved_head)
+        self.assertNotEqual(0, rejected.returncode)
+        self.assertIn("unapproved local changes", rejected.stderr)
+        self.assertIn(WORKFLOW, rejected.stderr)
 
         wrong_source = step_result(steps[-1], POLICY_HEAD_SHA=base)
         self.assertNotEqual(0, wrong_source.returncode)

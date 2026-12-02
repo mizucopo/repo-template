@@ -1,6 +1,18 @@
 # 共通ポリシーの信頼境界と導入手順
 
-既定で生成する通常版は、`pull_request_target` の `github.sha` が指す既定ブランチのコミットから検査コードを実行します。マージ候補の第1親がそのコミット、第2親がイベントのPRヘッドと一致することを確認します。イベントの `pull_request.base.sha` は既定ブランチが進んだ後も古いことがあるため、ベースの取得には使いません。候補はGitオブジェクトとして読み取るだけです。新規導入PRでは既定ブランチにまだ定義がないため、既定ブランチに入れる前に人が差分をレビューしてください。
+既定で生成する通常版では、`repo-template-policy-pr.yml` が `pull_request` の作成・再オープン・更新・ドラフト解除・編集を受け取り、トークン権限を付けずに通知します。通知の完了を受けて、既定ブランチの `repo-template-policy.yml` が `workflow_run` で検査を実行します。通知元ワークフローの成果物、キャッシュ、実行結果への依存はありません。フォークを含め、GitHub APIで実行元のリポジトリID、ブランチ、ヘッドSHAに一致するオープン中のPRを照合します。
+
+検査は `workflow_run` の `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。候補のマージコミットはチェックアウトせず、Gitオブジェクトとして取り込みます。第1親を既定ブランチのSHA、第2親を通知元のヘッドSHAと照合し、PRの特定や候補の取得・照合に失敗した場合は検査を成功にしません。APIとGitの認証には読み取り権限だけを使います。
+
+実行結果と対象PRへのリンクは、Actions の **Repository Template Policy** の実行概要で確認できます。PRに表示される **Repository Template Policy PR Event** は通知の実行結果です。フォークの実行に承認が必要な場合は、GitHub所定の承認後に検査が始まります。マージ競合がある場合は、競合を解消してPRを更新すると検査が始まります。PRが通知ワークフローを削除したり発火条件を変更したりすると、検査が始まらない場合があります。検査結果が出ていないときは、承認待ち、競合、通知定義の差分を確認してください。
+
+## 通常版の移行と確認
+
+1. レビュー済みの上流リビジョンから Copier で `repo-template-policy.yml` と `repo-template-policy-pr.yml` を更新します。導入PRは、人が生成結果と差分を確認してから既定ブランチに取り込みます。`workflow_run` による検査は、この定義が既定ブランチに入った後に始まります。
+2. 代表リポジトリで、同一リポジトリとフォークからPRを開き、再オープン、更新、ドラフト解除、編集で通知と検査が開始されることを確認します。Actions の検査結果を対象PRのヘッドSHAと照合し、正規の差分は成功し、管理対象ファイルの未承認差分は失敗することを確認します。
+3. 代表リポジトリでの確認後、残りの採用先に同じ Copier 更新を行い、既定ブランチへの反映後に各リポジトリの検査結果を確認します。通常版の移行のために GitHub のイベント許可設定を追加する必要はありません。
+
+## マージ条件
 
 通常版の実行は、候補コミットに結び付く必須ステータスチェックの代わりにはなりません。チェック名や GitHub Actions App の指定だけでマージを強制できるとは扱わず、以下の構成から選びます。
 
@@ -9,7 +21,7 @@
 | 個人所有 | 組織の必須ワークフローは使えません。通常チェックを残し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせます。独立したレビューを必須にできない場合は人の差分確認に依存し、自動強制とは扱いません。 |
 | 対応する組織／Enterprise | GitHub Team または GitHub Enterprise の対応する組織ルールセットで、対象リポジトリ内のチェック名ではなく、保護されたソースのワークフロー定義を必須にできます。利用可能なルールは管理画面で確認します。 |
 
-GitHub の資料: [pull_request_target の安全な利用](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)、[チェック名と必須ワークフローの違い](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules)、[GitHub Team の組織ルールセット](https://github.blog/changelog/2025-06-16-organization-rulesets-now-available-for-github-team-plans/)。
+GitHub の資料は [workflow_run の実行条件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)、[チェック名と必須ワークフローの違い](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules)、[GitHub Team の組織ルールセット](https://github.blog/changelog/2025-06-16-organization-rulesets-now-available-for-github-team-plans/)を参照してください。
 
 ## 個人所有で独立したレビューを必須にする構成例
 
