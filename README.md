@@ -72,7 +72,7 @@ GitHub REST の読み取りは、HTTP 502・503・504 または通信タイム�
 
 PR 品質 CI は read-only・secret なしで、project の品質コマンドを実行します。利用する技術に対応する native job は `quality-checks`、`rust-quality-checks`、`chrome-extension-quality-checks`、`tauri-quality-checks`、`docker-quality-checks`、`docker-project-quality-checks` です。公開する project には `release-classification` も生成します。upstream-revision では分類ラベルの検証をスキップします。
 
-`use_gh_actions_native_pr` は初期値OFFです。既存の Linux 品質ゲートを置き換えず、Rust CLI の native 配布・スモークと Tauri のネイティブ回帰を PR に追加します。Tauri は `tauri_native_pr_distribution=true` で公開側と同じ ZIP の作成・起動検証も行います。対象・hook・移行手順は生成先の **docs/native-pr-checks.md** を参照してください。
+`use_gh_actions_native_pr` は初期値OFFです。既存の Linux 品質ゲートを置き換えず、Rust CLI の native 配布・スモークと Tauri のネイティブ回帰を PR に追加します。Tauri とルートの Rust を併用する構成では、Tauri のワークフローにマトリクスを追加し、ルートの Rust 品質ジョブも維持します。Tauri は `tauri_native_pr_distribution=true` で公開側と同じ ZIP の作成・起動検証も行います。対象・hook・移行手順は生成先の **docs/native-pr-checks.md** を参照してください。
 
 採番には標準 `GITHUB_TOKEN` で公開タグを作れる repository 設定が必要です。main 採番方式では main への push も許可します。GitHub が必要な push を拒否した場合は、workflow が公開を停止します。
 
