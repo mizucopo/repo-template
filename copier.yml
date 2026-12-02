@@ -588,9 +588,7 @@ use_gh_actions_native_pr:
   when: "{{ use_rust or use_tauri }}"
   help: "Rust CLI/Tauri のネイティブ PR 検証を既存の品質ゲートに追加"
   validator: >-
-    {% if use_gh_actions_native_pr and use_rust and use_tauri %}
-    Rust CLI と Tauri を併用する場合、ネイティブ PR 検証は未対応です。use_gh_actions_native_pr=false を指定してください。
-    {% elif use_gh_actions_native_pr and not (use_rust or use_tauri) %}
+    {% if use_gh_actions_native_pr and not (use_rust or use_tauri) %}
     ネイティブ PR 検証には use_rust=true または use_tauri=true が必要です。
     {% endif %}
 
@@ -675,7 +673,7 @@ rust_release_targets:
     - aarch64-apple-darwin
   default:
     - x86_64-unknown-linux-gnu
-  when: "{{ use_rust and (use_gh_actions_release or use_gh_actions_docker_release or use_gh_actions_native_pr) }}"
+  when: "{{ use_rust and (use_gh_actions_release or use_gh_actions_docker_release or (use_gh_actions_native_pr and not use_tauri)) }}"
   help: "Rust の Release / Docker Release・ネイティブ PR 検証で共用する対象"
   validator: >-
     {% if not rust_release_targets %}
@@ -736,12 +734,12 @@ use_native_pr_hook:
 rust_native_pr_packaged_smoke:
   type: str
   default: ""
-  when: "{{ use_rust and use_gh_actions_native_pr }}"
+  when: "{{ use_rust and not use_tauri and use_gh_actions_native_pr }}"
   help: "実versionのRust配布PRに、既存アーカイブを検査するPython製品スモークを追加"
   validator: >-
     {% if rust_native_pr_packaged_smoke %}
-    {% if not use_rust or not use_gh_actions_native_pr or use_native_pr_hook %}
-    配布PRモードはRust native PRで利用し、一般native hookを併用しないでください。
+    {% if not use_rust or use_tauri or not use_gh_actions_native_pr or use_native_pr_hook %}
+    配布PRモードはTauriを使わないRust native PRで利用し、一般native hookを併用しないでください。
     {% elif not rust_native_pr_packaged_smoke | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
     配布PRの検査は tests/ または .github/scripts/ 以下の Python スクリプトを指定してください。
     {% endif %}

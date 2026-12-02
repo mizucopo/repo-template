@@ -166,6 +166,38 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(pr)
         self.lint(release)
 
+    def test_root_rust_and_tauri_share_one_native_distribution_matrix(self):
+        root = self.copy(
+            "use_rust=true", "use_tauri=true", "use_gh_actions_native_pr=true",
+            "use_gh_actions_tauri_build=true", "tauri_native_pr_distribution=true",
+            'tauri_native_pr_targets=["x86_64-unknown-linux-gnu"]',
+            'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
+            "rust_quality_ffmpeg=true", "rust_quality_unittest=true",
+            "use_native_pr_hook=true", "tauri_release_native_hook=true",
+        )
+        rust = self.workflow(root, "rust")
+        tauri = self.workflow(root, "tauri")
+        rust_jobs = yaml.safe_load(rust.read_text())["jobs"]
+        self.assertEqual(set(rust_jobs), {"rust-quality-checks"})
+        for command in ("cargo test --all-targets --all-features", "ffmpeg",
+                        "python3 -m unittest discover -s tests"):
+            self.assertIn(command, rust.read_text())
+        tauri_jobs = yaml.safe_load(tauri.read_text())["jobs"]
+        self.assertEqual(set(tauri_jobs), {"tauri-quality-checks", "native-pr-checks"})
+        native = tauri_jobs["native-pr-checks"]
+        self.assertEqual(native["strategy"]["matrix"]["include"], [{
+            "target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-22.04", "platform": "linux-x86_64",
+        }])
+        steps = {step["name"]: step for step in native["steps"]}
+        self.assertIn("Smoke test Linux distribution ZIP", steps)
+        hook = steps["Run project native verification"]
+        self.assertEqual(hook["timeout-minutes"], 20)
+        self.assertNotIn("env", hook)
+        self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
+        self.assertNotIn("rust_release_targets", yaml.safe_load((root / ".copier-answers.yml").read_text()))
+        self.lint(rust)
+        self.lint(tauri)
+
     def test_hook_nonzero_is_not_masked(self):
         root = self.copy(
             "use_rust=true",

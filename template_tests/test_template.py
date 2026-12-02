@@ -4044,7 +4044,6 @@ except m.PreparationError as exc:
             ("use_gh_actions_release",),
             ("use_gh_actions_docker_release", "use_docker=true"),
             ("use_gh_actions_docker_project_pipeline", "use_docker=true"),
-            ("use_gh_actions_native_pr",),
             ("use_gh_actions_cargo_audit",),
         )
         for option, *arguments in options:
