@@ -107,6 +107,21 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
         self.lint(path)
 
+    def test_tauri_quality_workflow_ends_with_one_newline(self):
+        for native_pr in (False, True):
+            with self.subTest(native_pr=native_pr):
+                answers = ["use_tauri=true"]
+                last_line = b"        run: npm run check"
+                if native_pr:
+                    answers.extend((
+                        "use_gh_actions_native_pr=true", "use_native_pr_hook=true",
+                        'tauri_native_pr_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
+                    ))
+                    last_line = b"        run: bash scripts/native-pr-hook.sh after"
+                path = self.workflow(self.copy(*answers), "tauri")
+                self.assertTrue(path.read_bytes().endswith(last_line + b"\n"))
+                self.lint(path)
+
     def test_tauri_pr_and_release_share_linux_packaging_and_project_checks(self):
         targets = json.dumps(list(TARGETS))
         root = self.copy(
