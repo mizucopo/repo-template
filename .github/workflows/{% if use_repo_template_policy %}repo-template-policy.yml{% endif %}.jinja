@@ -65,8 +65,7 @@ jobs:
             exit 1
           fi
 
-{% endif %}
-  repo-template-policy{% if ruleset %}-required{% endif %}:
+{% endif %}  repo-template-policy{% if ruleset %}-required{% endif %}:
 {% if ruleset %}    # Allow cross-repository ruleset use without disabling Actions on the source.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
 {% else %}    needs: resolve-policy-pr
@@ -154,4 +153,4 @@ jobs:
           python -I trusted-base/.github/scripts/check-template-policy.py \
 {% if ruleset %}            --base trusted-base --head candidate --template canonical-template
 {% else %}            --base trusted-base --head trusted-base --head-commit "$candidate" --template canonical-template
-{% endif %}
+{% endif -%}
