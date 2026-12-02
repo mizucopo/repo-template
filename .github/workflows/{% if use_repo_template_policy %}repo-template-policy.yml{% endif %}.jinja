@@ -3,26 +3,83 @@
 on:
 {% if ruleset %}  pull_request:
   merge_group:
-{% else %}  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+{% else %}  workflow_run:
+    workflows: [Repository Template Policy PR Event]
+    types: [completed]
 {% endif %}
 permissions:
   contents: read
 
 jobs:
+{% if not ruleset %}  resolve-policy-pr:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/repo-template-policy-pr.yml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      number: {% raw %}${{ steps.resolve.outputs.number }}{% endraw %}
+    steps:
+      - name: Resolve the open PR from GitHub metadata
+        id: resolve
+        shell: bash
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          POLICY_HEAD_SHA: {% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}
+          POLICY_HEAD_BRANCH: {% raw %}${{ github.event.workflow_run.head_branch }}{% endraw %}
+          POLICY_HEAD_OWNER: {% raw %}${{ github.event.workflow_run.head_repository.owner.login }}{% endraw %}
+          POLICY_HEAD_REPO_ID: {% raw %}${{ github.event.workflow_run.head_repository.id }}{% endraw %}
+          POLICY_BASE_REPO_ID: {% raw %}${{ github.repository_id }}{% endraw %}
+          POLICY_BASE_BRANCH: {% raw %}${{ github.ref_name }}{% endraw %}
+        run: |
+          if ! [[ "$POLICY_HEAD_SHA" =~ ^[0-9a-f]{40}$ &&
+                  "$POLICY_HEAD_REPO_ID" =~ ^[1-9][0-9]*$ &&
+                  "$POLICY_BASE_REPO_ID" =~ ^[1-9][0-9]*$ &&
+                  -n "$POLICY_HEAD_OWNER" && -n "$POLICY_HEAD_BRANCH" && -n "$POLICY_BASE_BRANCH" ]]; then
+            echo "::error::GitHub did not provide valid PR workflow metadata."
+            exit 1
+          fi
+          # GitHub can omit workflow_run.pull_requests for forks. Ignore the
+          # signal's conclusion and artifacts and match the open PR by identity.
+          number=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" --paginate \
+            -f state=open -f "head=$POLICY_HEAD_OWNER:$POLICY_HEAD_BRANCH" -F per_page=100 |
+            jq -ers --arg sha "$POLICY_HEAD_SHA" --arg head "$POLICY_HEAD_BRANCH" \
+              --arg head_id "$POLICY_HEAD_REPO_ID" --arg base_id "$POLICY_BASE_REPO_ID" \
+              --arg base "$POLICY_BASE_BRANCH" '
+                [.[][] | select(.state == "open" and .head.sha == $sha and .head.ref == $head
+                    and (.head.repo.id | tostring) == $head_id and (.base.repo.id | tostring) == $base_id)]
+                | if length == 0 then error("No open PR matches this workflow run head.")
+                  else map(select(.base.ref == $base)) end
+                | if length == 0 then 0 elif length == 1 then .[0].number
+                  else error("More than one open PR matches this workflow run head.") end')
+          if [[ "$number" == 0 ]]; then
+            echo "The matching PR targets a branch other than the default branch."
+          elif [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
+            printf "PR [#%s](%s/%s/pull/%s) at \`%s\`\n" \
+              "$number" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$number" "$POLICY_HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::GitHub did not provide a valid PR number."
+            exit 1
+          fi
+
+{% endif %}
   repo-template-policy{% if ruleset %}-required{% endif %}:
 {% if ruleset %}    # Allow cross-repository ruleset use without disabling Actions on the source.
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-{% else %}    if: github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == github.event.repository.default_branch
+{% else %}    needs: resolve-policy-pr
+    if: needs.resolve-policy-pr.outputs.number != ''
 {% endif %}    runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
 {% if ruleset %}      POLICY_BASE_SHA: {% raw %}${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}{% endraw %}
       POLICY_CANDIDATE_SHA: {% raw %}${{ github.sha }}{% endraw %}
-{% else %}      # pull_request_target runs from the default branch; pull_request.base.sha can be stale.
+{% else %}      # workflow_run supplies the default branch SHA, independent of the PR.
       POLICY_BASE_SHA: {% raw %}${{ github.sha }}{% endraw %}
-      POLICY_HEAD_SHA: {% raw %}${{ github.event.pull_request.head.sha }}{% endraw %}
-      POLICY_PR_NUMBER: {% raw %}${{ github.event.pull_request.number }}{% endraw %}
+      POLICY_HEAD_SHA: {% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}
+      POLICY_PR_NUMBER: {% raw %}${{ needs.resolve-policy-pr.outputs.number }}{% endraw %}
 {% endif %}    steps:
 {% if ruleset %}      - name: Require immutable event revisions
         shell: bash
@@ -31,7 +88,7 @@ jobs:
             echo "::error::GitHub did not provide both exact policy input commits."
             exit 1
           fi
-{% else %}      - name: Require immutable PR event inputs
+{% else %}      - name: Require immutable PR inputs
         shell: bash
         run: |
           if ! [[ "$POLICY_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$POLICY_HEAD_SHA" =~ ^[0-9a-f]{40}$ &&
