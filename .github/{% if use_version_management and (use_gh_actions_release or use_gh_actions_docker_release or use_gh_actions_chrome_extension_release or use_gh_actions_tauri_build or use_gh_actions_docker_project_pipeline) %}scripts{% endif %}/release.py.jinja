@@ -9,15 +9,19 @@ import os
 import platform
 import re
 import shutil
+import signal
 
 # Release commands use argument lists, never a shell.
 import subprocess  # nosec B404
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tomllib
 import zipfile
+from contextlib import contextmanager, nullcontext
+from http.client import HTTPException
 from pathlib import Path
 from urllib import error, parse, request
 
@@ -605,92 +609,24 @@ def update_versions(git, tree, policy, version, revision):
     return git.patch_tree(tree, changes)
 
 
-class GitHubTemporaryError(PreparationError):
-    """A gateway failure or network timeout."""
+{% include '_github_api.py.jinja' %}
 
+class GitHub(GitHubAPI):
+    API_VERSION = "2026-03-10"
 
-class GitHub:
     ASSOCIATION_BATCH_SIZE = 50
     ASSOCIATION_SMALL_BATCH_SIZE = 10
     ASSOCIATION_PAGE_SIZE = 100
     ASSOCIATION_SMALL_PAGE_SIZE = 25
-    ASSOCIATION_FAILURE_LIMIT = 12
+    ASSOCIATION_FAILURE_LIMIT = GITHUB_READ_FAILURE_LIMIT
     ASSOCIATION_RECOVERY_LIMIT = 100
 
     def __init__(self, repository=None):
-        self.repository = repository or os.environ["GITHUB_REPOSITORY"]
-        self.root = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+        super().__init__(repository)
         self.association_batch_size = self.ASSOCIATION_BATCH_SIZE
         self.association_page_size = self.ASSOCIATION_PAGE_SIZE
         self.association_failures = 0
         self.association_recovery_requests = 0
-
-    def api(self, path, method="GET", payload=None, missing=False, raw=False):
-        url = (
-            os.environ.get("GITHUB_GRAPHQL_URL", self.root + path)
-            if path == "/graphql"
-            else self.root + path
-        )
-        endpoint = parse.urlsplit(url)
-        require(
-            endpoint.scheme == "https"
-            and bool(endpoint.hostname)
-            and endpoint.username is None
-            and endpoint.password is None,
-            "GitHub API endpoint must be an HTTPS URL without credentials",
-        )
-        headers = {
-            "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2026-03-10",
-            "Content-Type": "application/json",
-        }
-        data = canonical(payload) if payload is not None else None
-        req = request.Request(url, headers=headers, data=data, method=method)
-        try:
-            # The configured GitHub API URL is validated as HTTPS above.
-            with request.urlopen(req, timeout=30) as response:  # nosec B310
-                body = response.read()
-        except error.HTTPError as exc:
-            exc.close()
-            if missing and exc.code == 404:
-                return None
-            if exc.code in {502, 503, 504}:
-                raise GitHubTemporaryError(
-                    f"GitHub API {method} {path}: HTTP {exc.code}"
-                ) from None
-            raise PreparationError(
-                f"GitHub API {method} {path}: HTTP {exc.code}; "
-                "check token and permissions"
-            ) from None
-        except error.URLError as exc:
-            if isinstance(exc.reason, TimeoutError):
-                raise GitHubTemporaryError("GitHub API communication timeout") from None
-            raise PreparationError(
-                f"GitHub API unavailable: {type(exc.reason).__name__}"
-            ) from None
-        except TimeoutError:
-            raise GitHubTemporaryError("GitHub API communication timeout") from None
-        if raw:
-            return body.decode()
-        if not body:
-            return None
-        return json.loads(body)
-
-    def repo(self, path="", **kwargs):
-        return self.api(f"/repos/{self.repository}{path}", **kwargs)
-
-    def pages(self, path, key=None):
-        result = []
-        for page in range(1, 1001):
-            value = self.repo(
-                f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}"
-            )
-            rows = value[key] if key else value
-            result.extend(rows)
-            if len(rows) < 100:
-                return result
-        raise PreparationError("GitHub pagination exceeded 1000 pages")
 
     def commit_prs(self, commits):
         for _, candidates in self.commit_associations(commits):
@@ -750,25 +686,23 @@ class GitHub:
         recovering = False
         while start < len(remaining):
             chunk = dict(remaining[start : start + self.association_batch_size])
+            operation = (
+                f"GitHub commit association lookup ({len(chunk)} commits, "
+                f"page size {self.association_page_size})"
+            )
             try:
                 repository = self._association_repository(chunk)
             except GitHubTemporaryError as exc:
                 recovering = True
                 self.association_failures += 1
-                print(
-                    f"{exc} during commit association lookup "
-                    f"(attempt {attempt}/3, {len(chunk)} commits, "
-                    f"page size {self.association_page_size})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                github_read_failure(operation, exc, attempt)
                 # The limit covers all batches, pages and recalculations.
                 if self.association_failures >= self.ASSOCIATION_FAILURE_LIMIT:
                     raise PreparationError(
                         "GitHub commit association retry budget exhausted "
                         f"after {self.association_failures} temporary failures"
                     ) from None
-                if attempt < 3:
+                if attempt < GITHUB_READ_ATTEMPTS:
                     time.sleep(attempt)
                     attempt += 1
                     continue
@@ -795,13 +729,7 @@ class GitHub:
                 attempt = 1
                 continue
             if recovering:
-                print(
-                    f"GitHub commit association API responded on attempt {attempt}/3 "
-                    f"for {len(chunk)} commits "
-                    f"(page size {self.association_page_size})",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                github_read_recovered(operation, attempt)
             for alias, (sha, cursor) in chunk.items():
                 yield alias, sha, cursor, repository.get(alias)
             start += len(chunk)
@@ -2346,6 +2274,7 @@ def latest(git, gh, commit):
             "rust-build",
             "create",
             "notes",
+            "read-api",
 {% if use_tauri and use_gh_actions_tauri_build %}            "tauri-monitor",
 {% endif %}        ],
     )
@@ -2353,7 +2282,22 @@ def latest(git, gh, commit):
     parser.add_argument("--image-tag")
     parser.add_argument("--verify-target-sha", action="store_true")
     parser.add_argument("--draft-response", type=Path)
+    parser.add_argument("--path")
+    read_mode = parser.add_mutually_exclusive_group()
+    read_mode.add_argument("--paginate", action="store_true")
+    read_mode.add_argument("--missing", action="store_true")
     args = parser.parse_args()
+    if args.action == "read-api":
+        if args.path is None:
+            parser.error("read-api requires --path")
+        print(
+            json.dumps(
+                GitHubAPI().read_json(
+                    args.path, paginate=args.paginate, missing=args.missing
+                )
+            )
+        )
+        return
     git = Git(args.root)
     if args.action == "checkout-numbered":
         require(

@@ -8,6 +8,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from unittest import mock
+from urllib import request
 from urllib import error
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -547,8 +548,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                 "GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
                 "DOCKERHUB_USERNAME": "publisher", "DOCKERHUB_TOKEN": "secret",
             }, clear=True),
-            mock.patch.object(self.pipeline.request, "urlopen", side_effect=remote),
-            mock.patch.object(self.pipeline.request, "build_opener") as opener,
+            mock.patch.object(request, "urlopen", side_effect=remote),
+            mock.patch.object(request, "build_opener") as opener,
             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
             mock.patch.object(self.pipeline, "github_release_exists", return_value=False),
             mock.patch.object(self.pipeline, "docker_login") as login,

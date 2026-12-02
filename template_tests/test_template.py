@@ -2539,23 +2539,18 @@ except m.PreparationError as exc:
 
                 fake_bin = destination.parent / "bin"
                 fake_bin.mkdir()
-                fake_curl = fake_bin / "curl"
-                fake_curl.write_text(
-                    "#!/bin/sh\n"
-                    "output=\n"
-                    "while [ \"$#\" -gt 0 ]; do\n"
-                    "  case \"$1\" in\n"
-                    "    --output) shift; output=$1 ;;\n"
-                    "  esac\n"
-                    "  shift\n"
-                    "done\n"
-                    "if [ -n \"$output\" ]; then\n"
-                    "  printf '{\"assets\":[{\"name\":\"%s\"}]}' \"${FAKE_ASSET_NAME:-other.zip}\" > \"$output\"\n"
-                    "fi\n"
-                    "printf '%s' \"${FAKE_HTTP_STATUS:-404}\"\n"
-                    "exit \"${FAKE_CURL_EXIT:-0}\"\n"
+                python = fake_bin / "python3"
+                python.write_text(
+                    '#!/bin/bash\n'
+                    '[[ "$1 $2 $3" == "-I .github/scripts/release.py read-api" ]] || exit 1\n'
+                    'case "$FAKE_HTTP_STATUS" in\n'
+                    '  404) echo null ;;\n'
+                    "  200) printf '{\"id\":1,\"draft\":false,\"tag_name\":\"%s\",\"assets\":[{\"name\":\"%s\"}]}\\n' "
+                    '"$TAG" "${FAKE_ASSET_NAME:-other.zip}" ;;\n'
+                    '  *) echo "HTTP $FAKE_HTTP_STATUS" >&2; exit 1 ;;\n'
+                    'esac\n'
                 )
-                fake_curl.chmod(0o755)
+                python.chmod(0o755)
                 state_script = self.workflow_step_script(
                     destination,
                     workflow_name,
@@ -3255,30 +3250,31 @@ except m.PreparationError as exc:
 
         mock_bin = project.parent / "mock-bin"
         mock_bin.mkdir()
-        curl = mock_bin / "curl"
-        curl.write_text(
-            '#!/bin/sh\noutput=\nwhile [ "$#" -gt 0 ]; do\n'
-            '  if [ "$1" = "--output" ]; then shift; output=$1; fi\n'
-            '  url=$1\n'
-            '  shift\ndone\nprintf "%s" "$FAKE_RELEASE_JSON" > "$output"\n'
-            'printf "%s" "$url" > "$FAKE_REQUEST_PATH"\n'
-            'printf "%s" "$FAKE_HTTP_STATUS"\n'
-            'exit "${FAKE_CURL_EXIT:-0}"\n'
+        python = mock_bin / "python3"
+        python.write_text(
+            '#!/bin/bash\n'
+            '[[ "$1 $2 $3" == "-I .github/scripts/release.py read-api" ]] || exit 1\n'
+            'if [[ "$4" == "--missing" ]]; then\n'
+            '  printf "%s/repos/%s%s" "$GITHUB_API_URL" "$GITHUB_REPOSITORY" "$6" > "$FAKE_REQUEST_PATH"\n'
+            '  [[ "$FAKE_TRANSPORT_FAILURE" == "false" ]] || exit 1\n'
+            '  case "$FAKE_HTTP_STATUS" in\n'
+            '    404) echo null ;;\n'
+            '    200) printf "%s" "$FAKE_RELEASE_JSON" ;;\n'
+            '    *) exit 1 ;;\n'
+            '  esac\n'
+            'elif [[ "$4 $5 $6" == "--paginate --path /releases" ]]; then\n'
+            '  if [[ "$FAKE_HTTP_STATUS" == "404" ]]; then\n'
+            '    echo "[]"\n'
+            '  else\n'
+            '    printf "[%s]" "$FAKE_RELEASE_JSON"\n'
+            '  fi\n'
+            'else exit 1\n'
+            'fi\n'
         )
-        curl.chmod(0o755)
+        python.chmod(0o755)
         state_script = self.workflow_step_script(
             project, "tauri-build.yml", "Inspect release state"
         )
-        gh = mock_bin / "gh"
-        gh.write_text(
-            '#!/bin/sh\n'
-            'if [ "$FAKE_HTTP_STATUS" = "404" ]; then\n'
-            '  printf "[[]]"\n'
-            'else\n'
-            '  printf \'[[%s]]\' "$FAKE_RELEASE_JSON"\n'
-            'fi\n'
-        )
-        gh.chmod(0o755)
         metadata_script = self.workflow_step_script(
             project, "tauri-build.yml", "Prepare release asset names"
         )
@@ -3350,7 +3346,7 @@ except m.PreparationError as exc:
                         ],
                     }) if name != "invalid-response" else "not-json",
                     "FAKE_HTTP_STATUS": http_status,
-                    "FAKE_CURL_EXIT": "7" if name == "transport-failure" else "0",
+                    "FAKE_TRANSPORT_FAILURE": str(name == "transport-failure").lower(),
                     "FAKE_REQUEST_PATH": str(request_path),
                     "GITHUB_API_URL": "https://api.github.example",
                     "GITHUB_REPOSITORY": f"owner/{current_name}",

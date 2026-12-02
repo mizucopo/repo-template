@@ -275,7 +275,8 @@ jobs:
               --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
               --arg names "$RELEASE_ASSET_NAMES" \
               '.id == $id and .tag_name == $tag and .draft == $draft and
-               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               ($draft or .prerelease == $prerelease) and
+               (.assets | type == "array" and all(.[]; (.name | type == "string" and length > 0))) and
                (.assets as $assets | all($names | split("|")[];
                  . as $name | any($assets[];
                    .name == $name and .state == "uploaded" and
@@ -298,7 +299,13 @@ jobs:
               echo "::error::Git tag $TAG must exist before creating a GitHub Release."
               exit 1
             fi
-            gh api --silent "/repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+            tag_oid="$(git rev-parse --verify "refs/tags/$TAG")"
+            if ! github_release_read --path "/git/ref/tags/$TAG" |
+              jq -e --arg ref "refs/tags/$TAG" --arg sha "$tag_oid" \
+                '.ref == $ref and .object.sha == $sha' > /dev/null; then
+              echo "::error::Could not confirm the remote Git tag $TAG."
+              exit 1
+            fi
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
@@ -346,7 +353,7 @@ jobs:
             fi
           done
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
 {% if excluded_platforms %}          reject_unselected_distribution_assets
 {% endif %}          if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
@@ -360,7 +367,7 @@ jobs:
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
 
-          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           if ! verify_release_assets false; then
             echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
             exit 1
