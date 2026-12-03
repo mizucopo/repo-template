@@ -1,0 +1,13 @@
+name: Scheduled Repository Template Policy
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check-open-prs:
+    uses: ./.github/workflows/repo-template-policy.yml

@@ -4114,7 +4114,7 @@ except m.PreparationError as exc:
             self.assertEqual(pin, registry.get("/".join(reference.split("/")[:2])), action_line)
 
     def test_generated_workflows_pin_current_github_actions(self) -> None:
-        policy_signal = "repo-template-policy-pr.yml"
+        workflows_without_external_actions = {"repo-template-policy-pr.yml", "repo-template-policy-scheduled.yml"}
         configurations = {
             "python_release": (
                 (
@@ -4185,7 +4185,7 @@ except m.PreparationError as exc:
                 self.assertEqual(result.returncode, 0, result.stdout)
 
                 workflow_directory = destination / ".github/workflows"
-                expected_workflows = expected_workflows | {"repo-template-policy.yml", policy_signal}
+                expected_workflows = expected_workflows | workflows_without_external_actions | {"repo-template-policy.yml"}
                 if any("release" in workflow or "tauri-build" in workflow for workflow in expected_workflows):
                     expected_workflows = expected_workflows | {"release-classification.yml"}
                 self.assertEqual(
@@ -4197,7 +4197,7 @@ except m.PreparationError as exc:
                 self.assertTrue((destination / ".github/scripts/install-actionlint.sh").is_file())
                 for workflow_name in expected_workflows:
                     workflow = workflow_directory / workflow_name
-                    if workflow_name != policy_signal:
+                    if workflow_name not in workflows_without_external_actions:
                         self.assert_workflow_matches_action_pin_registry(workflow, registry)
                     checked = subprocess.run(
                         ["actionlint", "-shellcheck=", str(workflow)],
