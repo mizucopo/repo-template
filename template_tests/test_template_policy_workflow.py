@@ -12,6 +12,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
 PR_EVENT = ".github/workflows/repo-template-policy-pr.yml"
+SCHEDULED = ".github/workflows/repo-template-policy-scheduled.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
 
 
@@ -58,7 +59,8 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "repo_template_policy_ruleset_source=true",
         )
         signal = yaml.load((self.trusted / PR_EVENT).read_text(), Loader=yaml.BaseLoader)
-        self.assertEqual({"workflow_run"}, set(standard["on"]))
+        scheduled = yaml.load((self.trusted / SCHEDULED).read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual({"workflow_run", "workflow_dispatch", "workflow_call"}, set(standard["on"]))
         self.assertEqual({"pull_request"}, set(signal["on"]))
         self.assertEqual(
             ["opened", "reopened", "synchronize", "ready_for_review", "edited"],
@@ -68,15 +70,19 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual({}, signal["permissions"])
         self.assertEqual([{"name": "Signal the default-branch policy workflow", "run": "exit 0"}],
                          signal["jobs"]["signal"]["steps"])
+        self.assertEqual({"schedule": [{"cron": "17 * * * *"}]}, scheduled["on"])
+        self.assertEqual({"contents": "read", "pull-requests": "read"}, scheduled["permissions"])
+        self.assertEqual({"check-open-prs": {"uses": f"./{WORKFLOW}"}}, scheduled["jobs"])
         self.assertEqual({"pull_request", "merge_group"}, set(strict["on"]))
         self.assertFalse((self.required / PR_EVENT).exists())
-        self.assertEqual(["resolve-policy-pr", "repo-template-policy"], list(standard["jobs"]))
+        self.assertFalse((self.required / SCHEDULED).exists())
+        self.assertEqual(["resolve-policy-prs", "repo-template-policy"], list(standard["jobs"]))
         self.assertEqual(["repo-template-policy-required"], list(strict["jobs"]))
         for directory, workflow in ((self.trusted, standard), (self.required, strict)):
             with self.subTest(workflow=directory.name):
                 paths = [str(directory / WORKFLOW)]
                 if directory == self.trusted:
-                    paths.append(str(directory / PR_EVENT))
+                    paths.extend(str(directory / path) for path in (PR_EVENT, SCHEDULED))
                 lint = subprocess.run(
                     ["actionlint", *paths], cwd=directory,
                     text=True, capture_output=True, timeout=30,
@@ -97,20 +103,22 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                              if step.get("uses", "").startswith("actions/checkout@")]
                 self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         standard_job = standard["jobs"]["repo-template-policy"]
-        resolver = standard["jobs"]["resolve-policy-pr"]
+        resolver = standard["jobs"]["resolve-policy-prs"]
         self.assertIn(f"github.event.workflow_run.path == '{PR_EVENT}'", resolver["if"])
         self.assertIn("github.event.workflow_run.event == 'pull_request'", resolver["if"])
+        self.assertIn("github.event_name == 'schedule'", resolver["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", resolver["if"])
         self.assertEqual({"pull-requests": "read"}, resolver["permissions"])
-        self.assertEqual("resolve-policy-pr", standard_job["needs"])
-        self.assertEqual("needs.resolve-policy-pr.outputs.number != ''", standard_job["if"])
+        self.assertEqual("resolve-policy-prs", standard_job["needs"])
+        self.assertEqual("needs.resolve-policy-prs.outputs.prs != ''", standard_job["if"])
         self.assertEqual("${{ github.sha }}", standard_job["env"]["POLICY_BASE_SHA"])
-        self.assertEqual("${{ github.event.workflow_run.head_sha }}", standard_job["env"]["POLICY_HEAD_SHA"])
+        self.assertEqual("${{ needs.resolve-policy-prs.outputs.prs }}", standard_job["env"]["POLICY_PRS"])
         self.assertEqual("${{ env.POLICY_BASE_SHA }}", standard_job["steps"][1]["with"]["ref"])
         self.assertIn("--head-commit", standard_job["steps"][-1]["run"])
+        self.assertIn("unset POLICY_READ_TOKEN", standard_job["steps"][-1]["run"])
         self.assertNotIn("cache:", str(standard))
         self.assertNotIn("download-artifact", str(standard))
-        self.assertTrue(all("POLICY_READ_TOKEN" not in str(step)
-                            for index, step in enumerate(standard_job["steps"]) if index != 2))
+        self.assertTrue(all("POLICY_READ_TOKEN" not in str(step) for step in standard_job["steps"][:-1]))
         job = strict["jobs"]["repo-template-policy-required"]
         self.assertEqual(
             "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
@@ -124,12 +132,12 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual("${{ env.POLICY_BASE_SHA }}", job["steps"][1]["with"]["ref"])
         self.assertEqual("${{ env.POLICY_CANDIDATE_SHA }}", job["steps"][2]["with"]["ref"])
 
-    def test_resolves_same_repository_and_fork_prs_and_rejects_stale_metadata(self):
+    def test_resolves_prs_from_signals_and_independent_events(self):
         standard = render(self.trusted)
-        resolve = standard["jobs"]["resolve-policy-pr"]["steps"][0]["run"]
+        resolve = standard["jobs"]["resolve-policy-prs"]["steps"][0]["run"]
         stub = self.root / "gh"
-        stub.write_text("#!/bin/bash\n[[ $* == 'api --method GET repos/example/project/pulls --paginate "
-                        "-f state=open -f head=example:topic -F per_page=100' ]] || exit 1\n"
+        stub.write_text("#!/bin/bash\n[[ $* == \"api --method GET repos/example/project/pulls --paginate "
+                        "-f state=open -f $TEST_GH_FILTER -F per_page=100\" ]] || exit 1\n"
                         "printf '%s\\n' \"$TEST_GH_RESPONSE\"\nexit \"$TEST_GH_STATUS\"\n")
         stub.chmod(0o755)
         head = "a" * 40
@@ -141,10 +149,6 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GITHUB_STEP_SUMMARY": str(summary),
             "GITHUB_REPOSITORY": "example/project",
-            "GITHUB_SERVER_URL": "https://github.com",
-            "POLICY_HEAD_OWNER": "example",
-            "POLICY_HEAD_BRANCH": "topic",
-            "POLICY_HEAD_SHA": head,
             "POLICY_BASE_REPO_ID": "123",
             "POLICY_BASE_BRANCH": "trunk",
         }
@@ -153,23 +157,30 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             return {"number": number, "state": "open", "head": {"sha": sha, "ref": "topic", "repo": {"id": repo_id}},
                     "base": {"ref": base, "repo": {"id": 123}}}
 
-        def resolve_pages(repo_id, *pages, status="0"):
+        def resolve_pages(repo_id, *pages, status="0", event="workflow_run", ref="refs/heads/trunk"):
             output.write_text("")
             summary.write_text("")
+            signal = event == "workflow_run"
             return subprocess.run(
                 ["bash", "-eo", "pipefail", "-c", resolve], cwd=self.root,
-                env={**env, "POLICY_HEAD_REPO_ID": str(repo_id), "TEST_GH_STATUS": status,
+                env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,
+                     "POLICY_HEAD_OWNER": "example" if signal else "",
+                     "POLICY_HEAD_BRANCH": "topic" if signal else "",
+                     "POLICY_HEAD_SHA": head if signal else "",
+                     "POLICY_HEAD_REPO_ID": str(repo_id) if signal else "",
+                     "POLICY_DEFAULT_BRANCH": "" if event == "schedule" else "trunk",
+                     "TEST_GH_FILTER": "head=example:topic" if signal else "base=trunk",
+                     "TEST_GH_STATUS": status,
                      "TEST_GH_RESPONSE": "\n".join(map(json.dumps, pages))},
                 text=True, capture_output=True, timeout=30,
             )
 
         same_repo = resolve_pages(123, [pr(17, 123)])
         self.assertEqual(0, same_repo.returncode, same_repo.stdout + same_repo.stderr)
-        self.assertEqual("number=17\n", output.read_text())
+        self.assertEqual(f'prs=[{{"number":17,"head":"{head}"}}]\n', output.read_text())
         fork = resolve_pages(456, [pr(17, 123)], [pr(21, 456, base="release"), pr(22, 456)])
         self.assertEqual(0, fork.returncode, fork.stdout + fork.stderr)
-        self.assertEqual("number=22\n", output.read_text())
-        self.assertIn(f"https://github.com/example/project/pull/22) at `{head}`", summary.read_text())
+        self.assertEqual(f'prs=[{{"number":22,"head":"{head}"}}]\n', output.read_text())
         other_base = resolve_pages(456, [pr(21, 456, base="release")])
         self.assertEqual(0, other_base.returncode, other_base.stdout + other_base.stderr)
         self.assertEqual("", output.read_text())
@@ -181,6 +192,29 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertIn("More than one open PR matches", ambiguous.stderr)
         api_error = resolve_pages(456, [pr(22, 456)], status="1")
         self.assertNotEqual(0, api_error.returncode)
+        self.assertEqual("", output.read_text())
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                second_head = "b" * 40
+                result = resolve_pages(None, [pr(17, 123)], [pr(22, 456, sha=second_head)], event=event)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(
+                    [{"number": 17, "head": head}, {"number": 22, "head": second_head}],
+                    json.loads(output.read_text().removeprefix("prs=")),
+                )
+        empty = resolve_pages(None, [], event="schedule")
+        self.assertEqual(0, empty.returncode, empty.stdout + empty.stderr)
+        self.assertEqual("", output.read_text())
+        self.assertIn("No open PRs to inspect", summary.read_text())
+        missing_list = resolve_pages(None, event="schedule")
+        self.assertNotEqual(0, missing_list.returncode)
+        self.assertIn("Missing or invalid PR list", missing_list.stderr)
+        wrong_scope = resolve_pages(None, [pr(21, 456, base="release")], event="schedule")
+        self.assertNotEqual(0, wrong_scope.returncode)
+        self.assertIn("outside the requested open PR list", wrong_scope.stderr)
+        wrong_ref = resolve_pages(None, [], event="workflow_dispatch", ref="refs/heads/topic")
+        self.assertNotEqual(0, wrong_ref.returncode)
+        self.assertIn("Run the policy check from the default branch", wrong_ref.stdout)
         self.assertEqual("", output.read_text())
 
     def test_advisory_fetches_and_validates_exact_merge_without_checkout(self):
@@ -209,6 +243,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "merge", "--no-ff", "topic", "-m", "Simulate current GitHub merge ref")
         merge = git(source, "rev-parse", "HEAD")
         git(source, "update-ref", "refs/pull/17/merge", merge)
+        git(source, "update-ref", "refs/pull/18/merge", stale_merge)
         git(self.trusted, "remote", "add", "origin", source.as_uri())
         git(self.root, "clone", "--quiet", "--no-local", str(REPO), "canonical-template")
         env = {
@@ -216,8 +251,10 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
             "POLICY_BASE_SHA": base,
-            "POLICY_HEAD_SHA": head,
-            "POLICY_PR_NUMBER": "17",
+            "POLICY_READ_TOKEN": "test-only",
+            "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "example/project",
         }
 
         def step_result(step, **overrides):
@@ -226,41 +263,57 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 env={**env, **overrides}, text=True, capture_output=True, timeout=240,
             )
 
-        for index, overrides in ((0, {}), (2, {"POLICY_READ_TOKEN": "test-only"}), (-1, {})):
-            result = step_result(steps[index], **overrides)
-            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        valid = step_result(steps[0])
+        self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+
+        def check(*prs):
+            return step_result(steps[-1], POLICY_PRS=json.dumps([
+                {"number": number, "head": sha} for number, sha in prs
+            ]))
+
+        result = check((17, head))
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(base, git(self.trusted, "rev-parse", "HEAD"))
         self.assertFalse((self.trusted / "product-note.txt").exists())
         self.assertFalse((self.root / "candidate").exists())
         self.assertIn("no unapproved managed changes", result.stdout)
 
         git(source, "switch", "-c", "unapproved-topic", head)
-        (source / WORKFLOW).write_text("name: Unapproved policy change\n")
-        unapproved_head = record(source, "Alter managed workflow")
-        git(source, "switch", "-c", "unapproved-merge", base)
-        git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "merge", "--no-ff", "unapproved-topic", "-m", "Simulate unapproved GitHub merge ref")
-        git(source, "update-ref", "refs/pull/17/merge", "HEAD")
-        fetch_unapproved = step_result(steps[2], POLICY_READ_TOKEN="test-only")
-        self.assertEqual(0, fetch_unapproved.returncode, fetch_unapproved.stdout + fetch_unapproved.stderr)
-        rejected = step_result(steps[-1], POLICY_HEAD_SHA=unapproved_head)
+        signal = source / PR_EVENT
+        signal.write_text(signal.read_text().replace("name: Repository Template Policy PR Event", "name: Renamed notification", 1))
+        renamed_head = record(source, "Rename managed notification")
+        (source / PR_EVENT).unlink()
+        removed_head = record(source, "Remove managed notification")
+        for number, changed_head in ((19, renamed_head), (20, removed_head)):
+            git(source, "switch", "-c", f"unapproved-merge-{number}", base)
+            git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "merge", "--no-ff", changed_head, "-m", "Simulate unapproved GitHub merge ref")
+            git(source, "update-ref", f"refs/pull/{number}/merge", "HEAD")
+        self.assertFalse((source / PR_EVENT).exists())
+        # A scheduled run receives the head from GitHub's PR list, even when
+        # the proposed merge contains no notification workflow to run.
+        rejected = check((19, renamed_head), (20, removed_head), (17, head))
         self.assertNotEqual(0, rejected.returncode)
-        self.assertIn("unapproved local changes", rejected.stderr)
-        self.assertIn(WORKFLOW, rejected.stderr)
+        self.assertEqual(2, rejected.stderr.count("unapproved local changes"))
+        self.assertEqual(2, rejected.stderr.count(PR_EVENT))
+        self.assertIn("no unapproved managed changes", rejected.stdout)
+        self.assertTrue((self.trusted / PR_EVENT).exists())
+        summary = (self.root / "summary").read_text()
+        self.assertIn(f"/pull/19) at `{renamed_head}`", summary)
+        self.assertIn(f"/pull/20) at `{removed_head}`", summary)
+        self.assertEqual(2, summary.count("Failed. See the job log for details."))
 
-        wrong_source = step_result(steps[-1], POLICY_HEAD_SHA=base)
+        wrong_source = check((17, base))
         self.assertNotEqual(0, wrong_source.returncode)
-        self.assertIn("does not match this event", wrong_source.stdout)
-        git(source, "update-ref", "refs/pull/17/merge", stale_merge)
-        stale_fetch = step_result(steps[2], POLICY_READ_TOKEN="test-only")
-        self.assertEqual(0, stale_fetch.returncode, stale_fetch.stdout + stale_fetch.stderr)
-        wrong_base = step_result(steps[-1])
+        self.assertIn("does not match the selected base and head", wrong_source.stdout)
+        wrong_base = check((18, head))
         self.assertNotEqual(0, wrong_base.returncode)
-        self.assertIn("does not match this event", wrong_base.stdout)
+        self.assertIn("does not match the selected base and head", wrong_base.stdout)
         invalid_base = step_result(steps[0], POLICY_BASE_SHA="")
         self.assertNotEqual(0, invalid_base.returncode)
-        missing_ref = step_result(steps[2], POLICY_PR_NUMBER="18", POLICY_READ_TOKEN="test-only")
+        missing_ref = check((21, head))
         self.assertNotEqual(0, missing_ref.returncode)
+        self.assertIn("Could not read the proposed merge for PR #21", missing_ref.stdout)
 
     def test_required_job_runs_checker_and_fails_closed(self):
         render(self.trusted, "use_repo_template_policy=true")
