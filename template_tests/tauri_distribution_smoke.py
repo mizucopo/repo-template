@@ -114,7 +114,9 @@ def number_fixture(root, run_id):
         f"Release-Source: {source}\nRelease-Run: {run_id}\n"
         f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs: 1\n",
     )
-    git.command("update-ref", f"refs/tags/{tag}", git.tag_object(commit, tag, tag_numbering=True))
+    git.command(
+        "update-ref", f"refs/tags/{tag}", git.tag_object(commit, tag, marker=release.TAURI_NUMBERING_TAG)
+    )
     git.command("checkout", "--detach", source)
     return git, commit
 

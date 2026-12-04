@@ -582,6 +582,15 @@ use_gh_actions_release:
     use_gh_actions_release=true の場合は use_version_management=true が必要です。
     {% endif %}
 
+python_release_commit:
+  type: str
+  default: main
+  choices:
+    - main
+    - tag
+  when: "{{ use_python and use_gh_actions_release and not (use_rust or use_tauri or use_chrome_extension) }}"
+  help: "標準 Python Release の採番 commit の保存先（PR 必須の main を使う場合は tag）"
+
 use_gh_actions_native_pr:
   type: bool
   default: false

@@ -62,6 +62,8 @@ Tauri は `tauri_release_targets` で Linux x86_64 も選べます。`tauri_dist
 
 Tauri 配布を使う project で main が PR 必須の場合は、`tauri_release_commit=tag` を選べます。採番済みマニフェストとロックファイルは公開タグが指す commit に保存されます。既定の `main` では採番済み commit と公開タグを同時に push します。
 
+標準 Python Release でも、main が PR 必須の場合は `python_release_commit=tag` を選べます。公開タグから採番済みの `pyproject.toml` と `uv.lock` を取得できます。main の checkout を使う利用先の移行手順は、生成先の **docs/release.md** を参照してください。
+
 通常の PR CI → squash merge → 方式に応じて最新 main を採番 → 採番 commit と同じタグ → 同じ Actions run 内で検証・公開、という流れです。upstream-revision は既定で文書のみを含む新しい squash-merged PR があれば、ラベルなしで現在の main 全体を公開します。既存 worker の入力限定・手動指定の互換構成は **docs/docker-project-pipeline.md** を参照します。SemVer・Chrome は最新のマージ済み PR の分類を使います。人間・AI 共通の方式別公開方針、分類基準、公開の選択、ラベルを変更できない投稿者の手順は、生成先の **CONTRIBUTING.md** に集約します。AGENTS.md と PR テンプレートから同じ文書を参照します。
 
 生成先の **docs/release.md** が設定・採番・復旧手順の正本です。Docker hook は **docs/docker-project-pipeline.md**、Tap 通知は **docs/homebrew-tap-notification.md** を参照します。旧マージ準備・署名・二段階 bootstrap は生成しません。

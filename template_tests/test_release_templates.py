@@ -921,6 +921,10 @@ else:
             ("release.yml", ("use_python=true", "use_gh_actions_release=true")),
             (
                 "release.yml",
+                ("use_python=true", "use_gh_actions_release=true", "python_release_commit=tag"),
+            ),
+            (
+                "release.yml",
                 ("use_python=false", "use_rust=true", "use_gh_actions_release=true"),
             ),
             ("release.yml", ("use_tauri=true", "use_gh_actions_release=true")),
