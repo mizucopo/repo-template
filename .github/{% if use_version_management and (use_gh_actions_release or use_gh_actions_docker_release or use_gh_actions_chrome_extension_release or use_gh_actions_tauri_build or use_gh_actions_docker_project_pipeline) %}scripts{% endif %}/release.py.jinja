@@ -1669,6 +1669,14 @@ def checkout_numbered(git, commit, run_id):
     git.command("checkout", "--detach", commit)
 
 
+def verify_remote_tag(git, tag, oid):
+    ref = f"refs/tags/{tag}"
+    require(
+        git.text("ls-remote", "--refs", "origin", ref) == f"{oid}\t{ref}",
+        "Remote release tag differs from the verified numbering tag",
+    )
+
+
 def checkout_plan(git):
     commit = git.text("rev-parse", "HEAD")
     require(
@@ -1678,10 +1686,16 @@ def checkout_plan(git):
     record = record_at(git, commit)
     require(record, "Checkout is not a numbering commit")
     prepared(git, record)
-    return {
+    plan = {
         "publication": publication_at(git, commit),
         "generated_version": record["Version"],
     }
+    if record.get("tag_marker") == NUMBERING_TAG_MARKERS["python_tag_numbering"]:
+        tag = record["Tag"]
+        oid = git.text("rev-parse", f"refs/tags/{tag}")
+        verify_remote_tag(git, tag, oid)
+        plan["numbering_tag_oid"] = oid
+    return plan
 
 
 DOWNLOADS_START = "<!-- repo-template:downloads:start -->"
@@ -1861,7 +1875,7 @@ def draft_release_notes(git, gh, plan, body):
     return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 
-def create_release(gh, plan, *, git=None, target_sha=None):
+def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
     require(
         target_sha is None or re.fullmatch(r"[0-9a-f]{40}", target_sha),
         "Invalid GitHub Release target SHA",
@@ -1871,15 +1885,18 @@ def create_release(gh, plan, *, git=None, target_sha=None):
     matches = [r for r in releases if r["tag_name"] == tag]
     require(len(matches) <= 1, "Multiple GitHub Releases match the tag")
     if matches:
+        if tag_oid:
+            verify_remote_tag(git, tag, tag_oid)
         require(
             target_sha is None or matches[0].get("target_commitish") == target_sha,
             "Existing GitHub Release target differs from the verified commit",
         )
         return checked_release_id(matches[0], plan)
-    require(
-        gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True),
-        "Git tag must exist before creating a GitHub Release",
-    )
+    if not tag_oid:
+        require(
+            gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True),
+            "Git tag must exist before creating a GitHub Release",
+        )
     notes_path = os.environ.get("RELEASE_NOTES_PATH")
     supplement = Path(notes_path).read_text() if notes_path else ""
     draft = os.environ.get("RELEASE_DRAFT") == "true"
@@ -1898,7 +1915,11 @@ def create_release(gh, plan, *, git=None, target_sha=None):
     }
     if target_sha is not None:
         payload["target_commitish"] = target_sha
+    if tag_oid:
+        verify_remote_tag(git, tag, tag_oid)
     release = gh.repo("/releases", method="POST", payload=payload)
+    if tag_oid:
+        verify_remote_tag(git, tag, tag_oid)
     release_id = checked_release_id(release, plan)
     require(
         release["draft"] == draft
@@ -2375,14 +2396,16 @@ def latest(git, gh, commit):
             Path(os.environ["RELEASE_PLAN_OUTPUT"]).write_bytes(canonical(plan))
             values = {"version": plan["generated_version"]}
         elif args.action == "create":
+            tag_oid = plan.get("numbering_tag_oid")
             values = {
                 "release_id": create_release(
                     gh,
                     plan["publication"],
                     git=git,
                     target_sha=os.environ["RELEASE_SHA"]
-                    if args.verify_target_sha
+                    if args.verify_target_sha or tag_oid
                     else None,
+                    tag_oid=tag_oid,
                 )
             }
         elif args.action == "notes":

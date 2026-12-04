@@ -665,9 +665,14 @@ class PythonReleaseTest(NumberingRepository):
                     plan = release.checkout_plan(git)
                 self.assertEqual(plan["generated_version"], expected)
                 for _ in range(2):
-                    self.assertEqual(release.create_release(self.gh, plan["publication"], git=git), number)
+                    release_id = release.create_release(
+                        self.gh, plan["publication"], git=git,
+                        target_sha=prepared["release_sha"], tag_oid=plan["numbering_tag_oid"],
+                    )
+                    self.assertEqual(release_id, number)
                 row = self.gh.releases[-1]
                 self.assertEqual((row["name"], row["tag_name"], row["draft"]), (tag, tag, False))
+                self.assertEqual(row["target_commitish"], prepared["release_sha"])
                 changelog = f"compare/{results[-1]['release_tag']}...{tag}" if results else f"commits/{tag}"
                 self.assertTrue(row["body"].endswith(f"https://github.com/owner/project/{changelog}"))
                 results.append(prepared)
@@ -716,6 +721,31 @@ class PythonReleaseTest(NumberingRepository):
         with self.assertRaisesRegex(release.PreparationError, "uv.lock"):
             release.prepare(release.Git(self.root), self.gh, "1")
         self.assertEqual(command(self.remote, "tag"), "")
+
+    def test_rejects_a_tag_moved_during_release_notes_generation(self):
+        release = self.install_python_release("python_release_commit=tag")
+        self.commit("Enable Python tag numbering")
+        source = self.merge_pr(1)
+        git = release.Git(self.root)
+        prepared = release.prepare(git, self.gh, "1")
+        commit, tag = prepared["release_sha"], prepared["release_tag"]
+        git.command("checkout", "--detach", commit)
+        with mock.patch.dict(os.environ, {"RELEASE_SHA": commit}):
+            plan = release.checkout_plan(git)
+
+        def move_tag(path="", **kwargs):
+            self.assertEqual(path, "/releases/generate-notes")
+            command(self.remote, "update-ref", f"refs/tags/{tag}", source)
+            return {"body": "## What's Changed\n\n* Fixture change"}
+
+        with (
+            mock.patch.object(self.gh, "repo", side_effect=move_tag),
+            self.assertRaisesRegex(release.PreparationError, "Remote release tag differs"),
+        ):
+            release.create_release(
+                self.gh, plan["publication"], git=git,
+                target_sha=commit, tag_oid=plan["numbering_tag_oid"],
+            )
 
 
 class NumberMainTest(NumberingRepository):
