@@ -2,7 +2,7 @@
 
 既定で生成する通常版では、`repo-template-policy-pr.yml` が `pull_request` の作成・再オープン・更新・ドラフト解除・編集を受け取り、トークン権限を付けずに通知します。通知の完了を受けて、既定ブランチの `repo-template-policy.yml` が `workflow_run` で検査を実行します。通知元ワークフローの成果物、キャッシュ、実行結果への依存はありません。フォークを含め、GitHub APIで実行元のリポジトリID、ブランチ、ヘッドSHAに一致するオープン中のPRを照合します。
 
-`repo-template-policy-scheduled.yml` は毎時17分（UTC）に既定ブランチから同じ検査を呼び出します。GitHub APIで既定ブランチ宛てのオープン中のPRを列挙するため、PR内で通知定義が変更・削除された場合や、フォークからの通知が承認待ちの場合も検査できます。すぐ検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。
+`repo-template-policy-scheduled.yml` は毎時23分（UTC）に既定ブランチから同じ検査を呼び出します。GitHub APIで既定ブランチ宛てのオープン中のPRを列挙するため、PR内で通知定義が変更・削除された場合や、フォークからの通知が承認待ちの場合も検査できます。すぐ検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。
 
 検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。候補のマージコミットはGitオブジェクトとして取り込み、第1親を既定ブランチのSHA、第2親を選択したPRのヘッドSHAと照合します。PRの特定、候補の取得、照合の失敗は検査の失敗として記録します。複数PRを調べる実行では、失敗があっても別のPRの検査を続けます。APIとGitの認証には読み取り権限だけを使います。
 
