@@ -108,6 +108,9 @@ class PolicyAppTest(unittest.TestCase):
         self.assertEqual((123, 14, 0, 0), started)
         self.assertEqual(202, self.send(server, "pull_request", "first", payload))
         self.assertEqual(started, restarted.next())
+        self.assertEqual(202, self.send(server, "pull_request", "replayed", payload))
+        self.assertEqual(started, restarted.next())
+        payload["action"] = "ready_for_review"
         self.assertEqual(202, self.send(server, "pull_request", "second", payload))
         restarted.finish(started, retry=False)
         current = restarted.next()

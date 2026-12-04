@@ -103,7 +103,7 @@ class Queue:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS deliveries (
-                    id TEXT PRIMARY KEY, received REAL NOT NULL
+                    id TEXT PRIMARY KEY, body_hash TEXT UNIQUE NOT NULL, received REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS jobs (
                     repository INTEGER NOT NULL, pr INTEGER NOT NULL,
@@ -130,10 +130,10 @@ class Queue:
             db.execute("INSERT OR IGNORE INTO jobs (repository, pr) VALUES (?, ?)",
                        (repository_id, number))
 
-    def deliver(self, delivery_id, repository_id, number):
+    def deliver(self, delivery_id, body_hash, repository_id, number):
         with self.connect() as db:
-            inserted = db.execute("INSERT OR IGNORE INTO deliveries VALUES (?, ?)",
-                                  (delivery_id, time.time())).rowcount
+            inserted = db.execute("INSERT OR IGNORE INTO deliveries VALUES (?, ?, ?)",
+                                  (delivery_id, body_hash, time.time())).rowcount
             if inserted:
                 db.execute("""
                     INSERT INTO jobs (repository, pr) VALUES (?, ?)
@@ -218,5 +218,5 @@ def receive(queue, targets, secret, *, event, delivery_id, signature, raw):
         return 400
     if not delivery_id or len(delivery_id) > 128:
         return 400
-    queue.deliver(delivery_id, target.repository_id, number)
+    queue.deliver(delivery_id, hashlib.sha256(raw).hexdigest(), target.repository_id, number)
     return 202
