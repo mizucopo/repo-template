@@ -70,7 +70,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual({}, signal["permissions"])
         self.assertEqual([{"name": "Signal the default-branch policy workflow", "run": "exit 0"}],
                          signal["jobs"]["signal"]["steps"])
-        self.assertEqual({"schedule": [{"cron": "17 * * * *"}]}, scheduled["on"])
+        self.assertEqual({"schedule": [{"cron": "23 * * * *"}]}, scheduled["on"])
         self.assertEqual({"contents": "read", "pull-requests": "read"}, scheduled["permissions"])
         self.assertEqual({"check-open-prs": {"uses": f"./{WORKFLOW}"}}, scheduled["jobs"])
         self.assertEqual({"pull_request", "merge_group"}, set(strict["on"]))
