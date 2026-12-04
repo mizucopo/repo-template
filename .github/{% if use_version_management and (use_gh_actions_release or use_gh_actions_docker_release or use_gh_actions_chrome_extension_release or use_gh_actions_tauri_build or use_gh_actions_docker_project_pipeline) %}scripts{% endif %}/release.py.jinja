@@ -1880,6 +1880,9 @@ def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
         target_sha is None or re.fullmatch(r"[0-9a-f]{40}", target_sha),
         "Invalid GitHub Release target SHA",
     )
+    # GitHub ignores target_commitish when the tag already exists. In that
+    # case the verified annotated tag identifies the Python snapshot.
+    expected_target = None if tag_oid else target_sha
     tag = plan["release_tag"]
     releases = gh.pages("/releases")
     matches = [r for r in releases if r["tag_name"] == tag]
@@ -1888,7 +1891,8 @@ def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
         if tag_oid:
             verify_remote_tag(git, tag, tag_oid)
         require(
-            target_sha is None or matches[0].get("target_commitish") == target_sha,
+            expected_target is None
+            or matches[0].get("target_commitish") == expected_target,
             "Existing GitHub Release target differs from the verified commit",
         )
         return checked_release_id(matches[0], plan)
@@ -1925,7 +1929,10 @@ def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
         release["draft"] == draft
         and type(release.get("prerelease")) is bool
         and release["prerelease"] == plan["is_prerelease"]
-        and (target_sha is None or release.get("target_commitish") == target_sha),
+        and (
+            expected_target is None
+            or release.get("target_commitish") == expected_target
+        ),
         "Created GitHub Release metadata differs from publication plan",
     )
     return release_id

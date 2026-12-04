@@ -629,6 +629,7 @@ class PythonReleaseTest(NumberingRepository):
         self.commit("Enable Python tag numbering")
         self.reject_main_pushes()
         notes_bases = []
+        release_targets = []
         original_repo = self.gh.repo
 
         def release_api(path="", **kwargs):
@@ -637,8 +638,10 @@ class PythonReleaseTest(NumberingRepository):
                 return {"body": "## What's Changed\n\n* Fixture change"}
             if path == "/releases" and kwargs["method"] == "POST":
                 payload = kwargs["payload"]
+                release_targets.append(payload["target_commitish"])
                 response = {
-                    **payload, "id": len(self.gh.releases) + 1, "published_at": "2026-12-04T00:00:00Z"
+                    **payload, "target_commitish": "main",
+                    "id": len(self.gh.releases) + 1, "published_at": "2026-12-04T00:00:00Z",
                 }
                 self.gh.releases.append(response)
                 return response
@@ -672,7 +675,6 @@ class PythonReleaseTest(NumberingRepository):
                     self.assertEqual(release_id, number)
                 row = self.gh.releases[-1]
                 self.assertEqual((row["name"], row["tag_name"], row["draft"]), (tag, tag, False))
-                self.assertEqual(row["target_commitish"], prepared["release_sha"])
                 changelog = f"compare/{results[-1]['release_tag']}...{tag}" if results else f"commits/{tag}"
                 self.assertTrue(row["body"].endswith(f"https://github.com/owner/project/{changelog}"))
                 results.append(prepared)
@@ -684,6 +686,7 @@ class PythonReleaseTest(NumberingRepository):
             self.assertFalse(release.latest(git, self.gh, results[0]["release_sha"]))
             self.assertTrue(release.latest(git, self.gh, results[1]["release_sha"]))
         self.assertEqual(notes_bases, [None, results[0]["release_tag"]])
+        self.assertEqual(release_targets, [result["release_sha"] for result in results])
         self.assertEqual(len(self.gh.releases), 2)
         self.assertCountEqual(command(self.remote, "tag").splitlines(), [r["release_tag"] for r in results])
         with self.assertRaisesRegex(release.PreparationError, "main requires a pull request"):
