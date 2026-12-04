@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -562,6 +563,161 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         self.assertEqual(command(self.remote, "tag"), "2.1.1")
 
 
+class PythonReleaseTest(NumberingRepository):
+    def install_python_release(self, *answers):
+        helper = test_template.TemplateTest()
+        self.addCleanup(helper.doCleanups)
+        result, project = helper.copy_template(
+            "use_python=true", "use_gh_actions_release=true", "project_version=1.2.3", *answers
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for path in ("pyproject.toml", m.POLICY, ".github/scripts/release.py"):
+            destination = self.root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((project / path).read_bytes())
+        metadata = tomllib.loads((self.root / "pyproject.toml").read_text())["project"]
+        (self.root / "uv.lock").write_text(
+            'version = 1\nrevision = 3\n'
+            f'requires-python = "{metadata["requires-python"]}"\n\n'
+            '[[package]]\nname = "test-project"\n'
+            f'version = "{metadata["version"]}"\nsource = {{ virtual = "." }}\n'
+        )
+        spec = importlib.util.spec_from_file_location(
+            "python_numbering", self.root / ".github/scripts/release.py"
+        )
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        return release
+
+    def reject_main_pushes(self):
+        # Squash merges in the fixture update the ref on the receiving side.
+        # The controller's real push can only create tags.
+        hook = self.remote / "hooks/pre-receive"
+        hook.write_text(
+            "#!/bin/sh\n"
+            "while read -r old new ref; do\n"
+            "  if [ \"$ref\" = refs/heads/main ]; then\n"
+            "    echo 'main requires a pull request' >&2\n"
+            "    exit 1\n"
+            "  fi\n"
+            "done\n"
+        )
+        hook.chmod(0o755)
+        # A local transport inherits the sender's -c core.hooksPath setting.
+        command(
+            self.root, "config", "remote.origin.receivepack",
+            "env -u GIT_CONFIG_PARAMETERS git-receive-pack",
+        )
+        command(self.remote, "config", "core.hooksPath", str(hook.parent))
+
+    def commit(self, message):
+        command(self.root, "add", ".")
+        command(self.root, "commit", "--allow-empty", "-m", message)
+        commit = command(self.root, "rev-parse", "HEAD")
+        command(self.root, "push", "origin", "HEAD:refs/heads/squash-fixture")
+        command(self.remote, "update-ref", "refs/heads/main", commit)
+        return commit
+
+    def assert_ref_version(self, ref, expected):
+        metadata = tomllib.loads(command(self.remote, "show", f"{ref}:pyproject.toml"))
+        lock = tomllib.loads(command(self.remote, "show", f"{ref}:uv.lock"))
+        self.assertEqual(metadata["project"]["version"], expected)
+        self.assertEqual(lock["package"][0]["version"], expected)
+
+    def test_protected_main_numbers_validates_and_resumes_python_releases(self):
+        release = self.install_python_release("python_release_commit=tag")
+        self.commit("Enable Python tag numbering")
+        self.reject_main_pushes()
+        notes_bases = []
+        original_repo = self.gh.repo
+
+        def release_api(path="", **kwargs):
+            if path == "/releases/generate-notes":
+                notes_bases.append(kwargs["payload"].get("previous_tag_name"))
+                return {"body": "## What's Changed\n\n* Fixture change"}
+            if path == "/releases" and kwargs["method"] == "POST":
+                payload = kwargs["payload"]
+                response = {
+                    **payload, "id": len(self.gh.releases) + 1, "published_at": "2026-12-04T00:00:00Z"
+                }
+                self.gh.releases.append(response)
+                return response
+            return original_repo(path, **kwargs)
+
+        results = []
+        with mock.patch.object(self.gh, "repo", side_effect=release_api):
+            for number, level, expected in ((1, "patch", "1.2.4"), (2, "minor", "1.3.0")):
+                source = self.merge_pr(number, level)
+                prepared = release.prepare(release.Git(self.root), self.gh, str(number))
+                tag = prepared["release_tag"]
+                self.assertEqual(tag, expected)
+                self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+                self.assertEqual(command(self.remote, "rev-parse", f"{tag}^"), source)
+                self.assert_ref_version("main", "1.2.3")
+                self.assert_ref_version(tag, expected)
+
+                # A fresh release job obtains the numbered commit and tag from origin.
+                checkout = self.root.parent / f"publish-{number}"
+                command(self.root, "clone", "--branch", tag, str(self.remote), str(checkout))
+                git = release.Git(checkout)
+                self.assertEqual(command(checkout, "rev-parse", "HEAD"), prepared["release_sha"])
+                with mock.patch.dict(os.environ, {"RELEASE_SHA": prepared["release_sha"]}):
+                    plan = release.checkout_plan(git)
+                self.assertEqual(plan["generated_version"], expected)
+                for _ in range(2):
+                    self.assertEqual(release.create_release(self.gh, plan["publication"], git=git), number)
+                row = self.gh.releases[-1]
+                self.assertEqual((row["name"], row["tag_name"], row["draft"]), (tag, tag, False))
+                changelog = f"compare/{results[-1]['release_tag']}...{tag}" if results else f"commits/{tag}"
+                self.assertTrue(row["body"].endswith(f"https://github.com/owner/project/{changelog}"))
+                results.append(prepared)
+
+            git = release.Git(self.root)
+            self.assertEqual(release.prepare(git, self.gh, "1"), results[0])
+            self.assertEqual(release.prepare(git, self.gh, "2"), results[1])
+            self.assertEqual(release.prepare(git, self.gh, "3"), {"publish": "false"})
+            self.assertFalse(release.latest(git, self.gh, results[0]["release_sha"]))
+            self.assertTrue(release.latest(git, self.gh, results[1]["release_sha"]))
+        self.assertEqual(notes_bases, [None, results[0]["release_tag"]])
+        self.assertEqual(len(self.gh.releases), 2)
+        self.assertCountEqual(command(self.remote, "tag").splitlines(), [r["release_tag"] for r in results])
+        with self.assertRaisesRegex(release.PreparationError, "main requires a pull request"):
+            git.command("push", "origin", f"{results[-1]['release_sha']}:refs/heads/main")
+
+    def test_preserves_default_main_numbering_and_continues_after_switch(self):
+        release = self.install_python_release()
+        self.commit("Enable standard Python Release")
+        self.merge_pr(1)
+        git = release.Git(self.root)
+        first = release.prepare(git, self.gh, "1")
+        self.assertEqual(first["version"], "1.2.4")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), first["release_sha"])
+        self.assert_ref_version("main", first["version"])
+        original_tag = command(self.remote, "rev-parse", first["release_tag"])
+        self.sync()
+
+        release = self.install_python_release("python_release_commit=tag")
+        # Preserve the project-owned version and lock when applying Copier.
+        command(self.root, "restore", "pyproject.toml", "uv.lock")
+        source = self.merge_pr(2)
+        self.reject_main_pushes()
+        second = release.prepare(release.Git(self.root), self.gh, "2")
+        self.assertEqual(second["version"], "1.2.5")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "rev-parse", first["release_tag"]), original_tag)
+        self.assert_ref_version("main", first["version"])
+        self.assert_ref_version(second["release_tag"], second["version"])
+
+    def test_requires_uv_lock_before_tagging(self):
+        release = self.install_python_release("python_release_commit=tag")
+        self.commit("Enable Python tag numbering")
+        (self.root / "uv.lock").unlink()
+        self.merge_pr(1)
+        with self.assertRaisesRegex(release.PreparationError, "uv.lock"):
+            release.prepare(release.Git(self.root), self.gh, "1")
+        self.assertEqual(command(self.remote, "tag"), "")
+
+
 class NumberMainTest(NumberingRepository):
     def setUp(self):
         super().setUp()
@@ -734,7 +890,7 @@ class NumberMainTest(NumberingRepository):
             f"Release-Source: {source}\nRelease-Run: 201\n"
             "Release-Tag: 0.1.1\nRelease-Version: 0.1.1\nRelease-PRs: 1\n",
         )
-        tag = self.git.tag_object(commit, "0.1.1", tag_numbering=True)
+        tag = self.git.tag_object(commit, "0.1.1", marker=m.TAURI_NUMBERING_TAG)
         self.git.command("push", "origin", f"{tag}:refs/tags/0.1.1")
         with self.assertRaisesRegex(m.PreparationError, "beyond generated version"):
             m.prepare(self.git, self.gh, "201")
