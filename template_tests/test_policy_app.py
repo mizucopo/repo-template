@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 from policy_app.__main__ import http_handler
 from policy_app.github import GitHub, Retry, Target
 from policy_app.service import CHECK_NAME, Queue, process, reconcile, resolve
-from policy_app.worker import offline_check
+from policy_app.worker import offline_check, run_checker
 
 TARGET = Target("example/consumer", 123, 321)
 BASE, HEAD, MERGE, OLD_BASE = (letter * 40 for letter in "abcd")
@@ -173,6 +173,20 @@ class PolicyAppTest(unittest.TestCase):
             with self.assertRaisesRegex(Retry, "parents do not match"):
                 offline_check("/input", "/template", BASE, HEAD, MERGE)
             self.assertEqual(2, git.call_count)
+
+    def test_checker_execution_errors_are_retried_and_policy_violations_fail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "checker.py"
+            for message in (
+                'raise OSError("temporary read failure")',
+                'raise ValueError("canonical Copier render failed; check the approved answers and revision")',
+            ):
+                with self.subTest(message=message):
+                    script.write_text(f"def check(*args):\n    {message}\n")
+                    with self.assertRaises(Retry):
+                        run_checker(script, "/input", "/template", MERGE)
+            script.write_text('def check(*args):\n    raise ValueError("unapproved local changes")\n')
+            self.assertFalse(run_checker(script, "/input", "/template", MERGE))
 
     def test_installation_tokens_use_one_repo_and_separate_permissions(self):
         api = GitHub(77)

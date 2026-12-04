@@ -2,6 +2,7 @@
 
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -44,16 +45,25 @@ def offline_check(repository, canonical, base, head, merge):
     with tempfile.TemporaryDirectory() as temporary:
         script = Path(temporary) / "checker.py"
         script.write_bytes(git(repository, "cat-file", "blob", entry[2].decode()))
-        result = subprocess.run(
-            [sys.executable, "-I", str(script), "--base", str(repository),
-             "--head", str(repository), "--head-commit", merge, "--template", str(canonical)],
-            cwd=temporary, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=210,
-        )
-    if result.returncode == 0:
-        return True
-    if result.returncode == 1 and result.stderr.startswith(b"Template policy:"):
+        return run_checker(script, repository, canonical, merge)
+
+
+def run_checker(script, repository, canonical, merge):
+    # Import inside the offline worker. The controller uses only the standard library.
+    from yaml import YAMLError
+
+    try:
+        check = runpy.run_path(str(script))["check"]
+        check(repository, repository, canonical, merge)
+    except (OSError, subprocess.SubprocessError):
+        raise Retry("policy checker encountered an execution error") from None
+    except (ValueError, TypeError, YAMLError) as error:
+        # Older checkers wrap a nonzero Copier exit without distinguishing a
+        # bad answer from a render failure. Leave that result open to retry.
+        if str(error).startswith("canonical Copier render failed"):
+            raise Retry("canonical Copier render did not finish successfully") from None
         return False
-    raise Retry("policy checker did not return a result")
+    return True
 
 
 class DockerWorker:
