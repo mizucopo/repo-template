@@ -8,6 +8,8 @@ _exclude:
   - "README.md"
   - "docs/repo-template-policy-trust.md"
   - "repo-template.code-workspace"
+  - "policy_app"
+  - "policy_app/**"
   - "template_tests"
   - "template_tests/**"
   - ".github/workflows/template-quality-checks.yml"
