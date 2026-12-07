@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-updater",
+  "description": "Check and apply updates from the stable release channel",
+  "windows": ["main"],
+  "platforms": [{% if 'x86_64-pc-windows-msvc' in tauri_updater_targets %}"windows"{% endif %}{% if tauri_updater_targets | length == 2 %}, {% endif %}{% if 'aarch64-apple-darwin' in tauri_updater_targets %}"macOS"{% endif %}],
+  "permissions": [
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install",
+    "process:allow-restart"
+  ]
+}

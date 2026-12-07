@@ -1,0 +1,148 @@
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { startUpdater } from "../src/lib/updater.js";
+
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
+
+// jsdom implements the open attribute but omits the native dialog methods.
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: {
+    value(this: HTMLDialogElement) {
+      this.open = true;
+    },
+  },
+  close: {
+    value(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  },
+});
+
+const checkMock = vi.mocked(check);
+
+function offer(version = "1.2.3") {
+  const update = {
+    version,
+    currentVersion: "1.2.2",
+    close: vi.fn().mockResolvedValue(undefined),
+    download: vi.fn().mockResolvedValue(undefined),
+    install: vi.fn().mockResolvedValue(undefined),
+  };
+  checkMock.mockResolvedValueOnce(update as unknown as Update);
+  return update;
+}
+
+function getButton(label: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll("dialog button")].find(
+    (item) => item.textContent === label,
+  );
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing button: ${label}`);
+  return button;
+}
+
+async function start(isBusy = () => false): Promise<() => void> {
+  const refresh = startUpdater(isBusy);
+  await Promise.resolve();
+  return refresh;
+}
+
+describe("startup updater", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    localStorage.clear();
+    vi.resetAllMocks();
+  });
+
+  it("renders immediately and silently skips an unavailable connection or release", async () => {
+    checkMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(null);
+    const refresh = startUpdater(() => false);
+    expect(document.querySelector("dialog")).toBeNull();
+    await Promise.resolve();
+    refresh();
+    expect(checkMock).toHaveBeenCalledExactlyOnceWith({ timeout: 5_000 });
+    await start();
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("offers a stable update when the app becomes idle and keeps a skipped version across starts", async () => {
+    const update = offer();
+    let busy = true;
+    const refresh = await start(() => busy);
+    expect(document.querySelector("dialog")).toBeNull();
+    busy = false;
+    refresh();
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    getButton("このバージョンはスキップ").click();
+    expect(update.close).toHaveBeenCalledOnce();
+    expect(update.download).not.toHaveBeenCalled();
+
+    offer();
+    await start();
+    expect(document.querySelector("dialog")).toBeNull();
+    offer("1.2.4-beta.1");
+    await start();
+    expect(document.querySelector("dialog")).toBeNull();
+    offer("1.2.4+build.7");
+    await start();
+    expect(document.querySelector("dialog")?.textContent).toContain("1.2.4+build.7");
+  });
+
+  it("offers the same version again after Later, Escape, or Close", async () => {
+    for (const action of ["あとで", "Escape", "閉じる"]) {
+      const update = offer();
+      await start();
+      const dialog = document.querySelector("dialog");
+      expect(dialog?.open).toBe(true);
+      if (action === "Escape") {
+        dialog?.dispatchEvent(new Event("cancel", { cancelable: true }));
+      } else {
+        getButton(action).click();
+      }
+      expect(document.querySelector("dialog")).toBeNull();
+      expect(update.download).not.toHaveBeenCalled();
+    }
+    offer();
+    await start();
+    expect(document.querySelector("dialog")?.open).toBe(true);
+  });
+
+  it("requires confirmation again if work starts during download", async () => {
+    const update = offer();
+    let busy = false;
+    const refresh = await start(() => busy);
+    update.download.mockImplementationOnce(async () => {
+      busy = true;
+      refresh();
+      await Promise.resolve();
+    });
+    getButton("更新して再起動").click();
+    await vi.waitFor(() => expect(getButton("更新して再起動").disabled).toBe(false));
+    expect(document.querySelector("dialog")?.open).toBe(false);
+    expect(update.install).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+    busy = false;
+    refresh();
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    getButton("更新して再起動").click();
+    await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
+    expect(update.download).toHaveBeenCalledOnce();
+    expect(update.install).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the dialog open after invalid download signature", async () => {
+    const update = offer();
+    update.download.mockRejectedValueOnce(new Error("invalid signature"));
+    await start();
+    getButton("更新して再起動").click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toContain("適用できません"),
+    );
+    expect(update.download).toHaveBeenCalledWith(undefined, { timeout: 120_000 });
+    expect(getButton("更新して再起動").disabled).toBe(false);
+    expect(update.install).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+});

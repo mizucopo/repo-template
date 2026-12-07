@@ -1,6 +1,7 @@
 """Verify a numbered Tauri checkout, build its ZIP and wait for its WebView."""
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -12,6 +13,9 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
+UPDATER_TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
+UPDATER_REPOSITORY = "owner/project"
+VERSION = "0.1.1"
 LICENSE = "Public Tauri native fixture license.\n"
 LAUNCH = '''import os
 import subprocess
@@ -48,6 +52,10 @@ def render(root):
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
         "-d", "tauri_release_commit=tag",
+        "-d", "vitest_environment=jsdom",
+        "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
+        "-d", "tauri_updater_repository=" + UPDATER_REPOSITORY,
+        "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
         "-d", "use_gh_actions_native_pr=true", "-d", "use_native_pr_hook=true",
         "-d", "tauri_release_native_hook=true",
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
@@ -104,7 +112,7 @@ def number_fixture(root, run_id):
     source = git.text("rev-parse", "HEAD")
     git.command("update-ref", "refs/remotes/origin/main", source)
 
-    version = "0.1.1"
+    version = VERSION
     policy = release.policy_at(git, source)
     tag = release.publication(policy, version)["release_tag"]
     tree = release.update_versions(git, source, policy, version, None)
@@ -127,6 +135,21 @@ def build(root, target, runner_os, bash_path, scratch):
     platform = matrix["platform"]
     env = {**os.environ, "RUNNER_TEMP": str(scratch), "RUST_TARGET": target,
            "NATIVE_PR_TARGET": target, "ARTIFACT_PLATFORM": platform, "ZIP_PREFIX": "fixture"}
+    updater = matrix["updater"]
+    key = scratch / "fixture.key"
+    if updater:
+        subprocess.run([bash_path, "-ec", "npm install"], cwd=root, env=env, check=True)
+        # Generate inside the runner, outside the numbered fixture and all uploads.
+        subprocess.run(
+            [bash_path, "-ec", 'npm run tauri -- signer generate --ci -w "$1"', "--", str(key)],
+            cwd=root, env=env, check=True, capture_output=True,
+        )
+        config_path = root / "src-tauri/tauri.conf.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["plugins"]["updater"]["pubkey"] = key.with_suffix(".key.pub").read_text().strip()
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+    env.update(GITHUB_REPOSITORY=UPDATER_REPOSITORY, GITHUB_SERVER_URL="https://github.com",
+               VERSION=VERSION)
     run_id = env.get("GITHUB_RUN_ID", "1")
     git, release_sha = number_fixture(root, run_id)
     env.update(GITHUB_REF="refs/heads/main", GITHUB_RUN_ID=run_id, RELEASE_SHA=release_sha)
@@ -138,12 +161,25 @@ def build(root, target, runner_os, bash_path, scratch):
         if step["name"] == "Upload distribution ZIP":
             break
         # The CI job already downloads the fixture and installs Python and Node.
-        if "run" not in step or step.get("if") not in (None, f"runner.os == '{runner_os}'"):
+        condition = step.get("if")
+        runner_condition = f"runner.os == '{runner_os}'"
+        release_condition = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'"
+        enabled_conditions = {None, runner_condition}
+        if updater:
+            enabled_conditions.update({release_condition, f"{runner_condition} && {release_condition}"})
+        else:
+            enabled_conditions.add(f"{runner_condition} && !({release_condition})")
+        if "run" not in step or condition not in enabled_conditions:
             continue
         step_env = dict(env)
-        for key, value in step.get("env", {}).items():
-            ref = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.path \}\}", value)
-            step_env[key] = outputs[ref[1]] if ref else value
+        for name, value in step.get("env", {}).items():
+            if name == "TAURI_SIGNING_PRIVATE_KEY":
+                step_env[name] = key.read_text(encoding="utf-8").strip()
+            elif name == "TAURI_SIGNING_PRIVATE_KEY_PASSWORD":
+                step_env[name] = ""
+            else:
+                ref = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.path \}\}", value)
+                step_env[name] = outputs[ref[1]] if ref else value
         output = scratch / "step-output.txt"
         output.write_text("", encoding="utf-8")
         step_env["GITHUB_OUTPUT"] = str(output)
@@ -171,6 +207,21 @@ def build(root, target, runner_os, bash_path, scratch):
         assert zipped.testzip() is None
         license_path, = [name for name in zipped.namelist() if name.endswith("fixture-license.txt")]
         assert zipped.read(license_path) == LICENSE.encode()
+    if updater:
+        spec = importlib.util.spec_from_file_location("updater", root / ".github/scripts/tauri-updater.py")
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        name = verify.asset_name("fixture", target)
+        assets = scratch / "tauri-updater-assets"
+        assert (assets / name).stat().st_size > 0
+        pubkey = base64.b64decode(config["plugins"]["updater"]["pubkey"])
+        if shutil.which("minisign"):
+            verify.verify_signature(assets / name, assets / (name + ".sig"), pubkey, VERSION)
+        else:
+            signature = base64.b64decode((assets / (name + ".sig")).read_bytes(), validate=True)
+            assert f"\tversion:{VERSION}".encode() in signature.splitlines()[2]
+    if target == "x86_64-unknown-linux-gnu":
+        subprocess.run([bash_path, "-ec", "npm run test:run"], cwd=root, env=env, check=True)
     print(f"{target}: native ZIP, license and extracted WebView startup verified")
 
 

@@ -1,0 +1,140 @@
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+
+const skippedVersionKey = "tauri-updater.skipped-version";
+const stableVersion =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+function button(label: string): HTMLButtonElement {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = label;
+  return element;
+}
+
+function updateDialog(update: Update, isBusy: () => boolean): HTMLDialogElement {
+  const dialog = document.createElement("dialog");
+  const title = document.createElement("h2");
+  const versions = document.createElement("p");
+  const status = document.createElement("p");
+  const later = button("あとで");
+  const skip = button("このバージョンはスキップ");
+  const apply = button("更新して再起動");
+  const close = button("閉じる");
+  const actions = [later, skip, apply, close];
+
+  title.id = "tauri-updater-title";
+  title.textContent = "アップデート";
+  versions.textContent = `現在のバージョン ${update.currentVersion} → ${update.version}`;
+  status.setAttribute("role", "status");
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.append(title, versions, status, ...actions);
+
+  let applying = false;
+  let downloaded = false;
+  let installed = false;
+  const dismiss = (): void => {
+    dialog.remove();
+    void update.close().catch(() => {});
+  };
+
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (!applying) dismiss();
+  });
+  later.addEventListener("click", dismiss);
+  close.addEventListener("click", dismiss);
+  skip.addEventListener("click", () => {
+    try {
+      localStorage.setItem(skippedVersionKey, update.version);
+      dismiss();
+    } catch {
+      status.textContent = "スキップするバージョンを保存できませんでした。";
+    }
+  });
+
+  async function applyUpdate(): Promise<void> {
+    if (applying || isBusy()) return;
+    applying = true;
+    for (const action of actions) action.disabled = true;
+    status.textContent = "アップデート中…";
+    try {
+      if (!downloaded) {
+        await update.download(undefined, { timeout: 120_000 });
+        downloaded = true;
+      }
+      if (isBusy()) {
+        status.textContent = "作業が終わってから、もう一度更新を選んでください。";
+        return;
+      }
+      if (!installed) {
+        await update.install();
+        installed = true;
+      }
+      if (isBusy()) {
+        status.textContent = "作業が終わってから、もう一度再起動を選んでください。";
+        return;
+      }
+      await relaunch();
+    } catch {
+      status.textContent = installed
+        ? "更新は完了しました。再起動できなかったため、もう一度再起動を選んでください。"
+        : "アップデートを適用できませんでした。";
+    } finally {
+      applying = false;
+      for (const action of actions) action.disabled = false;
+      if (installed) {
+        skip.disabled = true;
+        apply.textContent = "再起動";
+      }
+    }
+  }
+
+  apply.addEventListener("click", () => void applyUpdate());
+  return dialog;
+}
+
+function wasSkipped(version: string): boolean {
+  try {
+    return localStorage.getItem(skippedVersionKey) === version;
+  } catch {
+    return false;
+  }
+}
+
+// Call once after mounting the main window. Call the returned function whenever busy state changes.
+export function startUpdater(isBusy: () => boolean): () => void {
+  let pending: Update | null = null;
+  let dialog: HTMLDialogElement | undefined;
+  const refresh = (): void => {
+    if (isBusy()) {
+      if (dialog?.open) dialog.close();
+    } else if (pending) {
+      dialog = updateDialog(pending, isBusy);
+      pending = null;
+      document.body.append(dialog);
+      dialog.showModal();
+    } else if (dialog?.isConnected && !dialog.open) {
+      dialog.showModal();
+    }
+  };
+
+  async function checkOnce(): Promise<void> {
+    let update: Update | null;
+    try {
+      update = await check({ timeout: 5_000 });
+    } catch {
+      return;
+    }
+    if (!update) return;
+    if (!stableVersion.test(update.version) || wasSkipped(update.version)) {
+      await update.close().catch(() => {});
+      return;
+    }
+    pending = update;
+    refresh();
+  }
+
+  void checkOnce();
+  return refresh;
+}

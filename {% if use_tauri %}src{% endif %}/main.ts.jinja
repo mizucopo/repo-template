@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { createGreetPayload } from "./lib/greeting.js";
-
+{% if tauri_updater_targets | default([]) %}import { startUpdater } from "./lib/updater.js";
+{% endif %}
 type ElementConstructor<TElement extends Element> = new () => TElement;
 
 function requireElement<TElement extends Element>(
@@ -34,3 +35,7 @@ function registerGreetingForm(): void {
 }
 
 window.addEventListener("DOMContentLoaded", registerGreetingForm);
+{% if tauri_updater_targets | default([]) %}window.addEventListener("DOMContentLoaded", () => {
+  startUpdater(() => false);
+});
+{% endif -%}

@@ -8,6 +8,7 @@ CORE_MODULES = {
     "test_security_templates",
     "test_tauri_release",
     "test_tauri_release_monitor",
+    "test_tauri_updater",
     "test_template_policy_workflow",
     "test_ci_runner",
 }
