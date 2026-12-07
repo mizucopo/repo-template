@@ -81,6 +81,20 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         subprocess.run(["actionlint", str(project / ".github/workflows/tauri-build.yml")],
                        cwd=project, check=True)
 
+    def test_generated_guide_has_no_consecutive_blank_lines(self):
+        key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+        for target in (MACOS, WINDOWS):
+            with self.subTest(target=target):
+                result, project = self.render(
+                    f"tauri_updater_targets=[{target}]",
+                    f"tauri_updater_repository={REPO}",
+                    f"tauri_updater_public_key={key}",
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                guide = (project / "docs/tauri-updater.md").read_text()
+                self.assertNotIn("\n\n\n", guide)
+                self.assertEqual("## macOS ARM64 で有効にする" in guide, target == MACOS)
+
     def test_updater_target_must_have_zip_distribution(self):
         result, _ = self.render(f"tauri_release_targets=[{MACOS}]", f"tauri_updater_targets=[{WINDOWS}]")
         self.assertNotEqual(result.returncode, 0)
