@@ -1231,7 +1231,7 @@ class TemplateTest(unittest.TestCase):
             ),
             "tauri": (
                 ("use_python=false", "use_tauri=true"),
-                "{% if use_tauri %}src{% endif %}/main.ts",
+                "{% if use_tauri %}src{% endif %}/main.ts.jinja",
                 "src/main.ts",
                 "//",
             ),
@@ -1382,7 +1382,7 @@ class TemplateTest(unittest.TestCase):
                         "// template-code-update",
                     ),
                     ManagedStarter(
-                        "{% if use_tauri %}src{% endif %}/main.ts",
+                        "{% if use_tauri %}src{% endif %}/main.ts.jinja",
                         "src/main.ts",
                         "// template-code-update",
                     ),
@@ -1402,7 +1402,7 @@ class TemplateTest(unittest.TestCase):
                         "// template-code-update",
                     ),
                     ManagedStarter(
-                        "{% if use_tauri %}src-tauri{% endif %}/src/lib.rs",
+                        "{% if use_tauri %}src-tauri{% endif %}/src/lib.rs.jinja",
                         "src-tauri/src/lib.rs",
                         "// template-code-update",
                     ),

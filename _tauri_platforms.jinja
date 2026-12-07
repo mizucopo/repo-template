@@ -4,6 +4,10 @@
     "aarch64-pc-windows-msvc": ("windows-arm64", "Windows ARM64"),
     "aarch64-apple-darwin": ("macos-arm64", "macOS ARM64"),
 } -%}
+{% set tauri_updater_platforms = {
+    "x86_64-pc-windows-msvc": ("windows-x86_64", "nsis", "*-setup.exe", "-setup.exe"),
+    "aarch64-apple-darwin": ("darwin-aarch64", "macos", "*.app.tar.gz", ".app.tar.gz"),
+} -%}
 {% set tauri_runner_overrides = {"x86_64-unknown-linux-gnu": "ubuntu-22.04"} -%}
 {% macro tauri_zip_output(targets) -%}
 {{ '${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path' }}{% if 'x86_64-unknown-linux-gnu' in targets %} || steps.linux-zip.outputs.path{% endif %} }}

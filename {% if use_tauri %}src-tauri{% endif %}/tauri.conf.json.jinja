@@ -35,5 +35,12 @@
       "icons/icon.png"
     ],
     "targets": "all"
-  }
+  }{% if tauri_updater_targets | default([]) %},
+  "plugins": {
+    "updater": {
+      "pubkey": {{ tauri_updater_public_key | trim | tojson }},
+      "endpoints": [],
+      "requireSignedVersion": true
+    }
+  }{% endif %}
 }

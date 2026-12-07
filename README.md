@@ -60,6 +60,8 @@ Tauri は `tauri_release_targets` で Linux x86_64 も選べます。`tauri_dist
 
 公開方式は一つ選びます。任意の `use_gh_actions_tauri_homebrew_notify` は、安定版公開後に別 repository の Tap を通知します。Tap 側が配布物を検証し、Cask を更新します。
 
+Tauri 公式 Updater の署名付き安定版配布は `tauri_updater_targets` で Windows x64・macOS ARM64 を選択できます。既定は無効です。鍵・公開手順と共通ダイアログは、有効時に生成される **docs/tauri-updater.md** を参照してください。
+
 Tauri 配布を使う project で main が PR 必須の場合は、`tauri_release_commit=tag` を選べます。採番済みマニフェストとロックファイルは公開タグが指す commit に保存されます。既定の `main` では採番済み commit と公開タグを同時に push します。
 
 標準 Python Release でも、main が PR 必須の場合は `python_release_commit=tag` を選べます。公開タグから採番済みの `pyproject.toml` と `uv.lock` を取得できます。main の checkout を使う利用先の移行手順は、生成先の **docs/release.md** を参照してください。

@@ -42,7 +42,9 @@
   },
 {%- if use_tauri %}
   "dependencies": {
-    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}
+    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}{% if tauri_updater_targets | default([]) %},
+    "@tauri-apps/plugin-process": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"{% endif %}
   },
 {%- endif %}
   "devDependencies": {

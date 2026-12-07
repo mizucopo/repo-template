@@ -1,6 +1,27 @@
 {% from "_action_pins.yml.jinja" import action -%}
 {% from "_native_targets.yml.jinja" import native_targets -%}
-{% from "_tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_zip_output -%}
+{% from "_tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_zip_output, tauri_updater_platforms -%}
+{% set release_updater_targets = tauri_updater_targets | default([]) -%}
+{% set updater_matrix = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'" -%}
+{% macro updater_asset_names(prefix) -%}
+{% for target, (platform, _, _, suffix) in tauri_updater_platforms.items() if target in release_updater_targets -%}
+|{{ prefix }}-{{ platform }}{{ suffix }}|{{ prefix }}-{{ platform }}{{ suffix }}.sig
+{%- endfor -%}|latest.json
+{%- endmacro -%}
+{% macro build_updater(platform, bundle) %}      - name: Build signed {{ platform }} updater bundle
+        if: runner.os == '{{ platform }}' && {{ updater_matrix }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: {{ '${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: {{ '${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}' }}
+{% if platform == 'macOS' %}          APPLE_SIGNING_IDENTITY: "-"
+{% endif %}        run: |
+          set -euo pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Tauri updater signing key is required}"
+          config="$RUNNER_TEMP/tauri-updater-config.json"
+          python -I .github/scripts/tauri-updater.py config "$config"
+          npm run tauri -- build --target "$RUST_TARGET" --bundles {{ bundle }} --config "$config"
+{% endmacro -%}
 {% set platforms = [] -%}
 {% set excluded_platforms = [] -%}
 {% for target, (platform, _) in tauri_platforms.items() -%}
@@ -97,9 +118,14 @@ jobs:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
           RELEASE_ASSET_NAMES: "{% for platform in platforms %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
-          INSPECT_DRAFT_RELEASES: "true"
+{% if release_updater_targets %}          ZIP_PREFIX: {{ '${{ steps.metadata.outputs.zip_prefix }}' }}
+          IS_PRERELEASE: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
+{% endif %}          INSPECT_DRAFT_RELEASES: "true"
         run: |
-{% filter trim | indent(width=10, first=True) -%}
+{% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
+            RELEASE_ASSET_NAMES+="{{ updater_asset_names('$ZIP_PREFIX') }}"
+          fi
+{% endif %}{% filter trim | indent(width=10, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
 
@@ -173,13 +199,15 @@ jobs:
 {% for target, (platform, _) in tauri_platforms.items() if target in tauri_release_targets %}          - platform: {{ platform }}
             runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) }}
             target: {{ target }}
-{% endfor %}    env:
+{% if release_updater_targets %}            updater: {{ 'true' if target in release_updater_targets else 'false' }}
+{% endif %}{% endfor %}    env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
       RUST_TARGET: {{ '${{ matrix.target }}' }}
       NATIVE_PR_TARGET: {{ '${{ matrix.target }}' }}
       ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
       ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
-    steps:{{ checkout_numbered_release(read_only=true) }}
+{% if release_updater_targets %}      VERSION: {{ '${{ needs.preflight.outputs.version }}' }}
+{% endif %}    steps:{{ checkout_numbered_release(read_only=true) }}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
@@ -210,12 +238,40 @@ jobs:
 {% include '_native_project_hook.yml.jinja' %}
 {% endif %}{% set distribution_targets = tauri_release_targets -%}
 {% set distribution_smoke = tauri_distribution_smoke or tauri_distribution_smoke_script -%}
-{% include '_tauri_distribution.yml.jinja' %}      - name: Upload distribution ZIP
+{% include '_tauri_distribution.yml.jinja' %}{% if 'x86_64-pc-windows-msvc' in release_updater_targets %}{{ build_updater('Windows', 'nsis') }}{% endif %}{% if release_updater_targets %}      - name: Stage updater assets
+        if: {{ updater_matrix }}
+        id: updater-assets
+        shell: bash
+        run: python -I .github/scripts/tauri-updater.py stage "$RUNNER_TEMP/tauri-updater-assets"
+
+      - name: Upload updater package
+        if: {{ updater_matrix }}
         uses: {{ action('actions/upload-artifact') }}
         with:
-          path: {{ tauri_zip_output(distribution_targets) }}
+          name: {{ '${{ steps.updater-assets.outputs.package_name }}' }}
+          path: {{ '${{ steps.updater-assets.outputs.package }}' }}
           archive: false
+          overwrite: true
           if-no-files-found: error
+
+      - name: Upload updater signature
+        if: {{ updater_matrix }}
+        uses: {{ action('actions/upload-artifact') }}
+        with:
+          name: {{ '${{ steps.updater-assets.outputs.signature_name }}' }}
+          path: {{ '${{ steps.updater-assets.outputs.signature }}' }}
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+
+{% endif %}      - name: Upload distribution ZIP
+        uses: {{ action('actions/upload-artifact') }}
+        with:
+{% if release_updater_targets %}          name: {{ '${{ env.ZIP_PREFIX }}-${{ matrix.platform }}.zip' }}
+{% endif %}          path: {{ tauri_zip_output(distribution_targets) }}
+          archive: false
+{% if release_updater_targets %}          overwrite: true
+{% endif %}          if-no-files-found: error
 
   publish:
     env:
@@ -226,12 +282,16 @@ jobs:
     if: {{ "${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
     runs-on: ubuntu-latest
     steps:{{ checkout_numbered_release() }}
-{% include '_release_checkout.yml.jinja' %}
+{% include '_release_checkout.yml.jinja' %}{% if release_updater_targets %}
+      - name: Install Minisign for updater verification
+        if: needs.preflight.outputs.is_prerelease == 'false'
+        run: sudo apt-get update && sudo apt-get install -y minisign
+{% endif %}
       - name: Download distribution ZIPs
         if: needs.preflight.outputs.needs_build == 'true'
         uses: {{ action('actions/download-artifact') }}
         with:
-          pattern: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}-*.zip
+          pattern: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}-{{ '*' if release_updater_targets else '*.zip' }}
           path: {{ '${{ runner.temp }}' }}/release-assets
           merge-multiple: true
           skip-decompress: true
@@ -243,7 +303,7 @@ jobs:
         run: |
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
-          if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne {{ platforms | length }} ]; then
+          if [ "$(find "$artifact_dir" -maxdepth 1 -type f{% if release_updater_targets %} -name '*.zip'{% endif %} | wc -l)" -ne {{ platforms | length }} ]; then
             echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
@@ -265,7 +325,10 @@ jobs:
           INSPECT_DRAFT_RELEASES: "true"
         run: |
           RELEASE_ASSET_NAMES="{% for platform in platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
-          inspect_release_state() {
+{% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
+            RELEASE_ASSET_NAMES+="{{ updater_asset_names('$ZIP_PREFIX') }}"
+          fi
+{% endif %}          inspect_release_state() {
 {% filter indent(width=12, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
@@ -330,6 +393,9 @@ jobs:
           fi
 
 {% if excluded_platforms %}          reject_unselected_distribution_assets
+{% endif %}{% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
+            python -I .github/scripts/tauri-updater.py draft "$RELEASE_RESPONSE"
+          fi
 {% endif %}          artifact_dir="$RUNNER_TEMP/release-assets"
           for platform in {{ platforms | join(' ') }}; do
             asset_name="$ZIP_PREFIX-$platform.zip"
@@ -355,6 +421,10 @@ jobs:
 
           github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
 {% if excluded_platforms %}          reject_unselected_distribution_assets
+{% endif %}{% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
+            python -I .github/scripts/tauri-updater.py verify-draft "$RELEASE_RESPONSE"
+            github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
+          fi
 {% endif %}          if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
@@ -377,7 +447,7 @@ jobs:
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     outputs:
-      promoted: {{ '${{ steps.latest-state.outputs.promote_latest }}' }}
+      promoted: {{ '${{ steps.promote-updater.outputs.promoted }}' if release_updater_targets else '${{ steps.latest-state.outputs.promote_latest }}' }}
     permissions:
       contents: write
     needs: [preflight, publish]
@@ -392,12 +462,27 @@ jobs:
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python3 -I .github/scripts/release.py latest
 
-      - name: Mark GitHub Release as latest
+{% if release_updater_targets %}      - name: Install Minisign for updater verification
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        run: sudo apt-get update && sudo apt-get install -y minisign
+
+      - name: Verify published updater and mark GitHub Release as latest
+        id: promote-updater
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        env:
+          GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
+          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
+          ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
+        run: |
+          set -euo pipefail
+          python -I .github/scripts/tauri-updater.py promote "$TAG" >> "$GITHUB_OUTPUT"
+{%- else %}      - name: Mark GitHub Release as latest
         if: steps.latest-state.outputs.promote_latest == 'true'
         env:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
         run: gh release edit "$TAG" --latest
+{%- endif %}
 {%- if use_gh_actions_tauri_homebrew_notify %}
 
   notify-homebrew:

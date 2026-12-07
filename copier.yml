@@ -802,6 +802,45 @@ tauri_release_targets:
     Tauri の配布対象を一つ以上、重複なしで選択してください。
     {% endif %}
 
+tauri_updater_targets:
+  type: str
+  multiselect: true
+  choices:
+    - x86_64-pc-windows-msvc
+    - aarch64-apple-darwin
+  default: []
+  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  help: "Tauri 公式 Updater の署名付き安定版配布を有効にする対象（既定は空）"
+  validator: >-
+    {% if tauri_updater_targets and not (use_tauri and use_gh_actions_tauri_build) %}
+    Updater には Tauri 配布が必要です。
+    {% elif (tauri_updater_targets | unique | list | length) != (tauri_updater_targets | length) %}
+    Updater の対象は重複なしで選択してください。
+    {% endif %}
+    {% for target in tauri_updater_targets if target not in tauri_release_targets %}
+    Updater の対象は Tauri ZIP 配布対象にも含めてください。
+    {% endfor %}
+
+tauri_updater_repository:
+  type: str
+  default: ""
+  when: "{{ use_tauri and use_gh_actions_tauri_build and tauri_updater_targets }}"
+  help: "安定版を公開する GitHub リポジトリ（owner/repository）"
+  validator: >-
+    {% if tauri_updater_targets and not tauri_updater_repository | regex_search('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\Z') %}
+    Updater の公開先は owner/repository 形式で指定してください。
+    {% endif %}
+
+tauri_updater_public_key:
+  type: str
+  default: ""
+  when: "{{ use_tauri and use_gh_actions_tauri_build and tauri_updater_targets }}"
+  help: "Tauri signer generate で作成した .pub ファイルの内容（公開鍵）"
+  validator: >-
+    {% if tauri_updater_targets and not tauri_updater_public_key | trim | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\\Z') %}
+    Updater には Tauri が生成した Base64 形式の公開鍵を指定してください。
+    {% endif %}
+
 tauri_distribution_smoke:
   type: bool
   default: false

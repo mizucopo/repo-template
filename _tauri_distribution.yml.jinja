@@ -9,13 +9,14 @@
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
 
 {% endif %}      - name: Build macOS application
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS'{% if 'aarch64-apple-darwin' in release_updater_targets | default([]) %} && !({{ updater_matrix }}){% endif %}
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: "-"
         run: npm run tauri -- build --target "$RUST_TARGET" --bundles app
 
-      - name: Create Windows distribution ZIP
+{% if 'aarch64-apple-darwin' in release_updater_targets | default([]) %}{{ build_updater('macOS', 'app') }}
+{% endif %}      - name: Create Windows distribution ZIP
         if: runner.os == 'Windows'
         id: windows-zip
         shell: pwsh
