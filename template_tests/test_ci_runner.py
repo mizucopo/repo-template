@@ -93,7 +93,7 @@ class TemplateCIRunnerTest(unittest.TestCase):
         cases = (
             (["README.md", "docs/agents/domain.md"], "none"),
             (["README.md", "_rust_packaged_pr.yml.jinja"], "rust"),
-            (["{% if use_tauri %}src-tauri{% endif %}/src/lib.rs"], "tauri"),
+            (["{% if use_tauri %}src-tauri{% endif %}/src/lib.rs.jinja"], "tauri"),
             (["_tauri_distribution.yml.jinja", "_release_rust_builds.yml.jinja"], "both"),
             (["_action_pins.yml.jinja"], "both"),
             (["_rust_distribution.py.jinja"], "both"),

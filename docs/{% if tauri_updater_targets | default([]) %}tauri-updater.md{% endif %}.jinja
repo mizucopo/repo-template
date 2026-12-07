@@ -26,7 +26,7 @@ GitHub Release を Latest にする操作は共通ワークフローに任せて
 
 秘密鍵とパスワードの復元手段を、アプリごとにアクセスを制限した保管先に用意します。紛失、漏えい、失効時は署名と公開を停止し、Actions secrets を無効化または差し替えます。既に配布されたアプリは組み込まれた公開鍵を信頼するため、新しい鍵を含む版への手動再インストールを案内します。失効した秘密鍵での更新配布は行いません。
 
-Updater の署名は配布物の検証に使います。macOS の OS コード署名、公証、Gatekeeper は別途検証してください。現行の ad-hoc 署名で、Apple Silicon 実機の Homebrew 導入先への置換、再起動、Gatekeeper、利用者データの保持を確認します。正式な Developer ID 署名や公証が必要な場合は、その運用を導入してから macOS を有効にします。Gatekeeper、隔離属性、TLS の検証設定は維持します。
+Updater の署名は配布物の検証に使います。macOS の OS コード署名、公証、Gatekeeper は別途検証してください。現行の ad-hoc 署名で、Apple Silicon 実機の Homebrew 導入先への置換、再起動、Gatekeeper、利用者データの保持を確認します。Apple Silicon 上ではこのテンプレートの ad-hoc 仮アプリが `spctl --assess --type execute` で拒否されました。macOS の有効化条件は、配布用の Developer ID Application 署名、公証と配布物からの Gatekeeper 評価、Homebrew 導入版の置換・再起動の確認です。OS 署名用の証明書・認証情報はアップデート鍵から独立して管理します。Gatekeeper、隔離属性、TLS の検証設定は維持します。[Apple の公証ガイド](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ## 共通ダイアログを組み込む
 
