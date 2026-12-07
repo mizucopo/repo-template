@@ -239,6 +239,38 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from verified updater assets"):
             self.updater.verify_uploaded(self.release, self.work)
 
+    def test_draft_temporary_urls_are_verified_without_putting_them_in_the_manifest(self):
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        draft_ref = "untagged-0123456789abcdef0123"
+        origin = f"https://github.com/{REPO}/releases"
+        self.release["html_url"] = f"{origin}/tag/{draft_ref}"
+        for asset in self.release["assets"]:
+            asset["browser_download_url"] = f"{origin}/download/{draft_ref}/{asset['name']}"
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+        manifest = json.loads(self.contents["latest.json"])
+        self.assertEqual(manifest["platforms"]["darwin-aarch64"]["url"], self.updater.url(self.mac))
+        self.release["assets"][-1]["browser_download_url"] = f"{origin}/download/{draft_ref}/latest.json"
+        self.updater.verify_uploaded(self.release, self.work)
+        self.uploaded.clear()
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.uploaded, [])
+
+        asset = self.release["assets"][0]
+        with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+            self.updater.uploaded_asset({**self.release, "draft": False}, asset["name"])
+        for wrong_url in (
+            asset["browser_download_url"].replace(draft_ref, "untagged-deadbeef"),
+            asset["browser_download_url"].replace("https://github.com/", "https://example.invalid/"),
+            asset["browser_download_url"] + "?another=path",
+        ):
+            with self.subTest(url=wrong_url), patch.dict(asset, browser_download_url=wrong_url):
+                with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+                    self.updater.uploaded_asset(self.release, asset["name"])
+        with patch.dict(self.release, html_url=draft_ref):
+            with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+                self.updater.uploaded_asset(self.release, asset["name"])
+
     def test_draft_prerelease_and_older_release_cannot_be_made_latest(self):
         latest = {"id": 12, "tag_name": "v1.3.0+build.7", "draft": False, "prerelease": False}
         with patch.object(self.module, "gh_api") as api:

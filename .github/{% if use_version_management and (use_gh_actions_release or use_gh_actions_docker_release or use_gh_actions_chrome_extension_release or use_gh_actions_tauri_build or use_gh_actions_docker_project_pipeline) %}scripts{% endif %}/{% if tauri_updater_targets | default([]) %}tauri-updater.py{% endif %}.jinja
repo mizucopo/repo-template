@@ -226,7 +226,21 @@ class ReleaseUpdater:
         require(type(asset.get("id")) is int and asset["id"] > 0, f"Invalid asset ID: {name}")
         if asset.get("state") != "uploaded" or not asset.get("size", 0) > 0:
             return None
-        require(asset.get("browser_download_url") == self.url(name), f"Unexpected distribution URL: {name}")
+        url = asset.get("browser_download_url")
+        if url == self.url(name):
+            return asset
+        # GitHub uses a temporary release name for draft browser URLs.
+        release_base = f"https://github.com/{REPOSITORY}/releases"
+        draft_ref = re.fullmatch(
+            re.escape(f"{release_base}/tag/") + r"(untagged-[0-9a-f]+)",
+            str(release.get("html_url", "")),
+        )
+        require(
+            release["draft"] is True
+            and draft_ref is not None
+            and url == f"{release_base}/download/{draft_ref[1]}/{quote(name, safe='')}",
+            f"Unexpected distribution URL: {name}",
+        )
         return asset
 
     def read_release(self, release_id, *, draft):
