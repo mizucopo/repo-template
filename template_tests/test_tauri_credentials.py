@@ -1,5 +1,6 @@
-"""Opt-in credential contract generation and fail-closed execution."""
+"""OS-specific credential contracts and retirement scheduling."""
 
+import ast
 import os
 from pathlib import Path
 import shutil
@@ -18,84 +19,141 @@ class TauriCredentialContractTest(unittest.TestCase):
         return fixture.copy_template(*answers)
 
     def test_opt_in_and_unrelated_projects(self):
-        for answers, enabled in ((('use_tauri=true',), False),
-                                 (('use_python=true',), False),
-                                 (('use_tauri=true', 'tauri_credential_contract=true'), True)):
+        cases = (
+            (("use_tauri=true",), False, False),
+            (("use_python=true",), False, False),
+            (("use_tauri=true", "tauri_credential_contract=true"), True, False),
+            (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true"), True, True),
+            (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_retired_cleanup=true"), True, False),
+            (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true"), True, True),
+        )
+        for answers, enabled, migration in cases:
             with self.subTest(answers=answers):
                 result, project = self.render(*answers)
                 self.assertEqual(result.returncode, 0, result.stdout)
-                script = project / '.github/scripts/check-credential-contract.py'
-                contract = project / 'src-tauri/tests/credential_store_contract.rs'
-                guide = project / 'docs/tauri-credentials.md'
-                for path in (script, contract, guide):
-                    self.assertEqual(path.exists(), enabled, str(path))
-                if 'use_tauri=true' in answers:
-                    workflow = (project / '.github/workflows/tauri-quality-checks.yml').read_text()
-                    self.assertEqual('python3 .github/scripts/check-credential-contract.py' in workflow, enabled)
-                    self.assertEqual('runs-on: ubuntu-latest' in workflow, True)
-                    if enabled:
-                        self.assertNotIn('failed_migration_preserves_legacy', contract.read_text())
-                        self.assertNotIn('failed_migration_preserves_legacy', script.read_text())
-                        if shutil.which('rustfmt'):
-                            subprocess.run(['rustfmt', '--check', str(contract),
-                                            str(contract.parent / 'credential_contract/adapter.rs')], check=True)
+                paths = (
+                    ".github/scripts/check-credential-contract.py",
+                    "src-tauri/tests/credential_store_contract.rs",
+                    "src-tauri/src/credential_retirement.rs",
+                    "docs/tauri-credentials.md",
+                )
+                for path in paths:
+                    self.assertEqual((project / path).exists(), enabled, path)
+                if "use_tauri=true" in answers:
+                    workflow = (project / ".github/workflows/tauri-quality-checks.yml").read_text()
+                    self.assertEqual("python3 .github/scripts/check-credential-contract.py" in workflow, enabled)
+                    self.assertIn("runs-on: ubuntu-latest", workflow)
+                if enabled:
+                    contract = project / paths[1]
+                    guard = project / paths[0]
+                    self.assertEqual("failed_migration_preserves_all_legacy_values" in contract.read_text(), migration)
+                    self.assertEqual("failed_migration_preserves_all_legacy_values" in guard.read_text(), migration)
+                    retired = "tauri_credential_retired_cleanup=true" in answers
+                    self.assertEqual("retired_cleanup_failure_is_retryable" in contract.read_text(), retired)
+                    self.assertEqual("retired_cleanup_failure_is_retryable" in guard.read_text(), retired)
+                    if shutil.which("rustfmt"):
+                        subprocess.run(["rustfmt", "--edition", "2024", "--check", str(contract),
+                                        str(contract.parent / "credential_contract/adapter.rs"),
+                                        str(project / paths[2])], check=True)
 
-    def test_guard_rejects_missing_and_failed_tests(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
+    def test_guard_rejects_each_missing_test_and_failure(self):
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true")
         self.assertEqual(result.returncode, 0, result.stdout)
-        script = project / '.github/scripts/check-credential-contract.py'
+        script = project / ".github/scripts/check-credential-contract.py"
+        tree = ast.parse(script.read_text())
+        required = next(ast.literal_eval(node.value) for node in tree.body
+                        if isinstance(node, ast.Assign) and any(
+                            isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
+        self.assertEqual(len(required), 24)
         with tempfile.TemporaryDirectory() as tmp:
-            cargo = Path(tmp) / 'cargo'
+            cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
 [ "$1" = test ] && [ "$2" = --manifest-path ] && [ -f "$3" ] || exit 23
 case "$*" in
   *--list*) printf '%s\\n' "$LIST" ;;
-  *) exit "${TEST_EXIT:-0}" ;;
+  *--include-ignored*) exit "${TEST_EXIT:-0}" ;;
+  *) exit 24 ;;
 esac
 ''')
             cargo.chmod(0o755)
-            names = ['multiple_fields_share_one_item', 'update_and_delete_are_independent',
-                     'restart_restores_fields_without_new_items', 'failed_migration_preserves_legacy']
-            env = {**os.environ, 'PATH': tmp + os.pathsep + os.environ['PATH']}
-            def run(lines, exit_code='0'):
+            env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"]}
+
+            def run(names, exit_code="0"):
                 return subprocess.run([sys.executable, str(script)], cwd=project, capture_output=True,
-                                      text=True, env={**env, 'LIST': '\n'.join(lines), 'TEST_EXIT': exit_code})
-            listed = [name + ': test' for name in names]
-            self.assertEqual(run(listed).returncode, 0)
-            self.assertNotEqual(run(listed[:-1]).returncode, 0)
-            self.assertNotEqual(run(listed, '1').returncode, 0)
-            script.write_text(script.read_text().replace('src-tauri/Cargo.toml', 'src-taauri/Cargo.toml'))
-            self.assertNotEqual(run(listed).returncode, 0)
+                                      text=True, env={**env, "LIST": "\n".join(name + ": test" for name in names),
+                                                      "TEST_EXIT": exit_code})
 
-    @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
-    def test_generated_contract_executes_and_starter_fails(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
-        self.assertEqual(result.returncode, 0, result.stdout)
-        source = project / 'src-tauri/tests/credential_store_contract.rs'
-        executable = project / 'contract-test'
-        subprocess.run(['rustc', '--test', str(source), '-o', str(executable)], check=True)
-        run = subprocess.run([str(executable)], capture_output=True, text=True)
-        self.assertNotEqual(run.returncode, 0, run.stdout)
-        self.assertIn('connect the application and fake store', run.stdout)
+            self.assertEqual(run(required).returncode, 0)
+            for name in required:
+                with self.subTest(missing=name):
+                    self.assertNotEqual(run(required - {name}).returncode, 0)
+            self.assertNotEqual(run(required, "1").returncode, 0)
+            script.write_text(script.read_text().replace("src-tauri/Cargo.toml", "src-taauri/Cargo.toml"))
+            self.assertNotEqual(run(required).returncode, 0)
 
-    @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
-    def test_contract_detects_lost_fields_and_failed_migration_deletion(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
-        self.assertEqual(result.returncode, 0, result.stdout)
-        source = project / 'src-tauri/tests/credential_store_contract.rs'
-        adapter = source.parent / 'credential_contract/adapter.rs'
-        good = (Path(__file__).parent / 'fixtures/tauri_credentials/adapter.rs').read_text()
-        executable = project / 'contract-test'
-        for code, expected in (
-            (good, True),
-            (good.replace('self.fields.remove(field);', 'self.fields.clear();'), False),
-            (good.replace('self.fields.remove(field);',
-                          'if field == \"provider-a\" { self.fields.clear(); }'), False),
-            (good.replace('if self.fail_write {\n            return Err(());',
-                          'if self.fail_write {\n            self.legacy.clear();\n            return Err(());'), False),
+    @unittest.skipUnless(shutil.which("cargo-clippy"), "cargo clippy is required")
+    def test_generated_starter_passes_clippy_without_real_store(self):
+        for answers in (
+            ("use_tauri=true", "tauri_credential_contract=true"),
+            ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true"),
         ):
-            with self.subTest(expected=expected, code=code):
-                adapter.write_text(code)
-                subprocess.run(['rustc', '--test', str(source), '-o', str(executable)], check=True)
-                run = subprocess.run([str(executable)], capture_output=True, text=True)
-                self.assertEqual(run.returncode == 0, expected, run.stdout + run.stderr)
+            with self.subTest(answers=answers):
+                result, project = self.render(*answers)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "src").mkdir()
+                    (root / "src/lib.rs").write_text("")
+                    (root / "Cargo.toml").write_text('[package]\nname = "credential-fixture"\nversion = "0.1.0"\nedition = "2024"\n')
+                    shutil.copytree(project / "src-tauri/tests", root / "tests")
+                    shutil.copy(project / "src-tauri/src/credential_retirement.rs", root / "src/credential_retirement.rs")
+                    result = subprocess.run(
+                        ["cargo", "clippy", "--offline", "--all-targets", "--", "-D", "warnings"],
+                        cwd=root, capture_output=True, text=True, env={**os.environ, "CARGO_TARGET_DIR": str(root / "target")},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
+    def test_generated_contract_exercises_platforms_and_failure_paths(self):
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        source = project / "src-tauri/tests/credential_store_contract.rs"
+        adapter = source.parent / "credential_contract/adapter.rs"
+        helper = project / "src-tauri/src/credential_retirement.rs"
+        executable = project / "contract-test"
+
+        def compile_and_run():
+            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)], check=True)
+            return subprocess.run([str(executable)], capture_output=True, text=True)
+
+        starter = compile_and_run()
+        self.assertNotEqual(starter.returncode, 0, starter.stdout)
+        self.assertIn("connect the application and fake store", starter.stdout)
+        good = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
+        helper_good = helper.read_text()
+        mutations = (
+            good.replace("Platform::Windows => self.fields.len(),", "Platform::Windows => usize::from(!self.fields.is_empty()),"),
+            good.replace("Platform::Macos | Platform::Linux => usize::from(!self.fields.is_empty()),",
+                         "Platform::Macos | Platform::Linux => self.fields.len(),"),
+            good.replace("self.fields.remove(field);", "self.fields.clear();"),
+            good.replace("if self.fail_readback {", "if false && self.fail_readback {"),
+            good.replace("if self.old_active || self.unavailable {", "if self.unavailable {"),
+            good.replace("self.retired.remove(&id);", "let _ = &id;"),
+            good.replace("if !self.old_active {", "if true {"),
+            good.replace("self.legacy.insert(field, value);\n            return Err(());",
+                         "self.legacy.insert(field, value);\n            self.legacy.clear();\n            return Ok(());"),
+        )
+        adapter.write_text(good)
+        passed = compile_and_run()
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        for mutant in mutations:
+            with self.subTest(mutant=mutant):
+                self.assertNotEqual(mutant, good, "mutation did not alter fixture")
+                adapter.write_text(mutant)
+                failed = compile_and_run()
+                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        adapter.write_text(good)
+        helper.write_text(helper_good.replace("u32::from(self.month - 1) + 3", "u32::from(self.month - 1) + 2"))
+        self.assertNotEqual(helper.read_text(), helper_good)
+        failed = compile_and_run()
+        self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)

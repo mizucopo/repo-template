@@ -1,20 +1,55 @@
+use super::{Platform, credential_retirement::Date};
 use std::collections::BTreeMap;
 
 pub struct Harness {
+    platform: Platform,
     fields: BTreeMap<String, String>,
+    scope: String,
+    other_scopes: BTreeMap<String, BTreeMap<String, String>>,
     legacy: BTreeMap<String, String>,
-    fail_write: bool,
+    writes_before_failure: Option<usize>,
+    fail_readback: bool,
+    fail_cleanup: bool,
+    ignore_cleanup: bool,
+    old_active: bool,
+    race_update: Option<(String, String)>,
+    unavailable: bool,
+    retired: BTreeMap<String, (String, Option<Date>)>,
+    retired_accesses: usize,
+    fail_retired_cleanup: bool,
+    ignore_retired_cleanup: bool,
 }
 
 impl Harness {
-    pub fn new() -> Self {
+    pub fn new(platform: Platform) -> Self {
         Self {
+            platform,
             fields: BTreeMap::new(),
+            scope: "production".into(),
+            other_scopes: BTreeMap::new(),
             legacy: BTreeMap::new(),
-            fail_write: false,
+            writes_before_failure: None,
+            fail_readback: false,
+            fail_cleanup: false,
+            ignore_cleanup: false,
+            old_active: false,
+            race_update: None,
+            unavailable: false,
+            retired: BTreeMap::new(),
+            retired_accesses: 0,
+            fail_retired_cleanup: false,
+            ignore_retired_cleanup: false,
         }
     }
     pub fn set(&mut self, field: &str, value: Option<&str>) -> Result<(), ()> {
+        if self.unavailable || (self.old_active && self.legacy.contains_key(field)) {
+            return Err(());
+        }
+        if matches!(self.platform, Platform::Windows)
+            && value.is_some_and(|value| value.len() > 2560)
+        {
+            return Err(());
+        }
         if let Some(value) = value {
             self.fields.insert(field.into(), value.into());
         } else {
@@ -23,11 +58,41 @@ impl Harness {
         Ok(())
     }
     pub fn get(&self, field: &str) -> Result<Option<String>, ()> {
+        if self.unavailable {
+            return Err(());
+        }
         Ok(self.fields.get(field).cloned())
+    }
+    pub fn select_scope(&mut self, scope: &str) {
+        let previous = std::mem::take(&mut self.fields);
+        self.other_scopes.insert(self.scope.clone(), previous);
+        self.scope = scope.into();
+        self.fields = self.other_scopes.remove(scope).unwrap_or_default();
     }
     pub fn restart(&mut self) {}
     pub fn item_count(&self) -> usize {
-        usize::from(!self.fields.is_empty())
+        let current = match self.platform {
+            Platform::Windows => self.fields.len(),
+            Platform::Macos | Platform::Linux => usize::from(!self.fields.is_empty()),
+        };
+        let other = self
+            .other_scopes
+            .values()
+            .map(|fields| match self.platform {
+                Platform::Windows => fields.len(),
+                Platform::Macos | Platform::Linux => usize::from(!fields.is_empty()),
+            })
+            .sum::<usize>();
+        current + other + usize::from(!self.legacy.is_empty())
+    }
+    pub fn set_visible(&mut self, _field: &str, _visible: bool) {}
+    pub fn set_selected(&mut self, _field: &str, _selected: bool) {}
+    pub fn set_enabled(&mut self, _field: &str, _enabled: bool) {}
+    pub fn run_local_operation(&self) -> Result<(), ()> {
+        Ok(())
+    }
+    pub fn set_unavailable(&mut self, unavailable: bool) {
+        self.unavailable = unavailable;
     }
     pub fn seed_legacy(&mut self, field: &str, value: &str) {
         self.legacy.insert(field.into(), value.into());
@@ -35,15 +100,129 @@ impl Harness {
     pub fn legacy(&self, field: &str) -> Option<String> {
         self.legacy.get(field).cloned()
     }
-    pub fn fail_next_write(&mut self) {
-        self.fail_write = true;
+    pub fn destination(&self, field: &str) -> Option<String> {
+        self.fields.get(field).cloned()
+    }
+    pub fn race_legacy_update(&mut self, field: &str, value: &str) {
+        self.race_update = Some((field.into(), value.into()));
+    }
+    pub fn old_update_was_blocked(&self) -> bool {
+        false
+    }
+    pub fn fail_write_after(&mut self, count: usize) {
+        self.writes_before_failure = Some(count);
+    }
+    pub fn fail_next_readback(&mut self) {
+        self.fail_readback = true;
+    }
+    pub fn ignore_next_cleanup(&mut self) {
+        self.ignore_cleanup = true;
+    }
+    pub fn fail_next_cleanup(&mut self) {
+        self.fail_cleanup = true;
+    }
+    pub fn set_old_version_active(&mut self, active: bool) {
+        self.old_active = active;
+    }
+    pub fn seed_retired(&mut self, id: &str, value: &str, release_jst: Option<&str>) {
+        self.retired
+            .insert(id.into(), (value.into(), release_jst.and_then(parse_date)));
+    }
+    pub fn retired(&self, id: &str) -> Option<String> {
+        self.retired.get(id).map(|(value, _)| value.clone())
+    }
+    pub fn retired_accesses(&self) -> usize {
+        self.retired_accesses
+    }
+    pub fn ignore_next_retired_cleanup(&mut self) {
+        self.ignore_retired_cleanup = true;
+    }
+    pub fn fail_next_retired_cleanup(&mut self) {
+        self.fail_retired_cleanup = true;
+    }
+    pub fn cleanup_retired(&mut self, today_jst: Option<&str>) -> Result<(), ()> {
+        let today = today_jst.and_then(parse_date);
+        let due: Vec<String> = self
+            .retired
+            .iter()
+            .filter_map(|(id, (_, release))| {
+                let deadline = release.and_then(Date::three_months_later)?;
+                today.filter(|now| *now >= deadline).map(|_| id.clone())
+            })
+            .collect();
+        for id in due {
+            self.retired_accesses += 1;
+            if self.fail_retired_cleanup {
+                self.fail_retired_cleanup = false;
+                return Err(());
+            }
+            if self.ignore_retired_cleanup {
+                self.ignore_retired_cleanup = false;
+                return Err(());
+            }
+            if !self.old_active {
+                self.retired.remove(&id);
+            }
+        }
+        Ok(())
     }
     pub fn migrate(&mut self) -> Result<(), ()> {
-        if self.fail_write {
+        if self.old_active || self.unavailable {
             return Err(());
         }
-        self.fields.extend(self.legacy.clone());
+        for (field, value) in &self.legacy {
+            if self
+                .fields
+                .get(field)
+                .is_some_and(|current| current != value)
+            {
+                return Err(());
+            }
+        }
+        for (field, value) in &self.legacy {
+            if matches!(self.platform, Platform::Windows) && value.len() > 2560 {
+                return Err(());
+            }
+            if self.fields.contains_key(field) {
+                continue;
+            }
+            if let Some(left) = self.writes_before_failure.as_mut() {
+                if *left == 0 {
+                    self.writes_before_failure = None;
+                    return Err(());
+                }
+                *left -= 1;
+            }
+            self.fields.insert(field.clone(), value.clone());
+        }
+        if let Some((field, value)) = self.race_update.take() {
+            self.legacy.insert(field, value);
+            return Err(());
+        }
+        if self.fail_readback {
+            self.fail_readback = false;
+            return Err(());
+        }
+        if self.fail_cleanup {
+            self.fail_cleanup = false;
+            return Err(());
+        }
+        if self.ignore_cleanup {
+            self.ignore_cleanup = false;
+            return Err(());
+        }
         self.legacy.clear();
         Ok(())
     }
+}
+
+fn parse_date(value: &str) -> Option<Date> {
+    let mut parts = value.split('-');
+    let year = parts.next()?.parse().ok()?;
+    let month = parts.next()?.parse().ok()?;
+    let day = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Date::new(year, month, day)
 }

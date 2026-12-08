@@ -40,7 +40,7 @@ Docker PR 品質確認は既定で従来どおり Ubuntu 単一 job を生成し
 
 `use_rust=true` と `use_tauri=true` を指定すると、ルートの Rust CLI と `src-tauri/` のデスクトップアプリを併用できます。両方の品質ワークフローと各 Cargo プロジェクトの Dependabot 設定を生成します。`use_gh_actions_tauri_build=true` で Tauri の ZIP 配布を有効にでき、採番時は二つの Cargo プロジェクトのバージョンを揃えます。併用時は他の公開ワークフロー、追加のネイティブ PR 検証、cargo-audit は利用できません。
 
-永続認証情報のある Tauri アプリでは `tauri_credential_contract=true` を選び、生成先の **docs/tauri-credentials.md** に従って製品実装と偽ストアを接続します。通常の Tauri PR 品質チェックが契約テストを必須実行します。既定は無効です。
+永続認証情報のある Tauri アプリでは `tauri_credential_contract=true` を選び、生成先の **docs/tauri-credentials.md** に従って製品実装と偽ストアを接続します。通常の Tauri PR 品質チェックが macOS・Linux の一項目と Windows の用途別項目を偽ストアで検証します。旧形式の移行や完全廃止項目の整理も、該当するアプリで追加の契約テストを有効にします。既定は無効です。
 
 Tauri と Chrome Extension は同時に選べません。Tauri の表示名 `tauri_product_name` と package 名 `tauri_package_name` は別です。package 名の既定値は `project_name` で、回答で明示的に変更できます。icon は初回生成後に project が所有し、更新時も変更・削除を保持します。
 

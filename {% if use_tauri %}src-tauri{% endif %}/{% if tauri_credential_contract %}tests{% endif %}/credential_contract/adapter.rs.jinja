@@ -1,9 +1,10 @@
-// Replace this adapter with calls to the application's real credential implementation,
-// injecting an isolated in-memory backend. Never connect these tests to an OS store.
+// Connect the real application to an isolated fake store. Never use an OS store.
+use super::Platform;
+
 pub struct Harness;
 
 impl Harness {
-    pub fn new() -> Self {
+    pub fn new(_platform: Platform) -> Self {
         unimplemented!("connect the application and fake store")
     }
     pub fn set(&mut self, _field: &str, _value: Option<&str>) -> Result<(), ()> {
@@ -12,10 +13,31 @@ impl Harness {
     pub fn get(&self, _field: &str) -> Result<Option<String>, ()> {
         unimplemented!()
     }
+    pub fn select_scope(&mut self, _scope: &str) {
+        unimplemented!()
+    }
     pub fn restart(&mut self) {
         unimplemented!()
     }
     pub fn item_count(&self) -> usize {
+        unimplemented!()
+    }
+    pub fn set_visible(&mut self, _field: &str, _visible: bool) {
+        unimplemented!()
+    }
+    pub fn set_selected(&mut self, _field: &str, _selected: bool) {
+        unimplemented!()
+    }
+    pub fn set_enabled(&mut self, _field: &str, _enabled: bool) {
+        unimplemented!()
+    }
+{% if tauri_credential_legacy_migration or tauri_credential_retired_cleanup %}    pub fn set_old_version_active(&mut self, _active: bool) {
+        unimplemented!()
+    }
+{% endif %}    pub fn run_local_operation(&self) -> Result<(), ()> {
+        unimplemented!()
+    }
+    pub fn set_unavailable(&mut self, _unavailable: bool) {
         unimplemented!()
     }
 {% if tauri_credential_legacy_migration %}    pub fn seed_legacy(&mut self, _field: &str, _value: &str) {
@@ -24,10 +46,46 @@ impl Harness {
     pub fn legacy(&self, _field: &str) -> Option<String> {
         unimplemented!()
     }
-    pub fn fail_next_write(&mut self) {
+    pub fn destination(&self, _field: &str) -> Option<String> {
+        unimplemented!()
+    }
+    pub fn race_legacy_update(&mut self, _field: &str, _value: &str) {
+        unimplemented!()
+    }
+    pub fn old_update_was_blocked(&self) -> bool {
+        unimplemented!()
+    }
+    pub fn fail_write_after(&mut self, _successful_writes: usize) {
+        unimplemented!()
+    }
+    pub fn fail_next_readback(&mut self) {
+        unimplemented!()
+    }
+    pub fn ignore_next_cleanup(&mut self) {
+        unimplemented!()
+    }
+    pub fn fail_next_cleanup(&mut self) {
         unimplemented!()
     }
     pub fn migrate(&mut self) -> Result<(), ()> {
+        unimplemented!()
+    }
+{% endif %}{% if tauri_credential_retired_cleanup %}    pub fn seed_retired(&mut self, _id: &str, _value: &str, _release_jst: Option<&str>) {
+        unimplemented!()
+    }
+    pub fn retired(&self, _id: &str) -> Option<String> {
+        unimplemented!()
+    }
+    pub fn retired_accesses(&self) -> usize {
+        unimplemented!()
+    }
+    pub fn ignore_next_retired_cleanup(&mut self) {
+        unimplemented!()
+    }
+    pub fn fail_next_retired_cleanup(&mut self) {
+        unimplemented!()
+    }
+    pub fn cleanup_retired(&mut self, _today_jst: Option<&str>) -> Result<(), ()> {
         unimplemented!()
     }
 {% endif %}}
