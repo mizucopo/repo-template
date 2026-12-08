@@ -18,7 +18,7 @@ impl Harness {
     pub fn item_count(&self) -> usize {
         unimplemented!()
     }
-    pub fn seed_legacy(&mut self, _field: &str, _value: &str) {
+{% if tauri_credential_legacy_migration %}    pub fn seed_legacy(&mut self, _field: &str, _value: &str) {
         unimplemented!()
     }
     pub fn legacy(&self, _field: &str) -> Option<String> {
@@ -30,4 +30,4 @@ impl Harness {
     pub fn migrate(&mut self) -> Result<(), ()> {
         unimplemented!()
     }
-}
+{% endif %}}

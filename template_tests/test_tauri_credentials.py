@@ -33,9 +33,15 @@ class TauriCredentialContractTest(unittest.TestCase):
                     workflow = (project / '.github/workflows/tauri-quality-checks.yml').read_text()
                     self.assertEqual('python3 .github/scripts/check-credential-contract.py' in workflow, enabled)
                     self.assertEqual('runs-on: ubuntu-latest' in workflow, True)
+                    if enabled:
+                        self.assertNotIn('failed_migration_preserves_legacy', contract.read_text())
+                        self.assertNotIn('failed_migration_preserves_legacy', script.read_text())
+                        if shutil.which('rustfmt'):
+                            subprocess.run(['rustfmt', '--check', str(contract),
+                                            str(contract.parent / 'credential_contract/adapter.rs')], check=True)
 
     def test_guard_rejects_missing_and_failed_tests(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true')
+        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
         self.assertEqual(result.returncode, 0, result.stdout)
         script = project / '.github/scripts/check-credential-contract.py'
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,7 +66,7 @@ esac
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_generated_contract_executes_and_starter_fails(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true')
+        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
         self.assertEqual(result.returncode, 0, result.stdout)
         source = project / 'src-tauri/tests/credential_store_contract.rs'
         executable = project / 'contract-test'
@@ -71,7 +77,7 @@ esac
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_contract_detects_lost_fields_and_failed_migration_deletion(self):
-        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true')
+        result, project = self.render('use_tauri=true', 'tauri_credential_contract=true', 'tauri_credential_legacy_migration=true')
         self.assertEqual(result.returncode, 0, result.stdout)
         source = project / 'src-tauri/tests/credential_store_contract.rs'
         adapter = source.parent / 'credential_contract/adapter.rs'
@@ -80,6 +86,8 @@ esac
         for code, expected in (
             (good, True),
             (good.replace('self.fields.remove(field);', 'self.fields.clear();'), False),
+            (good.replace('self.fields.remove(field);',
+                          'if field == \"provider-a\" { self.fields.clear(); }'), False),
             (good.replace('if self.fail_write {\n            return Err(());',
                           'if self.fail_write {\n            self.legacy.clear();\n            return Err(());'), False),
         ):
