@@ -216,6 +216,16 @@ use_tauri:
     Tauri と Chrome Extension は package.json と src/ を共有するため、同時には利用できません。
     {% endif %}
 
+tauri_credential_contract:
+  type: bool
+  default: false
+  when: "{{ use_tauri }}"
+  help: "永続認証情報の保管・移行テストを必須にする"
+  validator: >-
+    {% if tauri_credential_contract and not use_tauri %}
+    認証情報テストには use_tauri=true が必要です。
+    {% endif %}
+
 use_version_management:
   type: bool
   default: true
