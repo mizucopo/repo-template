@@ -124,8 +124,8 @@ esac
 
         def compile_and_run():
             subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
-                           check=True, capture_output=True, text=True)
-            return subprocess.run([str(executable)], capture_output=True, text=True)
+                           check=True, capture_output=True, text=True, timeout=60)
+            return subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
 
         starter = compile_and_run()
         self.assertNotEqual(starter.returncode, 0, starter.stdout)
@@ -140,7 +140,7 @@ esac
             good.replace("if self.fail_readback {", "if false && self.fail_readback {"),
             good.replace("if self.old_active || self.unavailable {", "if self.unavailable {"),
             good.replace("(self.old_active || value.is_none())", "self.old_active"),
-            good.replace('self.set("provider-a", Some("new-a"))?;', ''),
+            good.replace("let synchronize = true;", "let synchronize = false;"),
             good.replace("for _ in &self.legacy {", 'if self.readbacks_before_failure == Some(1) { self.legacy.remove("provider-a"); }\n        for _ in &self.legacy {'),
             good.replace("self.retired.remove(&id);", "let _ = &id;"),
             good.replace("if !self.old_active {", "if true {"),

@@ -1,5 +1,9 @@
 use super::{Platform, credential_retirement::Date};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Barrier, Mutex},
+    thread,
+};
 
 pub struct Harness {
     platform: Platform,
@@ -8,6 +12,7 @@ pub struct Harness {
     other_scopes: BTreeMap<String, BTreeMap<String, String>>,
     legacy: BTreeMap<String, String>,
     writes_before_failure: Option<usize>,
+    fail_too_large: bool,
     fail_readback: bool,
     readbacks_before_failure: Option<usize>,
     fail_cleanup: bool,
@@ -31,6 +36,7 @@ impl Harness {
             other_scopes: BTreeMap::new(),
             legacy: BTreeMap::new(),
             writes_before_failure: None,
+            fail_too_large: false,
             fail_readback: false,
             readbacks_before_failure: None,
             fail_cleanup: false,
@@ -70,8 +76,23 @@ impl Harness {
         Ok(self.fields.get(field).cloned())
     }
     pub fn race_new_version_updates(&mut self) -> Result<(), ()> {
-        self.set("provider-a", Some("new-a"))?;
-        self.set("provider-b", Some("new-b"))
+        let synchronize = true;
+        let first = RaceClient {
+            platform: self.platform,
+            items: Arc::new(Mutex::new(self.fields.clone())),
+            exclusive: Arc::new(Mutex::new(())),
+            start: Arc::new(Barrier::new(2)),
+            stale_reads: Arc::new(Barrier::new(2)),
+            synchronize,
+        };
+        let second = first.clone();
+        let items = Arc::clone(&first.items);
+        let a = thread::spawn(move || first.update("provider-a", "new-a"));
+        let b = thread::spawn(move || second.update("provider-b", "new-b"));
+        a.join().map_err(|_| ())?;
+        b.join().map_err(|_| ())?;
+        self.fields = items.lock().map_err(|_| ())?.clone();
+        Ok(())
     }
     pub fn select_scope(&mut self, scope: &str) {
         let previous = std::mem::take(&mut self.fields);
@@ -134,6 +155,9 @@ impl Harness {
     }
     pub fn fail_write_after(&mut self, count: usize) {
         self.writes_before_failure = Some(count);
+    }
+    pub fn fail_next_destination_too_large(&mut self) {
+        self.fail_too_large = true;
     }
     pub fn fail_readback_after(&mut self, count: usize) {
         self.readbacks_before_failure = Some(count);
@@ -212,6 +236,10 @@ impl Harness {
             }
         }
         for (field, value) in &self.legacy {
+            if self.fail_too_large {
+                self.fail_too_large = false;
+                return Err(());
+            }
             if matches!(self.platform, Platform::Windows) && value.len() > 2560 {
                 return Err(());
             }
@@ -266,4 +294,36 @@ fn parse_date(value: &str) -> Option<Date> {
         return None;
     }
     Date::new(year, month, day)
+}
+
+// Two independent clients share a fake OS store. Without the shared lock, the
+// read barrier forces both grouped-item snapshots to precede either write.
+#[derive(Clone)]
+struct RaceClient {
+    platform: Platform,
+    items: Arc<Mutex<BTreeMap<String, String>>>,
+    exclusive: Arc<Mutex<()>>,
+    start: Arc<Barrier>,
+    stale_reads: Arc<Barrier>,
+    synchronize: bool,
+}
+
+impl RaceClient {
+    fn update(&self, field: &str, value: &str) {
+        self.start.wait();
+        let _guard = self.synchronize.then(|| self.exclusive.lock().unwrap());
+        let mut snapshot = self.items.lock().unwrap().clone();
+        if !self.synchronize {
+            self.stale_reads.wait();
+        }
+        if matches!(self.platform, Platform::Windows) {
+            self.items
+                .lock()
+                .unwrap()
+                .insert(field.into(), value.into());
+        } else {
+            snapshot.insert(field.into(), value.into());
+            *self.items.lock().unwrap() = snapshot;
+        }
+    }
 }
