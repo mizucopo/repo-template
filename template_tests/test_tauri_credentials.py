@@ -64,7 +64,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 24)
+        self.assertEqual(len(required), 28)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -123,7 +123,8 @@ esac
         executable = project / "contract-test"
 
         def compile_and_run():
-            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)], check=True)
+            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
+                           check=True, capture_output=True, text=True)
             return subprocess.run([str(executable)], capture_output=True, text=True)
 
         starter = compile_and_run()
@@ -138,12 +139,25 @@ esac
             good.replace("self.fields.remove(field);", "self.fields.clear();"),
             good.replace("if self.fail_readback {", "if false && self.fail_readback {"),
             good.replace("if self.old_active || self.unavailable {", "if self.unavailable {"),
+            good.replace("(self.old_active || value.is_none())", "self.old_active"),
+            good.replace('self.set("provider-a", Some("new-a"))?;', ''),
+            good.replace("for _ in &self.legacy {", 'if self.readbacks_before_failure == Some(1) { self.legacy.remove("provider-a"); }\n        for _ in &self.legacy {'),
             good.replace("self.retired.remove(&id);", "let _ = &id;"),
             good.replace("if !self.old_active {", "if true {"),
+            good.replace("Err(()) => Err(()),", "Err(()) => { self.fallback_uses += 1; Ok(fallback.into()) },"),
+            good.replace(".filter(|(id, _)| id.starts_with(&prefix))", ".filter(|(_, _)| true)"),
             good.replace("self.legacy.insert(field, value);\n            return Err(());",
                          "self.legacy.insert(field, value);\n            self.legacy.clear();\n            return Ok(());"),
         )
         adapter.write_text(good)
+        passed = compile_and_run()
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        safe_transfer = good.replace(
+            "self.legacy.insert(field, value);\n            return Err(());",
+            "self.fields.insert(field, value);\n            self.legacy.clear();\n            return Ok(());",
+        )
+        self.assertNotEqual(safe_transfer, good)
+        adapter.write_text(safe_transfer)
         passed = compile_and_run()
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         for mutant in mutations:
@@ -154,6 +168,13 @@ esac
                 self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
         adapter.write_text(good)
         helper.write_text(helper_good.replace("u32::from(self.month - 1) + 3", "u32::from(self.month - 1) + 2"))
+        self.assertNotEqual(helper.read_text(), helper_good)
+        failed = compile_and_run()
+        self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        helper.write_text(helper_good.replace(
+            '|| !matches!((today_jst, deadline), (Some(today), Some(due)) if today >= due)',
+            '|| false',
+        ))
         self.assertNotEqual(helper.read_text(), helper_good)
         failed = compile_and_run()
         self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)

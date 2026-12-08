@@ -9,11 +9,13 @@ pub struct Harness {
     legacy: BTreeMap<String, String>,
     writes_before_failure: Option<usize>,
     fail_readback: bool,
+    readbacks_before_failure: Option<usize>,
     fail_cleanup: bool,
     ignore_cleanup: bool,
     old_active: bool,
     race_update: Option<(String, String)>,
     unavailable: bool,
+    fallback_uses: usize,
     retired: BTreeMap<String, (String, Option<Date>)>,
     retired_accesses: usize,
     fail_retired_cleanup: bool,
@@ -30,11 +32,13 @@ impl Harness {
             legacy: BTreeMap::new(),
             writes_before_failure: None,
             fail_readback: false,
+            readbacks_before_failure: None,
             fail_cleanup: false,
             ignore_cleanup: false,
             old_active: false,
             race_update: None,
             unavailable: false,
+            fallback_uses: 0,
             retired: BTreeMap::new(),
             retired_accesses: 0,
             fail_retired_cleanup: false,
@@ -42,7 +46,9 @@ impl Harness {
         }
     }
     pub fn set(&mut self, field: &str, value: Option<&str>) -> Result<(), ()> {
-        if self.unavailable || (self.old_active && self.legacy.contains_key(field)) {
+        if self.unavailable
+            || (self.legacy.contains_key(field) && (self.old_active || value.is_none()))
+        {
             return Err(());
         }
         if matches!(self.platform, Platform::Windows)
@@ -62,6 +68,10 @@ impl Harness {
             return Err(());
         }
         Ok(self.fields.get(field).cloned())
+    }
+    pub fn race_new_version_updates(&mut self) -> Result<(), ()> {
+        self.set("provider-a", Some("new-a"))?;
+        self.set("provider-b", Some("new-b"))
     }
     pub fn select_scope(&mut self, scope: &str) {
         let previous = std::mem::take(&mut self.fields);
@@ -88,6 +98,19 @@ impl Harness {
     pub fn set_visible(&mut self, _field: &str, _visible: bool) {}
     pub fn set_selected(&mut self, _field: &str, _selected: bool) {}
     pub fn set_enabled(&mut self, _field: &str, _enabled: bool) {}
+    pub fn resolve_for_operation(&mut self, field: &str, fallback: &str) -> Result<String, ()> {
+        match self.get(field) {
+            Ok(Some(value)) => Ok(value),
+            Ok(None) => {
+                self.fallback_uses += 1;
+                Ok(fallback.into())
+            }
+            Err(()) => Err(()),
+        }
+    }
+    pub fn fallback_uses(&self) -> usize {
+        self.fallback_uses
+    }
     pub fn run_local_operation(&self) -> Result<(), ()> {
         Ok(())
     }
@@ -112,6 +135,9 @@ impl Harness {
     pub fn fail_write_after(&mut self, count: usize) {
         self.writes_before_failure = Some(count);
     }
+    pub fn fail_readback_after(&mut self, count: usize) {
+        self.readbacks_before_failure = Some(count);
+    }
     pub fn fail_next_readback(&mut self) {
         self.fail_readback = true;
     }
@@ -125,11 +151,15 @@ impl Harness {
         self.old_active = active;
     }
     pub fn seed_retired(&mut self, id: &str, value: &str, release_jst: Option<&str>) {
-        self.retired
-            .insert(id.into(), (value.into(), release_jst.and_then(parse_date)));
+        self.retired.insert(
+            format!("{}:{id}", self.scope),
+            (value.into(), release_jst.and_then(parse_date)),
+        );
     }
     pub fn retired(&self, id: &str) -> Option<String> {
-        self.retired.get(id).map(|(value, _)| value.clone())
+        self.retired
+            .get(&format!("{}:{id}", self.scope))
+            .map(|(value, _)| value.clone())
     }
     pub fn retired_accesses(&self) -> usize {
         self.retired_accesses
@@ -142,9 +172,11 @@ impl Harness {
     }
     pub fn cleanup_retired(&mut self, today_jst: Option<&str>) -> Result<(), ()> {
         let today = today_jst.and_then(parse_date);
+        let prefix = format!("{}:", self.scope);
         let due: Vec<String> = self
             .retired
             .iter()
+            .filter(|(id, _)| id.starts_with(&prefix))
             .filter_map(|(id, (_, release))| {
                 let deadline = release.and_then(Date::three_months_later)?;
                 today.filter(|now| *now >= deadline).map(|_| id.clone())
@@ -202,6 +234,15 @@ impl Harness {
         if self.fail_readback {
             self.fail_readback = false;
             return Err(());
+        }
+        for _ in &self.legacy {
+            if let Some(left) = self.readbacks_before_failure.as_mut() {
+                if *left == 0 {
+                    self.readbacks_before_failure = None;
+                    return Err(());
+                }
+                *left -= 1;
+            }
         }
         if self.fail_cleanup {
             self.fail_cleanup = false;
