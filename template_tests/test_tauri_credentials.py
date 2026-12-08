@@ -47,6 +47,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / 'cargo'
             cargo.write_text('''#!/bin/sh
+[ "$1" = test ] && [ "$2" = --manifest-path ] && [ -f "$3" ] || exit 23
 case "$*" in
   *--list*) printf '%s\\n' "$LIST" ;;
   *) exit "${TEST_EXIT:-0}" ;;
@@ -63,6 +64,8 @@ esac
             self.assertEqual(run(listed).returncode, 0)
             self.assertNotEqual(run(listed[:-1]).returncode, 0)
             self.assertNotEqual(run(listed, '1').returncode, 0)
+            script.write_text(script.read_text().replace('src-tauri/Cargo.toml', 'src-taauri/Cargo.toml'))
+            self.assertNotEqual(run(listed).returncode, 0)
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_generated_contract_executes_and_starter_fails(self):
