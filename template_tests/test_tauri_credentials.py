@@ -26,6 +26,7 @@ class TauriCredentialContractTest(unittest.TestCase):
             (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true"), True, True),
             (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_retired_cleanup=true"), True, False),
             (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true"), True, True),
+            (("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_allow_legacy_race=true"), True, True),
         )
         for answers, enabled, migration in cases:
             with self.subTest(answers=answers):
@@ -64,7 +65,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 29)
+        self.assertEqual(len(required), 30)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -96,6 +97,7 @@ esac
         for answers in (
             ("use_tauri=true", "tauri_credential_contract=true"),
             ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true"),
+            ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_allow_legacy_race=true"),
         ):
             with self.subTest(answers=answers):
                 result, project = self.render(*answers)
@@ -140,6 +142,32 @@ esac
         for platforms in ("", "Platform::Windows, Platform::Windows"):
             with self.subTest(invalid=platforms):
                 self.assertNotEqual(run(platforms).returncode, 0)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
+    def test_explicit_legacy_race_exception_is_scoped_to_old_writer(self):
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true",
+                                      "tauri_credential_legacy_migration=true", "tauri_credential_allow_legacy_race=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        source = project / "src-tauri/tests/credential_store_contract.rs"
+        contract = source.read_text()
+        guard = (project / ".github/scripts/check-credential-contract.py").read_text()
+        self.assertNotIn("concurrent_old_writer_cannot_lose_its_update", contract)
+        self.assertNotIn("concurrent_old_writer_cannot_lose_its_update", guard)
+        self.assertIn("migration_conflict_preserves_both_values", contract)
+        self.assertNotIn("migration_during_active_old_version_keeps_legacy", contract)
+        self.assertIn("concurrent_new_versions_preserve_both_updates", contract)
+        self.assertIn("deleted_key_does_not_resurrect_on_retry", contract)
+        adapter = source.parent / "credential_contract/adapter.rs"
+        fixture = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
+        fixture = fixture.replace("if self.old_active || self.unavailable {", "if self.unavailable {")
+        fixture = fixture.replace("self.legacy.insert(field, value);\n            return Err(());",
+                                  "let _ = (field, value);\n            self.legacy.clear();\n            return Ok(());")
+        adapter.write_text(fixture)
+        executable = project / "contract-test"
+        subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
+                       check=True, capture_output=True, text=True, timeout=60)
+        passed = subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_generated_contract_exercises_platforms_and_failure_paths(self):

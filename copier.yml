@@ -236,6 +236,16 @@ tauri_credential_legacy_migration:
     旧資格情報の移行テストには tauri_credential_contract=true が必要です。
     {% endif %}
 
+tauri_credential_allow_legacy_race:
+  type: bool
+  default: false
+  when: "{{ use_tauri and tauri_credential_contract and tauri_credential_legacy_migration }}"
+  help: "明示的に承認された旧版との同時更新による値の消失を許容する"
+  validator: >-
+    {% if tauri_credential_allow_legacy_race and not (use_tauri and tauri_credential_contract and tauri_credential_legacy_migration) %}
+    旧版との競合の許容には旧資格情報の移行テストが必要です。
+    {% endif %}
+
 tauri_credential_retired_cleanup:
   type: bool
   default: false

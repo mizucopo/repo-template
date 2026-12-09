@@ -61,13 +61,13 @@ impl Harness {
     pub fn destination(&self, _field: &str) -> Option<String> {
         unimplemented!()
     }
-    pub fn race_legacy_update(&mut self, _field: &str, _value: &str) {
+{% if not tauri_credential_allow_legacy_race %}    pub fn race_legacy_update(&mut self, _field: &str, _value: &str) {
         unimplemented!()
     }
     pub fn old_update_was_blocked(&self) -> bool {
         unimplemented!()
     }
-    pub fn fail_write_after(&mut self, _successful_writes: usize) {
+{% endif %}    pub fn fail_write_after(&mut self, _successful_writes: usize) {
         unimplemented!()
     }
     pub fn fail_next_destination_too_large(&mut self) {
