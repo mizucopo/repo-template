@@ -1,7 +1,7 @@
 // Connect the real application to an isolated fake store. Never use an OS store.
 use super::Platform;
 
-{% if tauri_credential_legacy_migration %}// List exactly the platforms where this application has a legacy format to migrate.
+{% if tauri_credential_legacy_migration %}// List only platforms with an explicitly approved migration.
 pub const MIGRATION_PLATFORMS: &[Platform] = &[];
 
 {% endif %}pub struct Harness;
@@ -26,6 +26,15 @@ impl Harness {
         unimplemented!()
     }
     pub fn item_count(&self) -> usize {
+        unimplemented!()
+    }
+    pub fn new_with_legacy_only(_platform: Platform, _field: &str, _value: &str) -> Self {
+        unimplemented!()
+    }
+    pub fn legacy_only_value(&self, _field: &str) -> Option<String> {
+        unimplemented!()
+    }
+    pub fn legacy_accesses(&self) -> usize {
         unimplemented!()
     }
     pub fn set_visible(&mut self, _field: &str, _visible: bool) {
