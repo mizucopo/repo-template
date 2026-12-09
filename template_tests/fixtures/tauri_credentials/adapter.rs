@@ -1,5 +1,6 @@
 use super::{Platform, credential_retirement::Date};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Barrier, Mutex},
     thread,
@@ -13,6 +14,8 @@ pub struct Harness {
     scope: String,
     other_scopes: BTreeMap<String, BTreeMap<String, String>>,
     legacy: BTreeMap<String, String>,
+    unapproved_legacy: BTreeMap<String, String>,
+    unapproved_legacy_accesses: Cell<usize>,
     deleted: BTreeSet<(String, String)>,
     writes_before_failure: Option<usize>,
     fail_too_large: bool,
@@ -38,6 +41,8 @@ impl Harness {
             scope: "production".into(),
             other_scopes: BTreeMap::new(),
             legacy: BTreeMap::new(),
+            unapproved_legacy: BTreeMap::new(),
+            unapproved_legacy_accesses: Cell::new(0),
             deleted: BTreeSet::new(),
             writes_before_failure: None,
             fail_too_large: false,
@@ -121,7 +126,7 @@ impl Harness {
                 Platform::Macos | Platform::Linux => usize::from(!fields.is_empty()),
             })
             .sum::<usize>();
-        current + other + usize::from(!self.legacy.is_empty())
+        current + other + usize::from(!self.legacy.is_empty()) + self.unapproved_legacy.len()
     }
     pub fn set_visible(&mut self, _field: &str, _visible: bool) {}
     pub fn set_selected(&mut self, _field: &str, _selected: bool) {}
@@ -144,6 +149,18 @@ impl Harness {
     }
     pub fn set_unavailable(&mut self, unavailable: bool) {
         self.unavailable = unavailable;
+    }
+    pub fn new_with_legacy_only(platform: Platform, field: &str, value: &str) -> Self {
+        Self {
+            unapproved_legacy: BTreeMap::from([(field.into(), value.into())]),
+            ..Self::new(platform)
+        }
+    }
+    pub fn legacy_only_value(&self, field: &str) -> Option<String> {
+        self.unapproved_legacy.get(field).cloned()
+    }
+    pub fn legacy_accesses(&self) -> usize {
+        self.unapproved_legacy_accesses.get()
     }
     pub fn seed_legacy(&mut self, field: &str, value: &str) {
         self.legacy.insert(field.into(), value.into());

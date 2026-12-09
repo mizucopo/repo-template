@@ -65,7 +65,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 31)
+        self.assertEqual(len(required), 32)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -114,6 +114,43 @@ esac
                         cwd=root, capture_output=True, text=True, env={**os.environ, "CARGO_TARGET_DIR": str(root / "target")},
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
+    def test_unapproved_legacy_store_access_is_rejected(self):
+        for answers in ((), ("tauri_credential_legacy_migration=true",)):
+            with self.subTest(answers=answers):
+                result, project = self.render("use_tauri=true", "tauri_credential_contract=true", *answers)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                source = project / "src-tauri/tests/credential_store_contract.rs"
+                adapter = source.parent / "credential_contract/adapter.rs"
+                fixture = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
+                fixture = fixture.replace("&[Platform::Macos, Platform::Linux, Platform::Windows];", "&[Platform::Windows];")
+                executable = project / "contract-test"
+                test_name = "unapproved_legacy_store_is_untouched"
+
+                def run(code):
+                    adapter.write_text(code)
+                    subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
+                                   check=True, capture_output=True, text=True, timeout=60)
+                    return subprocess.run([str(executable), "--exact", test_name], capture_output=True, text=True, timeout=20)
+
+                passed = run(fixture)
+                self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+                self.assertIn("1 passed", passed.stdout)
+                probe = ("if self.unapproved_legacy.contains_key(field) {\n"
+                         "            self.unapproved_legacy_accesses.set(self.legacy_accesses() + 1);\n"
+                         "        }\n        ")
+                failed = run(fixture.replace("Ok(self.fields.get(field).cloned())", probe + "Ok(self.fields.get(field).cloned())"))
+                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                failed = run(fixture.replace("self.fields.remove(field);", "self.fields.remove(field);\n            self.unapproved_legacy.clear();"))
+                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                windows_probe = fixture.replace(
+                    "..Self::new(platform)\n        }",
+                    "unapproved_legacy_accesses: Cell::new(usize::from(platform == Platform::Windows)),\n"
+                    "            ..Self::new(platform)\n        }",
+                )
+                checked = run(windows_probe)
+                self.assertEqual(checked.returncode == 0, bool(answers), checked.stdout + checked.stderr)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_migration_is_exercised_only_on_declared_platforms(self):

@@ -230,7 +230,7 @@ tauri_credential_legacy_migration:
   type: bool
   default: false
   when: "{{ use_tauri and tauri_credential_contract }}"
-  help: "既知の旧資格情報を移行する場合に失敗時の保持テストを必須にする"
+  help: "アプリ・OS ごとに明示承認された旧資格情報の移行を検証する（通常は無効）"
   validator: >-
     {% if tauri_credential_legacy_migration and not (use_tauri and tauri_credential_contract) %}
     旧資格情報の移行テストには tauri_credential_contract=true が必要です。
