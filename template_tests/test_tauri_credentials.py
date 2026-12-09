@@ -65,7 +65,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 30)
+        self.assertEqual(len(required), 31)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -157,6 +157,7 @@ esac
         self.assertNotIn("migration_during_active_old_version_keeps_legacy", contract)
         self.assertIn("concurrent_new_versions_preserve_both_updates", contract)
         self.assertIn("deleted_key_does_not_resurrect_on_retry", contract)
+        self.assertIn("old_version_recreating_deleted_value_does_not_resurrect_it", contract)
         adapter = source.parent / "credential_contract/adapter.rs"
         fixture = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
         fixture = fixture.replace("if self.old_active || self.unavailable {", "if self.unavailable {")
@@ -195,7 +196,7 @@ esac
             good.replace("self.fields.remove(field);", "self.fields.clear();"),
             good.replace("if self.fail_readback {", "if false && self.fail_readback {"),
             good.replace("if self.old_active || self.unavailable {", "if self.unavailable {"),
-            good.replace("(self.old_active || value.is_none())", "self.old_active"),
+            good.replace("self.deleted.insert(id);", "let _ = id;"),
             good.replace("let synchronize = true;", "let synchronize = false;"),
             good.replace("for _ in &self.legacy {", 'if self.readbacks_before_failure == Some(1) { self.legacy.remove("provider-a"); }\n        for _ in &self.legacy {'),
             good.replace("self.retired.remove(&id);", "let _ = &id;"),

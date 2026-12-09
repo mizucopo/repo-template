@@ -1,6 +1,6 @@
 use super::{Platform, credential_retirement::Date};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Barrier, Mutex},
     thread,
 };
@@ -13,6 +13,7 @@ pub struct Harness {
     scope: String,
     other_scopes: BTreeMap<String, BTreeMap<String, String>>,
     legacy: BTreeMap<String, String>,
+    deleted: BTreeSet<(String, String)>,
     writes_before_failure: Option<usize>,
     fail_too_large: bool,
     fail_readback: bool,
@@ -37,6 +38,7 @@ impl Harness {
             scope: "production".into(),
             other_scopes: BTreeMap::new(),
             legacy: BTreeMap::new(),
+            deleted: BTreeSet::new(),
             writes_before_failure: None,
             fail_too_large: false,
             fail_readback: false,
@@ -64,9 +66,12 @@ impl Harness {
         {
             return Err(());
         }
+        let id = (self.scope.clone(), field.to_owned());
         if let Some(value) = value {
+            self.deleted.remove(&id);
             self.fields.insert(field.into(), value.into());
         } else {
+            self.deleted.insert(id);
             self.fields.remove(field);
         }
         Ok(())
@@ -229,6 +234,9 @@ impl Harness {
             return Err(());
         }
         for (field, value) in &self.legacy {
+            if self.deleted.contains(&(self.scope.clone(), field.clone())) {
+                continue;
+            }
             if self
                 .fields
                 .get(field)
@@ -238,6 +246,9 @@ impl Harness {
             }
         }
         for (field, value) in &self.legacy {
+            if self.deleted.contains(&(self.scope.clone(), field.clone())) {
+                continue;
+            }
             if self.fail_too_large {
                 self.fail_too_large = false;
                 return Err(());
