@@ -5,6 +5,8 @@ use std::{
     thread,
 };
 
+pub const MIGRATION_PLATFORMS: &[Platform] = &[Platform::Macos, Platform::Linux, Platform::Windows];
+
 pub struct Harness {
     platform: Platform,
     fields: BTreeMap<String, String>,

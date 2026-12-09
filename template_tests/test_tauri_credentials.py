@@ -64,7 +64,7 @@ class TauriCredentialContractTest(unittest.TestCase):
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 28)
+        self.assertEqual(len(required), 29)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -112,6 +112,34 @@ esac
                         cwd=root, capture_output=True, text=True, env={**os.environ, "CARGO_TARGET_DIR": str(root / "target")},
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
+    def test_migration_is_exercised_only_on_declared_platforms(self):
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        source = project / "src-tauri/tests/credential_store_contract.rs"
+        adapter = source.parent / "credential_contract/adapter.rs"
+        executable = project / "contract-test"
+        good = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
+        all_platforms = "pub const MIGRATION_PLATFORMS: &[Platform] = &[Platform::Macos, Platform::Linux, Platform::Windows];"
+        self.assertIn(all_platforms, good)
+
+        def run(platforms):
+            code = good.replace(all_platforms, f"pub const MIGRATION_PLATFORMS: &[Platform] = &[{platforms}];")
+            code = code.replace('self.legacy.insert(field.into(), value.into());',
+                                'assert!(MIGRATION_PLATFORMS.contains(&self.platform));\n        self.legacy.insert(field.into(), value.into());')
+            adapter.write_text(code)
+            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
+                           check=True, capture_output=True, text=True, timeout=60)
+            return subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
+
+        for platforms in ("Platform::Macos, Platform::Linux", "Platform::Windows"):
+            with self.subTest(platforms=platforms):
+                passed = run(platforms)
+                self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        for platforms in ("", "Platform::Windows, Platform::Windows"):
+            with self.subTest(invalid=platforms):
+                self.assertNotEqual(run(platforms).returncode, 0)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_generated_contract_exercises_platforms_and_failure_paths(self):
