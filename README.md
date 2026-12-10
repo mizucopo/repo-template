@@ -34,11 +34,10 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 | Tauri | `use_tauri` | デスクトップアプリのひな形、フロントエンドと Rust の品質チェック |
 | Docker | `use_docker` | `.dockerignore`、任意のビルド・起動検証 |
 
-回答の既定値と組み合わせの条件は設定ファイルで確認できます。[copier.yml](copier.yml)
-
 ## 詳しい手順
 
-- プロジェクトの種類の選び方、回答の変更、CI の設定は [利用ガイド](docs/repo-template/usage.md)
+- 初回導入と回答の変更は [利用ガイド](docs/repo-template/usage.md)
+- 回答の意味、既定値、組み合わせの条件は [Copier 設定リファレンス](docs/repo-template/copier-options.md)
 - バージョン管理、配布先、公開条件は [リリースガイド](docs/repo-template/releases.md)
 - 共通設定の検査と構成の移行は [共通ポリシーの導入手順](docs/repo-template-policy-trust.md)
 - テンプレートを変更する際のテストと CI は [テンプレートの検証](docs/repo-template/testing.md)
