@@ -68,7 +68,7 @@ Tauri の表示名は `tauri_product_name`、パッケージ名は `tauri_packag
 | テスト | Cargo | `cargo test --all-targets --all-features` |
 | ビルド | Cargo | `cargo build --release` |
 
-任意で `rust_quality_build_release=true` を設定すると、Linux の品質チェックに `cargo build --release --locked` を追加できます。GitHub Release 向けの配布アーカイブを作成するには `use_gh_actions_release=true` を選びます。対象 OS は [Rust・Tauri の配布対象](releases.md#rusttauri-の配布対象)を参照してください。
+任意で `rust_quality_build_release=true` を設定すると、Linux の品質チェックに `cargo build --release --locked` を追加できます。通常の Rust Release で配布アーカイブを作成するには `use_gh_actions_release=true` を選びます。対象 OS は [Rust・Tauri の配布対象](releases.md#rusttauri-の配布対象)を参照してください。
 
 ### Chrome 拡張
 
