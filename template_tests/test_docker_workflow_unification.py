@@ -140,7 +140,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             plan = script.resolve_plan()
             build = script.read_build_spec(plan)
             with mock.patch.object(script, "local_tag_commit", return_value="fixture-sha"), \
-                    mock.patch.object(script, "github_release_exists", return_value=False), \
+                    mock.patch.object(script, "github_release", return_value=None), \
                     mock.patch.object(script, "image_exists", side_effect=[False, True]), \
                     mock.patch.object(script, "docker_login"), \
                     mock.patch.object(script, "output") as output, \

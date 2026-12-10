@@ -204,7 +204,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                 with (
                     mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push", "RELEASE_SHA": "a" * 40}),
                     mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                    mock.patch.object(self.pipeline, "github_release_exists", return_value=True),
+                    mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
                     mock.patch.object(self.pipeline, "image_exists", return_value=True),
                     mock.patch.object(self.pipeline, "command") as command,
                     mock.patch.object(self.pipeline, "output"),
@@ -222,7 +222,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, env),
             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release_exists", return_value=False),
+            mock.patch.object(self.pipeline, "github_release", return_value=None),
             mock.patch.object(self.pipeline, "image_exists", side_effect=[True, False, True]),
             mock.patch.object(self.pipeline, "docker_login") as login,
             mock.patch.object(self.pipeline, "command") as command,
@@ -286,7 +286,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             "DOCKERHUB_USERNAME": "publisher", "DOCKERHUB_TOKEN": "secret",
                         }, clear=True),
                         mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                        mock.patch.object(self.pipeline, "github_release_exists", return_value=complete),
+                        mock.patch.object(self.pipeline, "github_release",
+                                          return_value={"id": 42, "draft": False} if complete else None),
                         mock.patch.object(self.pipeline, "release_controller", return_value=controller),
                         mock.patch.object(controller, "registry_json", side_effect=registry_json),
                         mock.patch.object(controller, "registry_head_digest", side_effect=head_digest),
@@ -363,8 +364,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                         }),
                         mock.patch.object(self.pipeline, "local_tag_commit",
                                           return_value=tag_commit),
-                        mock.patch.object(self.pipeline, "github_release_exists",
-                                          return_value=False),
+                        mock.patch.object(self.pipeline, "github_release",
+                                          return_value=None),
                         mock.patch.object(self.pipeline, "image_exists", return_value=True),
                         mock.patch.object(self.pipeline, "command") as command,
                         mock.patch.object(self.pipeline, "hook", return_value="notes"),
@@ -390,7 +391,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                 "RELEASE_SHA": "a" * 40,
             }),
             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release_exists", return_value=True),
+            mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
             mock.patch.object(self.pipeline, "image_exists", return_value=True),
             mock.patch.object(self.pipeline, "docker_login") as login,
             mock.patch.object(self.pipeline, "command") as command,
@@ -474,8 +475,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
                                 "RELEASE_ID": "", "BUILD_RUST_BINARY": "",
                             }),
                             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                            mock.patch.object(self.pipeline, "github_release_exists",
-                                              side_effect=lambda tag: bool(release) and not release["draft"]),
+                            mock.patch.object(self.pipeline, "github_read",
+                                              side_effect=lambda _path: dict(release) if release else None),
                             mock.patch.object(self.pipeline, "image_exists",
                                               side_effect=lambda _plan, tag, **_kwargs: tag in published),
                             mock.patch.object(self.pipeline, "docker_login"),
@@ -495,12 +496,16 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             self.assertTrue(release["draft"])
                             self.assertEqual(release["body"], controller.DRAFT_SUPPLEMENT + "Project notes")
                             self.assertEqual(release["make_latest"], "false")
-                            # Resume after listing catches up; completed images are retained.
-                            visible = True
+                            # The tag endpoint can see the draft before the listing does.
                             failing = False
+                            output_path.unlink()
                             self.pipeline.release(plan, is_prerelease=prerelease)
-                            with mock.patch.dict(os.environ, {"RELEASE_ID": "42"}):
+                            resumed = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+                            self.assertEqual(resumed["release_id"], values["release_id"])
+                            self.assertEqual(creations, 1)
+                            with mock.patch.dict(os.environ, {"RELEASE_ID": resumed["release_id"]}):
                                 controller.distribution(controller.Git(self.destination), gh, publication)
+                                visible = True
                                 before = dict(release)
                                 gh.repo.reset_mock()
                                 self.pipeline.release(plan, is_prerelease=prerelease)
@@ -551,7 +556,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
             mock.patch.object(request, "urlopen", side_effect=remote),
             mock.patch.object(request, "build_opener") as opener,
             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release_exists", return_value=False),
+            mock.patch.object(self.pipeline, "github_release", return_value=None),
             mock.patch.object(self.pipeline, "docker_login") as login,
             mock.patch.object(self.pipeline, "command") as command,
             mock.patch.object(self.pipeline, "hook", return_value="notes") as hook,
@@ -583,7 +588,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                         "GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
                     }),
                     mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                    mock.patch.object(self.pipeline, "github_release_exists", return_value=False),
+                    mock.patch.object(self.pipeline, "github_release", return_value=None),
                     mock.patch.object(self.pipeline, "release_controller", return_value=controller),
                     mock.patch.object(controller, "image_digest", side_effect=responses) as lookup,
                     mock.patch.object(controller.time, "sleep") as sleep,
@@ -616,7 +621,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                 "RELEASE_SHA": "a" * 40,
             }),
             mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release_exists", return_value=True),
+            mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
             mock.patch.object(self.pipeline, "image_exists", side_effect=[True, False]),
         ):
             with self.assertRaisesRegex(self.pipeline.PipelineError, "missing images"):

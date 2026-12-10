@@ -212,20 +212,17 @@ def github_read(path):
         raise PipelineError(str(exc)) from None
 
 
-def github_release(tag: str) -> dict | None:
+def github_release(tag: str, *, allow_draft: bool = False) -> dict | None:
     release = github_read(f"/releases/tags/{parse.quote(tag, safe='')}")
     if release is not None and (
         release.get("tag_name") != tag
         or type(release.get("id")) is not int
         or release["id"] <= 0
-        or release.get("draft") is not False
+        or type(release.get("draft")) is not bool
+        or (release["draft"] and not allow_draft)
     ):
         raise PipelineError(f"Unexpected existing GitHub Release state for {tag}")
     return release
-
-
-def github_release_exists(tag: str) -> bool:
-    return github_release(tag) is not None
 
 
 def docker_login() -> None:
@@ -315,28 +312,25 @@ def release(plan: dict, *, is_prerelease: bool{% if numbered_build %}, spec, ver
     tag_commit = local_tag_commit(tag)
     if tag_commit != commit:
         raise PipelineError(f"Git tag {tag} points to {tag_commit}, not {commit}")
-    release_exists = github_release_exists(tag)
-    if release_exists and tag_commit is None:
-        raise PipelineError("GitHub Release exists without the matching Git tag")
+    existing_release = github_release(tag, allow_draft=True)
     states = {
         image["name"]: image_exists(plan, image["tag"])
         for image in plan["images"]
     }
-    if release_exists and not all(states.values()):
-        raise PipelineError(
-            "Published release is missing images; refusing to change it"
-        )
+    if existing_release is not None and not all(states.values()):
+        state = "Draft" if existing_release["draft"] else "Published"
+        raise PipelineError(f"{state} release is missing images; refusing to change it")
 {% if numbered_build %}    def publish(name, ref, refs):
         docker_build(spec["images"][name], version, refs, ref, publish=True)
         command("docker", "push", ref, env=project_env())
 
     publish_images(plan, states, publish)
-    if not release_exists:
+    if existing_release is None:
         notes = source_notes(plan, spec)
 {% else %}    publish_images(
         plan, states, lambda name, ref, _refs: hook("publish", plan, name, ref)
     )
-    if not release_exists:
+    if existing_release is None:
         notes = hook("notes", plan, capture=True)
 {% endif %}        if not notes.strip():
             raise PipelineError("Project release notes must not be empty")
@@ -354,6 +348,8 @@ def release(plan: dict, *, is_prerelease: bool{% if numbered_build %}, spec, ver
                     "RELEASE_DRAFT": "true",
                 },
             )
+    else:
+        output("release_id", str(existing_release["id"]))
     latest = plan["latest_image"]
     if latest is None or is_prerelease:
         output("promote_latest", "false")
