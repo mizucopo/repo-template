@@ -26,7 +26,7 @@ REPO = "owner/project"
 
 
 def minisign(*args):
-    subprocess.run(["minisign", *args], check=True, capture_output=True)
+    return subprocess.run(["minisign", *args], check=True, capture_output=True, text=True).stdout
 
 
 class TauriUpdaterTemplateTest(unittest.TestCase):
@@ -100,12 +100,23 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Updater の対象は Tauri ZIP 配布対象にも含めてください", result.stdout)
 
-    def test_private_key_form_is_rejected_as_public_input(self):
-        example = base64.b64encode(b"untrusted comment: minisign encrypted secret key").decode()
-        result, _ = self.render(f"tauri_updater_targets=[{WINDOWS}]",
-                                f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={example}")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Tauri が生成した Base64 形式の公開鍵", result.stdout)
+    def test_invalid_keys_are_rejected_as_public_input(self):
+        keys = {
+            "malformed": "invalid-public-key!",
+            "secret": base64.b64encode(b"untrusted comment: minisign encrypted secret key").decode(),
+            "SLH-DSA": base64.b64encode(
+                b"untrusted comment: minisign2 public key 0000000000000000\n"
+                + base64.b64encode(b"SL" + bytes(40)) + b"\n"
+            ).decode(),
+        }
+        for kind, key in keys.items():
+            with self.subTest(kind=kind):
+                result, _ = self.render(
+                    f"tauri_updater_targets=[{WINDOWS}]",
+                    f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Tauri が生成した Base64 形式の公開鍵", result.stdout)
 
 
 @unittest.skipUnless(shutil.which("minisign"), "Minisign is required for signed Tauri fixtures")
@@ -116,7 +127,10 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         cls.addClassCleanup(fixture.doCleanups)
         keys = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         public, cls.secret = keys / "public", keys / "secret"
-        minisign("-G", "-W", "-p", str(public), "-s", str(cls.secret))
+        version = minisign("-v").split()[1]
+        # Minisign 2 defaults to SLH-DSA. Older versions only support Ed25519.
+        algorithm_flag = ("-E",) if int(version.split(".", 1)[0]) >= 2 else ()
+        minisign("-G", *algorithm_flag, "-W", "-p", str(public), "-s", str(cls.secret))
         key = base64.b64encode(public.read_bytes()).decode()
         result, cls.project = fixture.copy_template(
             "use_tauri=true", "use_gh_actions_tauri_build=true",

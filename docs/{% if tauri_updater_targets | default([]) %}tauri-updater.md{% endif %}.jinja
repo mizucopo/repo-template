@@ -4,7 +4,7 @@
 
 ## アプリごとの設定
 
-1. `npm install` 後に、信頼できる端末で `npm run tauri -- signer generate -w ~/.tauri/PROJECT-updater.key` を実行します。別のアプリには別の鍵を作成します。`.pub` の内容だけを Copier に渡します。
+1. `npm install` 後に、信頼できる端末で `npm run tauri -- signer generate -w ~/.tauri/PROJECT-updater.key` を実行します。別のアプリには別の鍵を作成します。`.pub` の内容だけを Copier に渡します。Tauri Updater は Ed25519 鍵を使用します。Minisign 2.0.0 の既定で生成される SLH-DSA 鍵は非対応です。
 2. `use_tauri=true` と `use_gh_actions_tauri_build=true` を有効にし、以下の回答を追加します。Copier 管理外で保持している製品差分は、更新時に統合してください。
 
    | Copier の回答              | 選択する値                                                                          |
