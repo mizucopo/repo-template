@@ -52,7 +52,7 @@ SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `rel
 flowchart TD
     merge["PR の変更内容を確認し、CI 成功後に main へ squash merge"]
     merge --> start["main への push で Docker の公開ワークフローが起動"]
-    start --> eligible{"対象 PR があり、方式ごとの採番条件を満たす？"}
+    start --> eligible{"対象 PR に有効な分類ラベルがある？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
     eligible -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
     number --> build["同じ候補 SHA でイメージをビルド・検証"]
@@ -66,7 +66,7 @@ flowchart TD
 
 生成されるプロジェクト Docker パイプラインは、変更したパスにかかわらず main への push で起動し、main を指定した手動実行にも対応します。起動後に対象 PR と方式ごとの採番条件を確認します。`docker_project_release_paths` は公開計画に含める追加ファイルを指定します。
 
-- n8n-extended と prefect-worker は `version` の上流版を維持し、`revision` を自動採番します。このテンプレートを適用した upstream-revision 構成では、分類ラベルがなくても新しい squash merge があれば文書だけの変更も公開対象です。[n8n-extended の公開設定](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json)・[prefect-worker の公開設定](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json)
+- n8n-extended と prefect-worker のような upstream-revision 構成でも、最新の対象 PR に分類ラベルがあれば、`version` の上流版を維持して `revision` を自動採番します。[n8n-extended の公開設定](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json)・[prefect-worker の公開設定](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json)
 - 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
 
 Docker の `:latest` は、設定で有効にした場合に安定版のイメージを指すよう更新する可変タグです。GitHub の Releases 一覧の **Latest** は GitHub Release に付く表示です。稼働環境へのデプロイが必要な場合は別工程です。

@@ -284,14 +284,14 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         subprocess.run([tool, ".github/workflows/docker-release.yml"],
                        cwd=self.repo, check=True)
 
-    def test_context_for_copy_only_includes_declared_paths_and_no_classification(self):
+    def test_context_for_copy_only_includes_declared_paths(self):
         self.render(
             use_gh_actions_docker_release=True, use_gh_actions_docker_quality=True,
-            docker_project_version_scheme="upstream-revision", docker_skip_classify=True,
+            docker_project_version_scheme="upstream-revision",
             docker_release_push_only=True, docker_release_unittest=True,
             docker_build_context_rules=["!docker/", "docker/**", "!docker/ffmpeg.sh"],
         )
-        self.assertFalse((self.repo / ".github/workflows/release-classification.yml").exists())
+        self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
         self.assertEqual(self.yaml("docker-release.yml")["on"], {"push": {"branches": ["main"]}})
         rules = (self.repo / ".dockerignore").read_text().splitlines()
         self.assertIn("!docker/ffmpeg.sh", rules)

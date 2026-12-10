@@ -468,14 +468,9 @@ class ReleaseTemplateTest(unittest.TestCase):
                     for level in ("patch", "minor", "major"):
                         self.assertIn(f"`release:{level}`", guide.read_text())
                     text = guide.read_text()
-                    upstream = text.split("### upstream-revision", 1)[1].split("### SemVer・Chrome", 1)[0]
-                    self.assertIn("文書のみ・テストのみの変更も対象", upstream)
-                    self.assertIn("分類ラベルなし", upstream)
-                    self.assertIn("差分や分類ラベルでは公開を抑止しません", upstream)
-                    self.assertNotIn("`release:patch`", upstream)
-                    semver = text.split("### SemVer・Chrome", 1)[1]
-                    self.assertIn("分類ラベルがなければ", semver)
-                    self.assertIn("成功扱いでスキップ", semver)
+                    self.assertIn("SemVer・Chrome・upstream-revision は同じ分類ラベル", text)
+                    self.assertIn("分類ラベルがなければ", text)
+                    self.assertIn("成功扱いでスキップ", text)
                     release_guide = (root / "docs/release.md").read_text()
                     self.assertIn("## upstream-revision への更新", release_guide)
                     self.assertIn("version や revision を元に戻さない", release_guide)
@@ -520,20 +515,8 @@ class ReleaseTemplateTest(unittest.TestCase):
             "use_gh_actions_docker_project_pipeline=true",
         )
         current_rendered_script = (rendered / ".github/scripts/release.py").read_text()
-        # Keep the historical CLI contract independent of shallow checkout history.
-        # Before this migration classification always required a PR event/labels.
-        previous_script = """#!/usr/bin/env python3
-import argparse
-import json
-import os
-from pathlib import Path
-
-parser = argparse.ArgumentParser()
-parser.add_argument("action", choices=["classification"])
-args = parser.parse_args()
-event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-assert event["number"] > 0
-"""
+        # The former upstream-revision classification command exited without a PR event.
+        previous_script = "#!/usr/bin/env python3\n"
         template, template_script = self.helper.create_versioned_template(
             str(script_path.relative_to(test_template.REPO_ROOT)), previous_script
         )
@@ -573,10 +556,9 @@ assert event["number"] > 0
             )
 
         previous = classify()
-        self.assertNotEqual(previous.returncode, 0)
-        self.assertIn("GITHUB_EVENT_PATH", previous.stderr)
+        self.assertEqual(previous.returncode, 0, previous.stdout + previous.stderr)
         template_script.write_text(current_script)
-        self.helper.commit_repository(template, "adopt scheme-aware publication")
+        self.helper.commit_repository(template, "require classification for all release schemes")
         updated = self.helper.update_versioned_project(project)
         self.assertEqual(updated.returncode, 0, updated.stdout)
         self.assertEqual(script.read_text(), current_rendered_script)
@@ -591,10 +573,10 @@ assert event["number"] > 0
             step.get("run") == "python3 -I .github/scripts/release.py classification"
             for step in steps
         ))
-        # HEAD still has the project's persisted custom policy; no PR event,
-        # token or API query is needed to complete the required check.
+        # The updated command reads the PR event even with a custom upstream policy.
         result = classify()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GITHUB_EVENT_PATH", result.stderr)
         self.assertFalse(list(project.rglob("*.rej")))
 
     def test_copier_update_preserves_project_owned_release_policy(self):

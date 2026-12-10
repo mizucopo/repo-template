@@ -287,7 +287,6 @@ docker_build_context_rules: ["!build.rs"]
 | `docker_release_tag_prefix` | `""` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。GitHub の公開タグの接頭辞を空文字列または `v` から選びます。Docker イメージのタグには付きません。 |
 | `docker_release_classification_job` | `release-classification` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。分類ワークフローの既存チェック名に合わせて `release-classification` または `check` を選びます。 |
 | `docker_project_version_scheme` | `semver` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。`semver` はプロジェクトの SemVer を採番し、`upstream-revision` は上流版を保って revision を管理します。`upstream-revision` は Chrome 拡張や Tauri と併用できません。 |
-| `docker_skip_classify` | `false` | 両 Docker 公開方式の `upstream-revision` で表示。`true` で分類ワークフロー自体の生成を省きます。 |
 | `docker_project_revision_path` | `revision` | 両 Docker 公開方式の `upstream-revision` で表示。リポジトリ相対の `revision` ファイルで、サブディレクトリ名には英数字・`_`・`-` を使えます。ファイルがなければ `r0` として扱います。`r0` のタグには revision サフィックスが付きません。 |
 | `docker_project_upstream_version_format` | `semver` | 両 Docker 公開方式の `upstream-revision` で表示。`semver` は通常の上流 SemVer、`semver-python` は `3.9.6-python3.14` のような Python バリアント付き上流タグを扱います。 |
 | `docker_project_initial_revision_zero` | `false` | 両 Docker 公開方式の `upstream-revision` で表示。`true` で自動採番済みの履歴や明示的な後続 revision がなければ、初回の候補を `r0`（無サフィックス）にします。タグが使用済みなら次の未使用 revision を選びます。 |

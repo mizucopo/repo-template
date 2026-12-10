@@ -87,7 +87,7 @@ REPRESENTATIVE_CASES = {
     ),
     "test_template.TemplateTest": (
         "test_copier_update_merges_template_and_project_code_changes",
-        "test_copier_update_removes_docker_release_push_filter",
+        "test_copier_update_removes_legacy_docker_release_options",
         "test_docker_build_context_policy_is_generated_only_for_docker",
         "test_generated_python_projects_pass_local_quality_gate",
         "test_generated_workflows_pin_current_github_actions",

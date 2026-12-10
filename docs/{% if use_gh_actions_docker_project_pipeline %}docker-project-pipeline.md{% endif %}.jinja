@@ -4,7 +4,7 @@ Select use_docker, use_version_management and use_gh_actions_docker_project_pipe
 
 ## Declaration
 
-`.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. With automatically numbered upstream-revision, current main is published whenever a new squash-merged PR is available, including documentation-only changes, without classification labels. SemVer and Chrome retain their classification policy in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
+`.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. Publication requires the latest eligible squash-merged PR to meet the classification rules in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
 
 The generated `release_paths` lists release plan inputs, including the selected runtime's version sources. Declare project-owned Dockerfiles and hooks as exact paths with the Copier answer `docker_project_release_paths`. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
 
