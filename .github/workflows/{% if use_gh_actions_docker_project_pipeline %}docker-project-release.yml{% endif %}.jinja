@@ -44,8 +44,14 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Inspect candidate tag state
+        id: tag-state
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python3 -I .github/scripts/release.py release-tag-state
+
       - name: Validate project images
-        if: needs.prepare.outputs.finalized != 'true'
+        if: steps.tag-state.outputs.tag_exists != 'true'
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality

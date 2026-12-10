@@ -408,6 +408,7 @@ jobs:
               echo "::error::GitHub Release is missing one or more Tauri distribution ZIP assets."
               exit 1
             fi
+            python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
             exit 0
           fi
 

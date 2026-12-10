@@ -81,6 +81,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertNotIn("  resolve:\n", release)
         self.assertIn("promote_latest: ${{ steps.publish.outputs.promote_latest }}", release)
         self.assertIn("needs.release.outputs.promote_latest == 'true'", release)
+        self.assertLess(release.index("release.py release-tag-state"), release.index("Validate project images"))
+        self.assertIn("if: steps.tag-state.outputs.tag_exists != 'true'", release)
 
     def test_incompatible_pipeline_answers_are_rejected(self) -> None:
         incompatible = [
