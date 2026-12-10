@@ -1106,59 +1106,6 @@ def verify_squash_merge(git, gh, commit, pr):
     )
 
 
-def filtered_release_paths(policy):
-    # A wake-up on controller edits must not turn implementation changes into
-    # release input. A project can still explicitly declare its own hook.
-    controller_files = {
-        POLICY,
-        ".github/scripts/release.py",
-        ".github/scripts/docker-image-pipeline.py",
-        ".github/scripts/manage-docker-image-owner.sh",
-    }
-    return [
-        safe_path(path)
-        for path in policy["publication"]["release_paths"]
-        if path not in controller_files and not path.startswith(".github/workflows/")
-    ]
-
-
-def release_filter_baseline(git, main):
-    # With no prior release record, enabling the option establishes a baseline
-    # without reserving a historical tag. Continue through later policy edits.
-    baseline = main
-    for commit in git.text(
-        "log", "--first-parent", "--format=%H", main, "--", POLICY
-    ).splitlines():
-        blob = git.blob(commit, POLICY, optional=True)
-        if (
-            not blob
-            or json.loads(blob).get("publication", {}).get("filter_release_push")
-            is not True
-        ):
-            break
-        baseline = commit
-    return baseline
-
-
-def pending_release_input_commits(git, main, last, policy):
-    paths = filtered_release_paths(policy)
-    require(paths, "Filtered release requires at least one release input path")
-    baseline = last["commit"] if last else release_filter_baseline(git, main)
-    before, after = git.entries(baseline), git.entries(main)
-    if all(before.get(path) == after.get(path) for path in paths):
-        return set()
-    return set(
-        git.text(
-            "log",
-            "--first-parent",
-            "--format=%H",
-            f"{baseline}..{main}",
-            "--",
-            *(f":(literal){path}" for path in paths),
-        ).splitlines()
-    )
-
-
 def remote_ref(git, ref):
     row = git.text("ls-remote", "--refs", "origin", ref)
     if not row:
@@ -1236,14 +1183,6 @@ def preparation_input(git, gh, run_id, control_commit=None):
         and policy["publication"].get("tag_source_commit") is not True,
         "Legacy Docker publication settings cannot be used for new releases",
     )
-    input_commits = None
-    if (
-        os.environ.get("GITHUB_EVENT_NAME") == "push"
-        and policy["publication"].get("filter_release_push") is True
-    ):
-        input_commits = pending_release_input_commits(git, main, last, policy)
-        if not input_commits:
-            return None
     introduction = None
     if last:
         boundary = numbering_source(last)
@@ -1263,8 +1202,6 @@ def preparation_input(git, gh, run_id, control_commit=None):
         boundary = parents[1] if len(parents) == 2 else None
     commits = git.ancestors(main)
     pending = commits[: commits.index(boundary)] if boundary else commits
-    if input_commits is not None:
-        pending = [commit for commit in pending if commit in input_commits]
     if not pending:
         return None
     # Stop at the newest merge on main; older PR classifications are irrelevant.
@@ -1298,14 +1235,9 @@ def preparation_input(git, gh, run_id, control_commit=None):
             break
     if pr is None:
         return None
-    # Upstream numbering preserves the project-provided version; a new merged
-    # PR always publishes, including docs-only changes. Labels are irrelevant.
-    if policy["version"]["scheme"] == "upstream-revision":
-        level = None
-    else:
-        level = classification(pr)
-        if level is None:
-            return None
+    level = classification(pr)
+    if level is None:
+        return None
     return {
         "main": main,
         "last": last,
@@ -1694,8 +1626,6 @@ def latest(git, gh, commit):
         return
     gh = GitHub()
     if args.action == "classification":
-        if policy_at(git, "HEAD")["version"]["scheme"] == "upstream-revision":
-            return
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         if event["pull_request"]["state"] != "open":
             return

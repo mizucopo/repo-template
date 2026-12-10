@@ -2542,37 +2542,44 @@ class NumberMainTest(NumberingRepository):
         self.gh.prs[source]["body"] = None
         return source
 
-    def test_upstream_publishes_every_merge_without_classification(self):
+    def test_upstream_release_requires_classification_on_latest_merge(self):
         self.configure_upstream()
-        self.unlabelled_merge(1)
-        first = number_release(m, self.git, self.gh, "2170")
-        self.assertEqual(first["release_tag"], "0.1.0-r1")
-        for number, labels in enumerate(
-            [[], ["release:none"], ["release:major", "release:minor"]], 2
+        self.merge_pr(1)
+        skipped = self.unlabelled_merge(2, filename="README.md")
+        self.assertEqual(m.intent(self.git, self.gh, "2170"), {"publish": "false"})
+        self.assertEqual(m.prepare(self.git, self.gh, "2170"), {"publish": "false"})
+        self.assertEqual(command(self.remote, "rev-parse", "main"), skipped)
+        self.assertEqual(command(self.remote, "tag"), "")
+
+        pr = self.gh.prs[skipped]
+        for labels, body, error in (
+            (["release:none"], "Unknown classification", "exactly one"),
+            (["release:major", "release:minor"], "Conflicting classifications", "exactly one"),
+            (["release:patch"], None, "reason"),
         ):
-            self.sync()
-            source = self.unlabelled_merge(number, filename="README.md")
-            self.gh.prs[source]["labels"] = [{"name": label} for label in labels]
-            # Neither version nor any declared release input changes.
-            self.assertEqual(
-                command(self.root, "diff", "HEAD^", "HEAD", "--", "version"), ""
-            )
-            with mock.patch.object(m, "classification", side_effect=AssertionError("No classification")):
-                self.assertEqual(m.intent(self.git, self.gh, str(2170 + number)), {"publish": "true"})
-                result = number_release(m, self.git, self.gh, str(2170 + number))
-            self.assertEqual(result["release_tag"], f"0.1.0-r{number}")
-            self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
-            self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
-        self.assertEqual(number_release(m, self.git, self.gh, "2180"), {"publish": "false"})
+            with self.subTest(labels=labels, body=body):
+                pr.update(labels=[{"name": label} for label in labels], body=body)
+                with self.assertRaisesRegex(m.PreparationError, error):
+                    m.prepare(self.git, self.gh, "2170")
+        self.assertEqual(command(self.remote, "tag"), "")
+
+        source = self.merge_pr(3, "major", filename="CHANGELOG.md")
+        self.assertEqual(m.intent(self.git, self.gh, "2171"), {"publish": "true"})
+        result = number_release(m, self.git, self.gh, "2171")
+        self.assertEqual(result["release_tag"], "0.1.0-r1")
+        self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
+        self.assertEqual(command(self.remote, "show", "main:README.md"), "2")
+        self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
+        self.assertEqual(number_release(m, self.git, self.gh, "2172"), {"publish": "false"})
 
     def test_upstream_new_version_and_pending_merges_survive_replay(self):
         self.configure_upstream()
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         first = number_release(m, self.git, self.gh, "2181")
         self.sync()
         (self.root / "version").write_text("2.46.4\n")
         self.unlabelled_merge(2)
-        source = self.unlabelled_merge(3)
+        source = self.merge_pr(3)
         second = number_release(m, self.git, self.gh, "2182")
         self.assertEqual(second["release_tag"], "2.46.4")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
@@ -2580,7 +2587,7 @@ class NumberMainTest(NumberingRepository):
         for number in [1, 2, 3]:
             self.assertEqual(command(self.remote, "show", f"main:change-{number}"), str(number))
         self.sync()
-        newer = self.unlabelled_merge(4)
+        newer = self.merge_pr(4)
         self.assertEqual(number_release(m, self.git, self.gh, "2181"), first)
         self.assertEqual(number_release(m, self.git, self.gh, "2182"), second)
         self.assertEqual(command(self.remote, "rev-parse", "main"), newer)
@@ -2590,13 +2597,13 @@ class NumberMainTest(NumberingRepository):
 
     def test_first_zero_profile_preserves_numbering_and_retries(self):
         self.configure_upstream(initial_zero=True, revision=None)
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         first = number_release(m, self.git, self.gh, "4161")
         self.assertEqual(first["release_tag"], "0.1.0")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
 
         self.sync()
-        self.unlabelled_merge(2, filename="README.md")
+        self.merge_pr(2, filename="README.md")
         second = number_release(m, self.git, self.gh, "4162")
         self.assertEqual(second["release_tag"], "0.1.0-r1")
         self.assertEqual(number_release(m, self.git, self.gh, "4161"), first)
@@ -2606,7 +2613,7 @@ class NumberMainTest(NumberingRepository):
         self.sync()
         (self.root / "version").write_text("2.0.0\n")
         (self.root / "revision").write_text("")
-        self.unlabelled_merge(3)
+        self.merge_pr(3)
         third = number_release(m, self.git, self.gh, "4164")
         self.assertEqual(third["release_tag"], "2.0.0")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
@@ -2615,7 +2622,7 @@ class NumberMainTest(NumberingRepository):
         self.configure_upstream(initial_zero=True)
         prior = command(self.remote, "rev-parse", "main")
         command(self.remote, "tag", "0.1.0", prior)
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         first = number_release(m, self.git, self.gh, "4165")
         self.assertEqual(first["release_tag"], "0.1.0-r1")
         self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.0"), prior)
@@ -2623,20 +2630,20 @@ class NumberMainTest(NumberingRepository):
 
     def test_first_zero_profile_respects_existing_numbering_record(self):
         self.configure_upstream()
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         old = number_release(m, self.git, self.gh, "4166")
         self.assertEqual(old["release_tag"], "0.1.0-r1")
         self.sync()
 
         self.configure_upstream(initial_zero=True, revision="r1")
-        self.unlabelled_merge(2)
+        self.merge_pr(2)
         current = number_release(m, self.git, self.gh, "4167")
         self.assertEqual(current["release_tag"], "0.1.0-r2")
         self.assertEqual(number_release(m, self.git, self.gh, "4166"), old)
 
     def test_upstream_direct_commit_without_new_pr_does_not_renumber(self):
         self.configure_upstream()
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         number_release(m, self.git, self.gh, "2185")
         self.sync()
         (self.root / "README.md").write_text("Direct edit\n")
@@ -2646,14 +2653,14 @@ class NumberMainTest(NumberingRepository):
 
     def test_upstream_concurrent_push_requires_a_new_candidate(self):
         self.configure_upstream()
-        self.unlabelled_merge(1)
+        self.merge_pr(1)
         first = m.prepare(self.git, self.gh, "2187")
         original = self.git.command
 
         def competing_push(*args, **kwargs):
             if args[:2] == ("push", "--atomic"):
                 (self.root / "version").write_text("2.46.4\n")
-                self.unlabelled_merge(2)
+                self.merge_pr(2)
             return original(*args, **kwargs)
 
         with mock.patch.object(self.git, "command", side_effect=competing_push):
@@ -2667,7 +2674,7 @@ class NumberMainTest(NumberingRepository):
 
     def test_upstream_verification_and_lookup_failures_still_stop(self):
         self.configure_upstream()
-        source = self.unlabelled_merge(1)
+        source = self.merge_pr(1)
         with mock.patch.object(m, "remote_collisions", side_effect=m.PreparationError("Registry unavailable")):
             with self.assertRaisesRegex(m.PreparationError, "Registry unavailable"):
                 number_release(m, self.git, self.gh, "2188")
@@ -3260,7 +3267,6 @@ class ClassificationTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}),
                 mock.patch.object(sys, "argv", [str(SOURCE), "classification"]),
                 mock.patch.object(m, "GitHub", return_value=gh),
-                mock.patch.object(m, "policy_at", return_value=POLICY),
             ):
                 m.main()
             gh.repo.assert_called_once_with("/pulls/1")
@@ -3273,7 +3279,6 @@ class ClassificationTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}),
                 mock.patch.object(sys, "argv", [str(SOURCE), "classification"]),
                 mock.patch.object(m, "GitHub", return_value=gh),
-                mock.patch.object(m, "policy_at", return_value=POLICY),
             ):
                 m.main()
 
@@ -3361,20 +3366,6 @@ class ClassificationTest(unittest.TestCase):
             }),
             "minor",
         )
-
-    def test_upstream_classification_action_skips_pr_lookup(self):
-        policy = json.loads(json.dumps(POLICY))
-        policy["version"]["scheme"] = "upstream-revision"
-        gh = mock.Mock()
-        with (
-            mock.patch.object(sys, "argv", [str(SOURCE), "classification"]),
-            mock.patch.object(m, "GitHub", return_value=gh),
-            mock.patch.object(m, "policy_at", return_value=policy) as read_policy,
-            mock.patch.object(m, "classification", side_effect=AssertionError("No classification")),
-        ):
-            m.main()
-        read_policy.assert_called_once_with(mock.ANY, "HEAD")
-        gh.repo.assert_not_called()
 
 
 class VersionDataTest(unittest.TestCase):
