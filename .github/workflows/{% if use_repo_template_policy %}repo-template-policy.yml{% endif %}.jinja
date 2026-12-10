@@ -11,10 +11,12 @@ permissions:
 
 jobs:
   resolve-policy-prs:
+    # A skipped signal can still produce a workflow_run event.
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/repo-template-policy-pr.yml')
+      github.event.workflow_run.path == '.github/workflows/repo-template-policy-pr.yml' &&
+      github.repository_id != '' && github.event.workflow_run.head_repository.id == github.repository_id)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -29,7 +31,6 @@ jobs:
           GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
           POLICY_HEAD_SHA: {% raw %}${{ github.event.workflow_run.head_sha }}{% endraw %}
           POLICY_HEAD_BRANCH: {% raw %}${{ github.event.workflow_run.head_branch }}{% endraw %}
-          POLICY_HEAD_REPO_ID: {% raw %}${{ github.event.workflow_run.head_repository.id }}{% endraw %}
           POLICY_REPO_ID: {% raw %}${{ github.repository_id }}{% endraw %}
           POLICY_BASE_BRANCH: {% raw %}${{ github.ref_name }}{% endraw %}
           POLICY_DEFAULT_BRANCH: {% raw %}${{ github.event.repository.default_branch }}{% endraw %}
@@ -42,11 +43,6 @@ jobs:
           fi
           filter="base=$POLICY_BASE_BRANCH"
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            # A skipped signal can still produce a workflow_run event.
-            if [[ "$POLICY_HEAD_REPO_ID" != "$POLICY_REPO_ID" ]]; then
-              echo "Skipping a workflow run without a matching head repository." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
             if ! [[ "$POLICY_HEAD_SHA" =~ ^[0-9a-f]{40}$ && -n "$POLICY_HEAD_BRANCH" ]]; then
               echo "::error::GitHub did not provide valid PR workflow metadata."
               exit 1

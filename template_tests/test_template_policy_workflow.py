@@ -94,10 +94,13 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual(["trusted-base", "canonical-template"], [step["path"] for step in checkouts])
         self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         resolver = standard["jobs"]["resolve-policy-prs"]
-        self.assertIn(f"github.event.workflow_run.path == '{PR_EVENT}'", resolver["if"])
-        self.assertIn("github.event.workflow_run.event == 'pull_request'", resolver["if"])
-        self.assertIn("github.event_name == 'schedule'", resolver["if"])
-        self.assertIn("github.event_name == 'workflow_dispatch'", resolver["if"])
+        self.assertEqual(
+            "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || "
+            "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && "
+            f"github.event.workflow_run.path == '{PR_EVENT}' && "
+            "github.repository_id != '' && github.event.workflow_run.head_repository.id == github.repository_id)",
+            resolver["if"],
+        )
         self.assertEqual({"pull-requests": "read"}, resolver["permissions"])
         self.assertEqual("resolve-policy-prs", standard_job["needs"])
         self.assertEqual("needs.resolve-policy-prs.outputs.prs != ''", standard_job["if"])
@@ -140,7 +143,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 "base": {"ref": base, "repo": {"id": base_id} if base_id else None},
             }
 
-        def resolve_pages(repo_id, *pages, status="0", event="workflow_run", ref="refs/heads/trunk"):
+        def resolve_pages(*pages, status="0", event="workflow_run", ref="refs/heads/trunk"):
             output.write_text("")
             summary.write_text("")
             signal = event == "workflow_run"
@@ -149,7 +152,6 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,
                      "POLICY_HEAD_BRANCH": "topic" if signal else "",
                      "POLICY_HEAD_SHA": head if signal else "",
-                     "POLICY_HEAD_REPO_ID": str(repo_id) if signal and repo_id is not None else "",
                      "POLICY_DEFAULT_BRANCH": "" if event == "schedule" else "trunk",
                      "TEST_GH_FILTER": "head=example:topic" if signal else "base=trunk",
                      "TEST_GH_STATUS": status,
@@ -159,58 +161,50 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
 
         for author in ("User", "Bot"):
             with self.subTest(author=author):
-                same_repo = resolve_pages(123, [pr(17, author=author)])
+                same_repo = resolve_pages([pr(17, author=author)])
                 self.assertEqual(0, same_repo.returncode, same_repo.stdout + same_repo.stderr)
                 self.assertEqual(f'prs=[{{"number":17,"head":"{head}"}}]\n', output.read_text())
-
-        for repo_id in (456, None):
-            with self.subTest(event_head_repo=repo_id):
-                # The stub would return an API error if the resolver called it.
-                skipped = resolve_pages(repo_id, status="1")
-                self.assertEqual(0, skipped.returncode, skipped.stdout + skipped.stderr)
-                self.assertEqual("", output.read_text())
-                self.assertIn("without a matching head repository", summary.read_text())
 
         unsupported = [pr(22, 456), pr(23, None), pr(24, base_id=456), pr(25, base_id=None)]
         for candidate in unsupported:
             with self.subTest(candidate=candidate):
-                rejected = resolve_pages(123, [candidate])
+                rejected = resolve_pages([candidate])
                 self.assertNotEqual(0, rejected.returncode)
                 self.assertIn("No open PR matches", rejected.stderr)
                 self.assertEqual("", output.read_text())
 
-        other_base = resolve_pages(123, [pr(21, base="release")])
+        other_base = resolve_pages([pr(21, base="release")])
         self.assertEqual(0, other_base.returncode, other_base.stdout + other_base.stderr)
         self.assertEqual("", output.read_text())
-        stale = resolve_pages(123, [pr(22, sha="b" * 40)])
+        stale = resolve_pages([pr(22, sha="b" * 40)])
         self.assertNotEqual(0, stale.returncode)
         self.assertIn("No open PR matches", stale.stderr)
-        ambiguous = resolve_pages(123, [pr(22), pr(23)])
+        ambiguous = resolve_pages([pr(22), pr(23)])
         self.assertNotEqual(0, ambiguous.returncode)
         self.assertIn("More than one open PR matches", ambiguous.stderr)
-        api_error = resolve_pages(123, [pr(22)], status="1")
+        api_error = resolve_pages([pr(22)], status="1")
         self.assertNotEqual(0, api_error.returncode)
         self.assertEqual("", output.read_text())
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 second_head = "b" * 40
-                result = resolve_pages(None, [pr(17), *unsupported], [pr(26, sha=second_head)], event=event)
+                result = resolve_pages([pr(17), *unsupported], [pr(26, sha=second_head)], event=event)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertEqual(
                     [{"number": 17, "head": head}, {"number": 26, "head": second_head}],
                     json.loads(output.read_text().removeprefix("prs=")),
                 )
-        empty = resolve_pages(None, [], event="schedule")
+        empty = resolve_pages([], event="schedule")
         self.assertEqual(0, empty.returncode, empty.stdout + empty.stderr)
         self.assertEqual("", output.read_text())
         self.assertIn("No open PRs to inspect", summary.read_text())
-        missing_list = resolve_pages(None, event="schedule")
+        missing_list = resolve_pages(event="schedule")
         self.assertNotEqual(0, missing_list.returncode)
         self.assertIn("Missing or invalid PR list", missing_list.stderr)
-        wrong_scope = resolve_pages(None, [pr(21, base="release")], event="schedule")
+        wrong_scope = resolve_pages([pr(21, base="release")], event="schedule")
         self.assertNotEqual(0, wrong_scope.returncode)
         self.assertIn("outside the requested open PR list", wrong_scope.stderr)
-        wrong_ref = resolve_pages(None, [], event="workflow_dispatch", ref="refs/heads/topic")
+        wrong_ref = resolve_pages([], event="workflow_dispatch", ref="refs/heads/topic")
         self.assertNotEqual(0, wrong_ref.returncode)
         self.assertIn("Run the policy check from the default branch", wrong_ref.stdout)
         self.assertEqual("", output.read_text())

@@ -150,7 +150,7 @@ Rust CLI では `rust_release_targets` で対象を選びます。生成先の `
 | `codeql_languages` | `[actions]` | CodeQL が有効なときに表示。`actions`、`javascript-typescript`、`python`、`ruby`、`rust` から 1 件以上を選びます。製品と補助スクリプトの解析対象を指定します。 |
 | `use_repo_template_policy` | `true` | `true` で Copier 管理ファイルや独自ワークフローの差分を PR で検査する共通ポリシーを生成します。 |
 
-生成先の `docs/security-checks.md` と `docs/codeql.md` に実行・結果確認の手順があります。共通ポリシーの方式の選び方は [共通ポリシーの導入手順](../repo-template-policy-trust.md) を参照してください。
+生成先の `docs/security-checks.md` と `docs/codeql.md` に実行・結果確認の手順があります。共通設定の検査には [共通ポリシーの導入手順](../repo-template-policy-trust.md) を参照してください。
 
 ### Dependabot
 
