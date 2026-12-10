@@ -18,19 +18,74 @@ Rust CLI と Tauri を併用する構成で公開する場合は `use_gh_actions
 
 ## 採番から公開まで
 
-1. PR の品質チェックを実行し、squash merge します。
-2. ワークフローが最新の `main` を読み、対象のマージ済み PR を選んで採番します。
-3. 採番コミットを指すタグを作成し、同じ Actions 実行内で成果物をビルド、検証、公開します。
+### 図1 標準（Docker なし）
 
-SemVer と Chrome 拡張は最後にマージされた対象 PR の分類を使います。upstream-revision の標準構成では、新しい squash merge があれば文書だけの変更でも現在の `main` 全体を分類ラベルなしで公開します。公開入力を限定する構成や手動実行は、生成先の `docs/docker-project-pipeline.md` を参照してください。
+```mermaid
+flowchart TD
+    review["PR の変更内容を確認"] --> ci["PR の品質チェック（CI）"]
+    ci -->|成功| merge["main に squash merge"]
+    ci -->|失敗| fix["PR を修正して CI を再実行"]
+    fix --> ci
+    merge --> start["main への push で Release ワークフローが起動"]
+    start --> history["対象 PR と前回の採番記録を確認"]
+    history --> eligible{"対象 PR があり、必要な分類ラベルが付いている？"}
+    eligible -->|いいえ| skip["採番・公開をスキップ"]
+    eligible -->|はい| number["採番し、バージョンファイルと該当するロックファイルを同期"]
+    number --> tag["採番済みコミットに Git タグを作成"]
+    tag --> build["同じ Actions 実行で必要なビルド・検証"]
+    build -->|失敗| stop["Git タグは残り、公開は未完了"]
+    build -->|成功| release["GitHub Release を作成・公開"]
+    release --> pages["Releases 一覧と個別の Release ページに掲載"]
+```
+
+SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布用 ZIP を検証します。
+
+たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。採番済みコミットに `1.2.4` タグを作り、検証が通ると GitHub Release ページに掲載します。
+
+既定方式では、標準の `GITHUB_TOKEN` で採番コミットと Git タグを同時に push し、採番結果を `main` に反映します。`main` の変更に PR が必須なら、標準 Python Release の `python_release_commit=tag` や Tauri 配布の `tauri_release_commit=tag` を選べます。この方式では、採番時に `main` を維持し、更新済みのマニフェストとロックファイルを Git タグが指すコミットに保存します。GitHub が必要な push を拒否すると、公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
+
+### 図2 Docker の単一イメージ公開
+
+```mermaid
+flowchart TD
+    merge["PR の変更内容を確認し、CI 成功後に main へ squash merge"]
+    merge --> trigger{"main への push が起動条件を満たす？"}
+    trigger -->|いいえ| idle["ワークフローは起動しない"]
+    trigger -->|はい| start["Docker の公開ワークフローが起動"]
+    start --> eligible{"対象 PR があり、方式ごとの採番条件を満たす？"}
+    eligible -->|いいえ| skip["採番・公開をスキップ"]
+    eligible -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
+    number --> tag["採番済みコミットに Git タグを作成"]
+    tag --> image["イメージをビルド・検証し、レジストリに固定タグで公開"]
+    image -->|失敗| stop["Git タグは残り、公開は未完了"]
+    image -->|成功| release["GitHub Release を公開し、イメージの取得方法を掲載"]
+```
+
+Docker の起動・採番条件は、各プロジェクトのワークフローと `.github/release.json` の設定で決まります。
+
+- [n8n-extended](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json) は `version` の上流版を維持し、`revision` を自動採番します。分類ラベルは不要です。標準設定では、新しい squash merge があれば文書だけの変更も公開対象です。
+- [prefect-worker](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json) も上流版と自動改訂を使い、`filter_release_push: true` で自動公開を公開入力の変更に絞ります。起動パスの詳細と手動実行は、生成先の [`docs/docker-project-pipeline.md` の例](https://github.com/mizucopo/prefect-worker/blob/main/docs/docker-project-pipeline.md)を参照してください。
+- 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
+
+Docker の `:latest` は、設定で有効にした場合に安定版のイメージを指すよう更新する可変タグです。GitHub の Releases 一覧の **Latest** は GitHub Release に付く表示です。稼働環境へのデプロイが必要な場合は別工程です。
 
 Docker の自動採番の upstream-revision で、上流タグが `3.9.6-python3.14` のように Python バリアントを含む場合は `docker_project_upstream_version_format: semver-python` を指定します。公開タグにはバリアントを含めます。安定版かどうかはバリアントの前の SemVer で判定し、同じ SemVer 内で Python のバージョンが上がった場合も revision を初期化します。`3.9.6-rc.1-python3.14` はプレリリースとして扱います。
 
 新規プロジェクトでこの形式を使う場合は、最初のコミット前に `version` に完全な上流タグを書きます。既存プロジェクトで有効にする場合は、採番の基準になる履歴上の上流タグも同じ形式であることを確認します。
 
-公開には、標準の `GITHUB_TOKEN` で公開タグを作成できる設定が必要です。採番コミットを `main` に保存する既定方式では、`main` とタグを同時に push できる必要があります。GitHub が必要な push を拒否した場合は公開を停止します。
+### 公開結果を確認する
 
-`main` への変更に PR が必須の場合、標準 Python Release では `python_release_commit=tag`、Tauri 配布では `tauri_release_commit=tag` を選べます。採番済みのマニフェストとロックファイルは公開タグが指すコミットから取得します。既存の利用先を `main` から切り替える手順は、生成先の `docs/release.md` を参照してください。
+| 確認先 | 確認できるもの |
+| --- | --- |
+| [prefect-worker の Tags 一覧](https://github.com/mizucopo/prefect-worker/tags) | Git タグと、タグが指す採番済みコミット |
+| [prefect-worker の Releases 一覧](https://github.com/mizucopo/prefect-worker/releases) | 公開済みの GitHub Release の一覧 |
+| [prefect-worker の個別 Release ページ](https://github.com/mizucopo/prefect-worker/releases/tag/3.9.6-python3.14-r1) | その版のリリースノートとイメージの取得方法。ZIP などを配布する構成では、その版の配布物も個別ページに掲載されます。 |
+
+例の Git タグは `3.9.6-python3.14-r1` です。同じ文字列を固定タグに使った Python 3.14 バリアントの単一イメージは、次のコマンドで取得できます。
+
+```sh
+docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
+```
 
 ## Rust・Tauri の配布対象
 
