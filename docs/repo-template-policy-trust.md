@@ -8,23 +8,23 @@
 
 ## 同一リポジトリ内の PR を検査する
 
-`repo-template-policy-pr.yml` は同じリポジトリから既定ブランチに向けた PR の作成・再オープン・更新・ドラフト解除・編集を受け取り、トークン権限を付けずに通知します。既定ブランチの `repo-template-policy.yml` が `workflow_run` を受け、GitHub API で head と base のリポジトリ ID、作業ブランチ、ヘッド SHA を照合します。head と base がリポジトリ自身に一致する PR を検査します。
+`repo-template-policy-target.yml` は、同じリポジトリから既定ブランチに向けた PR の作成・再オープン・更新・ドラフト解除・編集で `pull_request_target` により起動します。既定ブランチの `repo-template-policy.yml` を呼び出し、イベントが示す PR 番号とヘッド SHA の検査を始めます。PR 内で検査ワークフローの定義が変更・削除されても、起動には既定ブランチの定義を使います。
 
-`repo-template-policy-scheduled.yml` は毎時23分（UTC）に既定ブランチから同じ検査を呼び出します。GitHub API で同じリポジトリ内のオープン中の PR を列挙するため、PR 内で通知定義が変更・削除された場合も検査できます。すぐ検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。
+まとめて検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。同じリポジトリから既定ブランチに向けたオープン中の PR を GitHub API で列挙し、同じチェッカーで検査します。
 
-検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。候補のマージコミットはGitオブジェクトとして取り込み、第1親を既定ブランチのSHA、第2親を選択したPRのヘッドSHAと照合します。PRの特定、候補の取得、照合の失敗は検査の失敗として記録します。複数PRを調べる実行では、失敗があっても別のPRの検査を続けます。API と Git の認証には読み取り権限だけを使います。checkout 後の認証情報は保存せず、通知元の成果物、キャッシュ、実行結果、シークレットは検査に渡しません。
+検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。候補のマージコミットは Git オブジェクトとして取り込み、第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。PR の特定、候補の取得、照合の失敗は検査の失敗として記録します。複数の PR を調べる実行では、失敗があっても別の PR の検査を続けます。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
 
-各PRの番号、ヘッドSHA、検査結果は Actions の **Repository Template Policy** または **Scheduled Repository Template Policy** の実行概要に表示されます。PRに表示される **Repository Template Policy PR Event** は通知の実行結果です。定期実行はGitHubの負荷によって遅延・欠落することがあり、公開リポジトリでは活動が60日間ない場合に無効化されます。実行概要に対象PRの結果がまだない場合は、既定ブランチから手動で実行できます。 [GitHubの定期実行の仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+自動実行は **Repository Template Policy PR**、手動実行は **Repository Template Policy** の実行概要に、各 PR の番号、ヘッド SHA、検査結果を表示します。[GitHub の `pull_request_target` の仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
 
 ## 導入・更新後の確認
 
-1. レビュー済みの上流リビジョンから Copier で `repo-template-policy.yml`、`repo-template-policy-pr.yml`、`repo-template-policy-scheduled.yml` を生成・更新します。導入PRでは生成結果と差分を確認します。新しい検査は定義が既定ブランチに入った後に始まります。
-2. 代表リポジトリで、同一リポジトリ内のブランチから PR を開き、再オープン、更新、ドラフト解除、編集で通知と検査が開始されることを確認します。Actions の検査結果を対象PRのヘッドSHAと照合し、正規の差分は成功し、管理対象ファイルの未承認差分は失敗することを確認します。通知定義に未承認差分がある検証用PRは、定期または手動の検査からも検出されることを確認します。
-3. 代表リポジトリでの確認後、残りの採用先に同じ Copier 更新を行い、既定ブランチへの反映後に各リポジトリの検査結果を確認します。ワークフローは GitHub の既定のイベント許可設定で動作します。
+1. レビュー済みの上流リビジョンから Copier で `repo-template-policy-target.yml` と `repo-template-policy.yml` を生成・更新します。移行時は旧通知の `repo-template-policy-pr.yml` と定期実行の `repo-template-policy-scheduled.yml` が削除されることを確認します。新しい検査は定義が既定ブランチに入った後に始まります。
+2. 公開リポジトリで GitHub の既定ポリシーが起動を制限する場合は、**Settings → Actions → Policies** で **Active** なポリシーを作成し、ワークフローパスを `.github/workflows/repo-template-policy-target.yml`、**Restrict events** の許可イベントを `pull_request_target` に設定します。非公開リポジトリは公開向けの既定制限の対象外です。両方で、別の既存ポリシーが該当する場合は有効なルールを確認します。[GitHub の既定ポリシー](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)・[実行イベントの制御](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution)
+3. 公開・非公開の代表リポジトリで、同じワークフローとチェッカーが生成されていることを確かめます。同一リポジトリ内のブランチから PR を作成・更新して、Actions の検査結果をヘッド SHA と照合します。正規の差分は通過し、共通ファイルや検査定義の未承認変更は失敗することを確認します。
 
 ## マージ条件
 
-検査結果は Actions の実行概要で対象 PR のヘッド SHA と照合します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。公開リポジトリで共通検査を PR に結び付ける方式は別途検討しています。 [Issue #309](https://github.com/mizucopo/repo-template/issues/309)・[GitHub の workflow_run の仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+検査結果は Actions の実行概要で対象 PR のヘッド SHA と照合します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
 
 ## 独立したレビューを必須にする構成例
 

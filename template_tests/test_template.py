@@ -4093,7 +4093,7 @@ except m.PreparationError as exc:
             self.assertEqual(pin, registry.get("/".join(reference.split("/")[:2])), action_line)
 
     def test_generated_workflows_pin_current_github_actions(self) -> None:
-        workflows_without_external_actions = {"repo-template-policy-pr.yml", "repo-template-policy-scheduled.yml"}
+        workflows_without_external_actions = {"repo-template-policy-target.yml"}
         read_only_pr_workflows = {
             "chrome-extension-quality-checks.yml",
             "docker-project-quality-checks.yml",
