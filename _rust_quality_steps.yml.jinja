@@ -1,6 +1,7 @@
 {% import "_language_toolchain.jinja" as tools %}{% macro quality_steps(name, timeout, linux_ffmpeg=false, release_build=false, windows_nocapture=false, condition='') -%}
 {% if linux_ffmpeg and rust_quality_ffmpeg | default(false) %}      - name: Install FFmpeg for Rust quality checks
-        run: |
+{% if condition %}        if: {{ condition }}
+{% endif %}        run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
           ffmpeg -version

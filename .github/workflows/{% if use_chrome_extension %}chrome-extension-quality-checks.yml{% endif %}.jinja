@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: Checkout
         uses: {{ action('actions/checkout') }}
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}

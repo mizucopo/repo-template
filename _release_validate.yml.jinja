@@ -1,31 +1,38 @@
 {% from "_action_pins.yml.jinja" import action %}{% if use_python %}
       - name: Set up Python
+        if: steps.release-state.outputs.tag_exists != 'true'
         uses: {{ action('actions/setup-python') }}
         with:
           python-version-file: .python-version
       - uses: {{ action('astral-sh/setup-uv') }}
+        if: steps.release-state.outputs.tag_exists != 'true'
       - name: Validate Python release
+        if: steps.release-state.outputs.tag_exists != 'true'
         run: |
           uv sync --locked
           uv run task check
-{% if python_project_kind != 'application' %}          uv build
-{% endif %}{% endif %}{% if use_chrome_extension or use_tauri %}
+{% endif %}{% if use_chrome_extension or use_tauri %}
       - name: Set up Node.js
+        if: steps.release-state.outputs.tag_exists != 'true'
         uses: {{ action('actions/setup-node') }}
         with:
           node-version-file: .node-version
 {% if use_tauri %}
       - name: Install Tauri Rust toolchain
+        if: steps.release-state.outputs.tag_exists != 'true'
         run: rustup show
-{% include '_tauri_linux_dependencies.yml.jinja' %}{% endif %}
+{% with tauri_linux_condition = "steps.release-state.outputs.tag_exists != 'true'" %}{% include '_tauri_linux_dependencies.yml.jinja' %}{% endwith %}{% endif %}
       - name: Validate Node release
+        if: steps.release-state.outputs.tag_exists != 'true'
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npm run check
 {% endif %}{% if use_rust %}
       - name: Install Rust toolchain
+        if: steps.release-state.outputs.tag_exists != 'true'
         run: rustup show
       - name: Validate Rust release
+        if: steps.release-state.outputs.tag_exists != 'true'
         run: |
           cargo fmt --all --check
           cargo clippy{% if release_rust_locked_quality | default(false) %} --locked{% endif %} --all-targets --all-features -- -D warnings

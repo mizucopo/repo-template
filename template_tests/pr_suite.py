@@ -8,16 +8,15 @@ CORE_MODULES = {
     "test_security_templates",
     "test_tauri_release",
     "test_tauri_release_monitor",
+    "test_tauri_updater",
+    "test_tauri_credentials",
     "test_template_policy_workflow",
     "test_policy_app",
     "test_ci_runner",
 }
 
-# Keep one rejection for Chrome-to-Tauri numbering and run the rest of the
-# rejection matrix, along with the broader Copier update cases, in full CI.
+# Run the broader Copier update cases in full CI.
 FULL_ONLY_CASES = {
-    "test_release.ChromeToTauriNumberingTest.test_chrome_to_tauri_rejects_inconsistent_numbering_record",
-    "test_release.ChromeToTauriNumberingTest.test_chrome_to_tauri_rejects_disagreeing_original_chrome_sources",
     "test_security_templates.SecurityTemplateTest.test_copier_update_toggle_preserves_project_sources_and_custom_config",
     "test_rust_release.RustReleaseTemplateTest.test_copier_update_adds_targets_and_preserves_product_staging_hook",
 }
@@ -56,6 +55,7 @@ REPRESENTATIVE_CASES = {
     ),
     "test_docker_workflow_unification.DockerWorkflowUnificationTest": (
         "test_existing_docker_release_gates_render_without_local_workflow",
+        "test_numbered_single_image_draft_has_one_generated_distribution_section",
         "test_numbered_single_image_keeps_existing_jobs_and_auto_publication",
         "test_unsafe_script_or_context_is_rejected",
     ),
@@ -72,6 +72,9 @@ REPRESENTATIVE_CASES = {
     ),
     "test_python_project_options.PythonProjectOptionsTest": (
         "test_render_existing_coverage_and_compatibility_settings",
+    ),
+    "test_python_pyproject_profiles.PythonPyprojectProfileTest": (
+        "test_existing_python_applications_keep_local_values_on_update",
     ),
     "test_release_templates.ReleaseTemplateTest": (
         "test_actionlint_enforces_queue_contract",
@@ -101,8 +104,8 @@ REPRESENTATIVE_CASES = {
         "test_workflow_pins_have_one_source_of_truth",
     ),
     "test_template_policy_languages.TemplateLanguagePolicyTests": (
-        "test_chrome_to_tauri_migration_at_same_and_new_revisions",
+        "test_canonical_copier_update_remains_accepted",
         "test_disabling_chrome_without_selecting_tauri_is_still_rejected",
-        "test_verified_rust_cli_migrates_only_to_canonical_tauri_distribution",
+        "test_switching_to_tauri_cannot_remove_managed_files",
     ),
 }

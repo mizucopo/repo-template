@@ -280,8 +280,6 @@ class TemplateTest(unittest.TestCase):
             ),
             "rust": (("use_docker=true", "use_rust=true"), True),
             "python_application": (("use_docker=true", "use_python=true"), True),
-            "python_package": (("use_docker=true", "use_python=true", "python_project_kind=package"), True),
-            "python_library": (("use_docker=true", "use_python=true", "python_project_kind=library"), True),
             "rust_python": (("use_docker=true", "use_rust=true", "use_python=true"), True),
         }
 
@@ -805,37 +803,24 @@ class TemplateTest(unittest.TestCase):
                 ):
                     self.assertNotIn(f"{inactive_answer}:", project_answers)
 
-    def test_project_metadata_and_python_project_kinds_are_rendered(self) -> None:
-        cases = {
-            "application": ("application", "src/.gitkeep", "package = false"),
-            "package": ("package", "src/sample_project/__init__.py", "package = true"),
-            "library": ("library", "src/sample_project/__init__.py", "package = true"),
-        }
+    def test_python_project_metadata_and_starters_are_rendered(self) -> None:
+        result, destination = self.copy_template(
+            "use_python=true",
+            "project_name=sample-project",
+            "project_description=Sample project",
+            "project_version=1.2.3",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
 
-        for name, (kind, source_path, package_setting) in cases.items():
-            with self.subTest(name=name):
-                result, destination = self.copy_template(
-                    "use_python=true",
-                    "project_name=sample-project",
-                    "project_description=Sample project",
-                    "project_version=1.2.3",
-                    f"python_project_kind={kind}",
-                    "python_package_name=sample_project",
-                )
-                self.assertEqual(result.returncode, 0, result.stdout)
-
-                pyproject = (destination / "pyproject.toml").read_text()
-                self.assertIn('name = "sample-project"', pyproject)
-                self.assertIn('version = "1.2.3"', pyproject)
-                self.assertIn('description = "Sample project"', pyproject)
-                self.assertIn(package_setting, pyproject)
-                self.assertTrue((destination / source_path).is_file())
-
-                if kind == "application":
-                    self.assertNotIn("[build-system]", pyproject)
-                else:
-                    self.assertIn("[build-system]", pyproject)
-                    self.assertIn('packages = ["src/sample_project"]', pyproject)
+        pyproject = (destination / "pyproject.toml").read_text()
+        self.assertIn('name = "sample-project"', pyproject)
+        self.assertIn('version = "1.2.3"', pyproject)
+        self.assertIn('description = "Sample project"', pyproject)
+        self.assertNotIn("[build-system]", pyproject)
+        self.assertTrue((destination / "src/.gitkeep").is_file())
+        self.assertTrue((destination / "tests/run_pytest.py").is_file())
+        self.assertFalse((destination / "src/sample_project").exists())
+        self.assertFalse((destination / "tests/test_import.py").exists())
 
     def test_python_tasks_separate_checks_from_fixes(self) -> None:
         result, destination = self.copy_template("use_python=true")
@@ -855,45 +840,43 @@ class TemplateTest(unittest.TestCase):
 
     def test_generated_python_projects_pass_local_quality_gate(self) -> None:
         for python_version in ("3.13", "3.14"):
-            for kind in ("application", "package", "library"):
-                with self.subTest(python_version=python_version, kind=kind):
-                    result, destination = self.copy_template(
-                        "use_python=true",
-                        f"python_version={python_version}",
-                        f"python_project_kind={kind}",
-                        "use_version_management=true",
-                        "use_gh_actions_release=true",
-                    )
-                    self.assertEqual(result.returncode, 0, result.stdout)
-                    self.assertTrue(
-                        (destination / ".github/scripts/release.py").is_file()
-                    )
-                    synced = self.run_process(["uv", "sync"], destination)
-                    self.assertEqual(synced.returncode, 0, synced.stdout)
-                    checked = self.run_process(["uv", "run", "task", "check"], destination)
-                    self.assertEqual(checked.returncode, 0, checked.stdout)
-                    for command in (
-                        ["uv", "run", "ruff", "check", ".github/scripts/release.py"],
-                        [
-                            "uv",
-                            "run",
-                            "ruff",
-                            "format",
-                            "--check",
-                            ".github/scripts/release.py",
-                        ],
-                        [
-                            "uv",
-                            "run",
-                            "python",
-                            "-m",
-                            "py_compile",
-                            ".github/scripts/release.py",
-                        ],
-                    ):
-                        with self.subTest(command=command):
-                            checked = self.run_process(command, destination)
-                            self.assertEqual(checked.returncode, 0, checked.stdout)
+            with self.subTest(python_version=python_version):
+                result, destination = self.copy_template(
+                    "use_python=true",
+                    f"python_version={python_version}",
+                    "use_version_management=true",
+                    "use_gh_actions_release=true",
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertTrue(
+                    (destination / ".github/scripts/release.py").is_file()
+                )
+                synced = self.run_process(["uv", "sync"], destination)
+                self.assertEqual(synced.returncode, 0, synced.stdout)
+                checked = self.run_process(["uv", "run", "task", "check"], destination)
+                self.assertEqual(checked.returncode, 0, checked.stdout)
+                for command in (
+                    ["uv", "run", "ruff", "check", ".github/scripts/release.py"],
+                    [
+                        "uv",
+                        "run",
+                        "ruff",
+                        "format",
+                        "--check",
+                        ".github/scripts/release.py",
+                    ],
+                    [
+                        "uv",
+                        "run",
+                        "python",
+                        "-m",
+                        "py_compile",
+                        ".github/scripts/release.py",
+                    ],
+                ):
+                    with self.subTest(command=command):
+                        checked = self.run_process(command, destination)
+                        self.assertEqual(checked.returncode, 0, checked.stdout)
 
     def test_python_application_quality_gate_supports_flat_imports(self) -> None:
         result, destination = self.copy_template("use_python=true")
@@ -1154,67 +1137,12 @@ class TemplateTest(unittest.TestCase):
                 self.assertEqual(runner_test.returncode, 1, runner_test.stdout)
                 self.assertIn("runner test detected", runner_test.stdout)
 
-    def test_python_package_initializer_is_empty(self) -> None:
-        result, destination = self.copy_template(
-            "use_python=true",
-            "python_project_kind=library",
-            "project_name=sample-library",
-        )
-
-        self.assertEqual(result.returncode, 0, result.stdout)
-        source = (destination / "src/sample_library/__init__.py").read_text()
-        self.assertEqual(source, "")
-
-    def test_python_import_smoke_test_is_only_generated_for_packages(self) -> None:
-        cases = {
-            "application": ("application", None),
-            "package": ("package", "sample_project"),
-            "library": ("library", "sample_project"),
-        }
-
-        for name, (kind, module_name) in cases.items():
-            with self.subTest(name=name):
-                result, destination = self.copy_template(
-                    "use_python=true",
-                    f"python_project_kind={kind}",
-                    "project_name=sample-project",
-                )
-
-                self.assertEqual(result.returncode, 0, result.stdout)
-                smoke_test_path = destination / "tests/test_import.py"
-                workflow = (
-                    destination / ".github/workflows/pr-quality-checks.yml"
-                ).read_text()
-                if kind == "application":
-                    self.assertFalse(smoke_test_path.exists())
-                    self.assertIn(
-                        "uv run task check", workflow
-                    )
-                else:
-                    smoke_test = smoke_test_path.read_text()
-                    self.assertIn(f'module_name = "{module_name}"', smoke_test)
-                    self.assertFalse((destination / "tests/run_pytest.py").exists())
-                    self.assertIn("uv run task check", workflow)
-
-    def test_python_package_name_rejects_keywords(self) -> None:
-        for package_name in ("class", "import", "async"):
-            with self.subTest(package_name=package_name):
-                result, _destination = self.copy_template(
-                    "use_python=true",
-                    "python_project_kind=library",
-                    f"project_name={package_name}",
-                )
-
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Python予約語", result.stdout)
-
-
     def test_copier_update_merges_template_and_project_code_changes(self) -> None:
         cases = {
             "python": (
-                ("use_python=true", "python_project_kind=package"),
-                "{% if use_python and python_project_kind != 'application' %}src{% endif %}/{{ python_package_name }}/__init__.py",
-                "src/test_project/__init__.py",
+                ("use_python=true",),
+                "{% if use_python %}tests{% endif %}/run_pytest.py",
+                "tests/run_pytest.py",
                 "#",
             ),
             "rust": (
@@ -1231,7 +1159,7 @@ class TemplateTest(unittest.TestCase):
             ),
             "tauri": (
                 ("use_python=false", "use_tauri=true"),
-                "{% if use_tauri %}src{% endif %}/main.ts",
+                "{% if use_tauri %}src{% endif %}/main.ts.jinja",
                 "src/main.ts",
                 "//",
             ),
@@ -1283,7 +1211,7 @@ class TemplateTest(unittest.TestCase):
                 ("use_python=true",),
                 (
                     ManagedStarter(
-                        "{% if use_python and python_project_kind == 'application' %}src{% endif %}/.gitkeep",
+                        "{% if use_python %}src{% endif %}/.gitkeep",
                         "src/.gitkeep",
                         "# template-code-update",
                     ),
@@ -1298,27 +1226,8 @@ class TemplateTest(unittest.TestCase):
                         "# template-code-update",
                     ),
                     ManagedStarter(
-                        "{% if use_python and python_project_kind == 'application' %}tests{% endif %}/run_pytest.py",
+                        "{% if use_python %}tests{% endif %}/run_pytest.py",
                         "tests/run_pytest.py",
-                        "# template-code-update",
-                    ),
-                ),
-            ),
-            "python_package": (
-                (
-                    "use_python=true",
-                    "python_project_kind=package",
-                    "project_name=sample-project",
-                ),
-                (
-                    ManagedStarter(
-                        "{% if use_python and python_project_kind != 'application' %}src{% endif %}/{{ python_package_name }}/__init__.py",
-                        "src/sample_project/__init__.py",
-                        "# template-code-update",
-                    ),
-                    ManagedStarter(
-                        "{% if use_python and python_project_kind != 'application' %}tests{% endif %}/test_import.py.jinja",
-                        "tests/test_import.py",
                         "# template-code-update",
                     ),
                 ),
@@ -1382,7 +1291,7 @@ class TemplateTest(unittest.TestCase):
                         "// template-code-update",
                     ),
                     ManagedStarter(
-                        "{% if use_tauri %}src{% endif %}/main.ts",
+                        "{% if use_tauri %}src{% endif %}/main.ts.jinja",
                         "src/main.ts",
                         "// template-code-update",
                     ),
@@ -1402,7 +1311,7 @@ class TemplateTest(unittest.TestCase):
                         "// template-code-update",
                     ),
                     ManagedStarter(
-                        "{% if use_tauri %}src-tauri{% endif %}/src/lib.rs",
+                        "{% if use_tauri %}src-tauri{% endif %}/src/lib.rs.jinja",
                         "src-tauri/src/lib.rs",
                         "// template-code-update",
                     ),
@@ -1490,9 +1399,9 @@ class TemplateTest(unittest.TestCase):
     def test_initial_copy_migrates_existing_code_to_template_standard(self) -> None:
         cases = {
             "python": (
-                ("use_python=true", "python_project_kind=package"),
-                "src/test_project/__init__.py",
-                "",
+                ("use_python=true",),
+                "tests/run_pytest.py",
+                "import pytest",
             ),
             "rust": (
                 ("use_python=false", "use_rust=true"),
@@ -1543,14 +1452,6 @@ class TemplateTest(unittest.TestCase):
     def test_recopy_restores_deleted_template_code(self) -> None:
         cases = {
             "python_application": (("use_python=true",), "tests/run_pytest.py"),
-            "python_library": (
-                (
-                    "use_python=true",
-                    "project_name=sample-library",
-                    "python_project_kind=library",
-                ),
-                "src/sample_library/__init__.py",
-            ),
             "rust": (("use_python=false", "use_rust=true"), "src/main.rs"),
             "chrome": (
                 ("use_python=false", "use_chrome_extension=true"),
@@ -1598,12 +1499,6 @@ class TemplateTest(unittest.TestCase):
                 "use_tauri: true",
                 "index.html",
             ),
-            "python_library": (
-                ("use_python=true",),
-                "python_project_kind: application",
-                "python_project_kind: library",
-                "src/test_project/__init__.py",
-            ),
         }
 
         for name, (
@@ -1633,12 +1528,6 @@ class TemplateTest(unittest.TestCase):
                 "use_python: true",
                 "use_python: false",
                 "tests/run_pytest.py",
-            ),
-            "python_library": (
-                ("use_python=true", "python_project_kind=library"),
-                "python_project_kind: library",
-                "python_project_kind: application",
-                "src/test_project/__init__.py",
             ),
             "rust": (
                 ("use_python=false", "use_rust=true"),
@@ -2278,10 +2167,10 @@ except m.PreparationError as exc:
                     workflow = (
                         destination / ".github/workflows/docker-release.yml"
                     ).read_text()
-                    build_step = workflow.split("      - name: Build and push immutable image\n", 1)[1]
+                    build_step = workflow.split("      - name: Build candidate image\n", 1)[1]
                     build_step = build_step.split("      - name:", 1)[0]
                     self.assertIn(
-                        "if: steps.image-state.outputs.version_exists != 'true'",
+                        "if: steps.release-state.outputs.tag_exists != 'true'",
                         build_step,
                     )
                     if expected_platforms is None:
@@ -2292,7 +2181,7 @@ except m.PreparationError as exc:
                     if needs_qemu:
                         self.assertIn(
                             "      - name: Set up QEMU\n"
-                            "        if: steps.image-state.outputs.version_exists != 'true'",
+                            "        if: steps.release-state.outputs.tag_exists != 'true'",
                             workflow,
                         )
                         self.assertLess(
@@ -3407,11 +3296,14 @@ except m.PreparationError as exc:
                 output.unlink()
                 decision = self.run_process(
                     ["bash", "-e"], project, script=decision_script,
-                    env={**env, "RELEASE_ASSET_EXISTS": values["release_asset_exists"]},
+                    env={**env, "RELEASE_ASSET_EXISTS": values["release_asset_exists"],
+                         "TAG_EXISTS": values["tag_exists"]},
                 )
                 self.assertEqual(decision.returncode, 0, decision.stdout)
                 self.assertEqual(
-                    output.read_text(), f"needs_build={str(expected == 'build').lower()}\n"
+                    output.read_text(),
+                    f"needs_build={str(tag_ref is None).lower()}\n"
+                    f"needs_artifacts={str(expected == 'build').lower()}\n",
                 )
 
     def test_tauri_release_rejects_unverifiable_push_repository(self) -> None:
@@ -4115,6 +4007,15 @@ except m.PreparationError as exc:
 
     def test_generated_workflows_pin_current_github_actions(self) -> None:
         workflows_without_external_actions = {"repo-template-policy-pr.yml", "repo-template-policy-scheduled.yml"}
+        read_only_pr_workflows = {
+            "chrome-extension-quality-checks.yml",
+            "docker-project-quality-checks.yml",
+            "docker-quality-checks.yml",
+            "pr-quality-checks.yml",
+            "release-classification.yml",
+            "rust-quality-checks.yml",
+            "tauri-quality-checks.yml",
+        }
         configurations = {
             "python_release": (
                 (
@@ -4199,6 +4100,16 @@ except m.PreparationError as exc:
                     workflow = workflow_directory / workflow_name
                     if workflow_name not in workflows_without_external_actions:
                         self.assert_workflow_matches_action_pin_registry(workflow, registry)
+                    if workflow_name in read_only_pr_workflows:
+                        source = workflow.read_text()
+                        config = yaml.safe_load(source)
+                        self.assertNotIn("secrets.", source, workflow_name)
+                        for job in config["jobs"].values():
+                            permissions = job.get("permissions", config["permissions"])
+                            self.assertNotIn("write", permissions.values(), workflow_name)
+                            for step in job["steps"]:
+                                if step.get("uses", "").startswith("actions/checkout@"):
+                                    self.assertIs(step["with"]["persist-credentials"], False, workflow_name)
                     checked = subprocess.run(
                         ["actionlint", "-shellcheck=", str(workflow)],
                         capture_output=True,

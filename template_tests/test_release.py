@@ -70,6 +70,17 @@ def command(root, *args):
     return result.stdout.strip()
 
 
+def number_release(controller, git, gh, run_id, control_commit=None):
+    """Simulate successful validation in legacy numbering and publication tests."""
+    candidate = controller.prepare(git, gh, run_id, control_commit)
+    if candidate["publish"] == "true":
+        sha = candidate["release_sha"]
+        images = controller.publication_at(git, sha)["images"]
+        verified = {"images": {image["name"]: "sha256:" + "a" * 64 for image in images}} if images else {}
+        controller.finalize(git, gh, sha, run_id, verification=verified)
+    return candidate
+
+
 class GitHubReadTest(unittest.TestCase):
     def setUp(self):
         self.api = m.GitHub("owner/project")
@@ -368,75 +379,135 @@ class NumberingRepository(unittest.TestCase):
         spec.loader.exec_module(release)
         return release
 
-class RustToTauriNumberingTest(NumberingRepository):
-    def test_verified_cli_to_tauri_continues_semver_and_preserves_old_tag(self):
-        cli = self.install_rendered_numbering(
-            "2.1.0", "use_rust=true", "use_gh_actions_release=true",
-            'rust_verified_distribution={"license_check":"scripts/check-license.sh"}',
-        )
-        self.commit("Initial Rust CLI profile")
-        self.merge_pr(1)
-        earlier = cli.prepare(cli.Git(self.root), self.gh, "101")
-        self.assertEqual(earlier["version"], "2.1.1")
-        cli_tag = command(self.remote, "rev-parse", "2.1.1")
-        self.sync()
 
-        gui = self.install_rendered_numbering(
-            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "tauri_release_commit=tag",
+class UpstreamDockerNumberingTest(NumberingRepository):
+    def test_historical_manual_numbering_still_informs_single_image_publication(self):
+        version = "3.9.6-python3.14"
+        answers = (
+            "use_docker=true",
+            "use_gh_actions_docker_project_pipeline=true",
+            "docker_project_version_scheme=upstream-revision",
         )
-        (self.root / "Cargo.toml").unlink()
-        source = self.merge_pr(2, "major")
-        git = gui.Git(self.root)
-        release = gui.prepare(git, self.gh, "102")
-        self.assertEqual(release["release_tag"], "3.0.0")
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^"), source)
-        self.assertEqual(command(self.remote, "rev-parse", "2.1.1"), cli_tag)
-        self.assertEqual(gui.prepare(git, self.gh, "102"), release)
-        self.sync()
-        self.merge_pr(3)
-        self.assertEqual(gui.prepare(git, self.gh, "103")["version"], "3.0.1")
+        release = self.install_rendered_numbering(version, *answers)
+        policy_file = self.root / m.POLICY
+        policy = json.loads(policy_file.read_text())
+        policy["version"]["revision_policy"] = "authored"
+        publication = policy["publication"]
+        image = publication["images"][0]
+        publication.update(
+            github_release_prerelease=False,
+            latest_image=None,
+            images=[
+                {**image, "name": name, "tag": "{version}-" + name + "{revision_suffix}",
+                 "aliases": []}
+                for name in ("base", "process")
+            ],
+        )
+        policy_file.write_text(json.dumps(policy))
+        (self.root / "revision").write_text("r1\n")
+        source = self.commit("manually selected release inputs")
+        tag = version + "-r1"
+        numbered = self.commit(
+            f"chore(release): {tag}\n\nRepo-Template-Release: 1\n"
+            f"Release-Source: {source}\nRelease-Run: 1\n"
+            f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs:"
+        )
+        command(self.remote, "tag", tag, numbered)
 
-    def test_tauri_can_adopt_semver_from_an_unnumbered_cli(self):
-        self.install_rendered_numbering("2.1.0", "use_rust=true", "use_gh_actions_release=true")
-        self.commit("Initial Rust CLI profile")
-        gui = self.install_rendered_numbering(
+        with self.assertRaisesRegex(release.PreparationError, "Legacy Docker publication"):
+            number_release(release, self.git, self.gh, "2")
+        plan = release.publication_at(self.git, numbered)
+        self.assertFalse(plan["is_prerelease"])
+        self.assertEqual(
+            [image["tag"] for image in plan["images"]],
+            [version + "-base-r1", version + "-process-r1"],
+        )
+        self.assertEqual(number_release(release, self.git, self.gh, "1")["release_sha"], numbered)
+
+        self.install_rendered_numbering(
+            version, *answers, "docker_project_upstream_version_format=semver-python"
+        )
+        self.merge_pr(2)
+        with mock.patch.object(release, "image_digest", return_value=None):
+            result = number_release(release, self.git, self.gh, "2")
+        self.assertEqual(result["release_tag"], version + "-r2")
+        self.assertEqual(command(self.remote, "rev-parse", tag), numbered)
+
+    def test_python_variant_migrates_to_immutable_numbered_stable_images(self):
+        version = "3.9.6-python3.14"
+        answers = (
+            "use_docker=true",
+            "use_gh_actions_docker_project_pipeline=true",
+            "docker_project_version_scheme=upstream-revision",
+        )
+        (self.root / "version").write_text(version + "\n")
+        legacy = self.commit("source of the existing image pair")
+        command(self.remote, "tag", version, legacy)
+        self.gh.releases.append({"tag_name": version, "draft": False})
+
+        release = self.install_rendered_numbering(
+            version, *answers,
+            "docker_project_initial_revision_zero=true",
+            "docker_project_upstream_version_format=semver-python",
+        )
+
+        with mock.patch.object(release, "image_digest", return_value=None):
+            self.merge_pr(1)
+            first = number_release(release, self.git, self.gh, "1")
+            self.assertEqual(first["release_tag"], version + "-r1")
+            self.assertEqual(command(self.remote, "rev-parse", f"{version}^{{commit}}"), legacy)
+
+            self.sync()
+            self.merge_pr(2)
+            second = number_release(release, self.git, self.gh, "2")
+            self.assertEqual(second["release_tag"], version + "-r2")
+
+            self.sync()
+            updated = "3.9.7-python3.14"
+            (self.root / "version").write_text(updated + "\n")
+            self.merge_pr(3)
+            third = number_release(release, self.git, self.gh, "3")
+            self.assertEqual(third["release_tag"], updated)
+            self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
+            self.assertEqual(number_release(release, self.git, self.gh, "1"), first)
+
+        for result in (first, second, third):
+            plan = release.publication_at(self.git, result["release_sha"])
+            self.assertFalse(plan["is_prerelease"])
+            self.assertEqual(plan["latest_image"], "extended")
+            self.assertEqual([image["tag"] for image in plan["images"]], [result["release_tag"]])
+            self.assertEqual(
+                command(self.remote, "rev-parse", f"{result['release_tag']}^{{commit}}"),
+                result["release_sha"],
+            )
+            self.gh.releases.append({"tag_name": result["release_tag"], "draft": False})
+
+        self.assertFalse(release.latest(self.git, self.gh, first["release_sha"]))
+        self.assertTrue(release.latest(self.git, self.gh, third["release_sha"]))
+        self.gh.releases[-1]["draft"] = True
+        self.assertTrue(release.latest(self.git, self.gh, second["release_sha"]))
+
+
+class TauriNumberingTest(NumberingRepository):
+    def test_tauri_can_add_version_source_before_first_release(self):
+        self.install_rendered_numbering(
             "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true",
         )
-        (self.root / "Cargo.toml").unlink()
-        self.merge_pr(1, "major")
-        self.assertEqual(gui.prepare(gui.Git(self.root), self.gh, "101")["version"], "3.0.0")
-
-
-class ChromeToTauriNumberingTest(NumberingRepository):
-    def start_chrome(self, version):
-        chrome = self.install_rendered_numbering(
-            version, "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
-        )
-        self.commit("initial Chrome profile")
-        return chrome
-
-    def number_chrome(self, version, level="patch"):
-        chrome = self.start_chrome(version)
-        self.merge_pr(128, level)
-        result = chrome.prepare(chrome.Git(self.root), self.gh, "128")
-        self.sync()
-        return result
-
-    def start_tauri(self, version, *answers):
+        self.commit("Initial Tauri profile")
         tauri = self.install_rendered_numbering(
-            version, "use_tauri=true", "use_gh_actions_tauri_build=true", *answers,
+            "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true", "use_rust=true",
         )
-        (self.root / "src/manifest.json").unlink()
-        return tauri
+        self.merge_pr(1, "major")
+        result = number_release(tauri, tauri.Git(self.root), self.gh, "101")
+        self.assertEqual(result["version"], "3.0.0")
 
-    def test_tauri_prepare_records_original_monitor_data_in_the_remote_tag(self):
-        self.number_chrome("2.1.0")
-        tauri = self.start_tauri(
-            "2.1.1", "tauri_release_commit=tag",
+    def test_tauri_finalize_records_original_monitor_data_in_the_remote_tag(self):
+        tauri = self.install_rendered_numbering(
+            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "tauri_release_commit=tag",
             'tauri_release_targets=["aarch64-apple-darwin"]',
         )
+        self.commit("Initial Tauri profile")
         source = self.merge_pr(144, "major")
         git = tauri.Git(self.root)
         event = self.root.parent / "event.json"
@@ -445,13 +516,16 @@ class ChromeToTauriNumberingTest(NumberingRepository):
             "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ID": "144",
             "GITHUB_SHA": source, "GITHUB_EVENT_PATH": str(event),
         }
+        candidate = tauri.prepare(git, self.gh, "144", source)
+        self.assertEqual(command(self.remote, "tag"), "")
+        tauri.checkout_numbered(git, candidate["release_sha"], "144")
         with (
-            mock.patch.dict(os.environ, env),
-            mock.patch.object(sys, "argv", ["release.py", "prepare", "--root", str(self.root)]),
+            mock.patch.dict(os.environ, {**env, "RELEASE_SHA": candidate["release_sha"]}),
+            mock.patch.object(sys, "argv", ["release.py", "finalize", "--root", str(self.root)]),
             mock.patch.object(tauri, "GitHub", return_value=self.gh),
-            mock.patch.object(tauri, "output"),
         ):
             tauri.main()
+        git.fetch_main()
 
         annotation, = tauri.tauri_tag_annotations(git)
         receipt = tauri.tauri_tag_receipt(git, annotation)
@@ -464,103 +538,8 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         self.assertEqual(receipt["commit"], command(self.remote, "rev-parse", "3.0.0^{}"))
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         # A later run without a new merge must not write a tag or receipt.
-        self.assertEqual(tauri.prepare(git, self.gh, "145"), {"publish": "false"})
+        self.assertEqual(number_release(tauri, git, self.gh, "145"), {"publish": "false"})
         self.assertEqual(tauri.tauri_tag_annotations(git), [annotation])
-
-    def test_chrome_to_tauri_uses_verified_chrome_version_for_major_release(self):
-        chrome = self.number_chrome("2.1.0")
-        self.assertEqual(chrome["version"], "2.1.1")
-        chrome_tag = command(self.remote, "rev-parse", chrome["release_tag"])
-        self.assertTrue(all(
-            self.git.blob(chrome["release_sha"], path, optional=True) is None
-            for path in ("src-tauri/tauri.conf.json", "src-tauri/Cargo.toml")
-        ))
-
-        tauri = self.start_tauri("2.1.1")
-        git = tauri.Git(self.root)
-        migration = self.merge_pr(144, "major")
-        desktop = tauri.prepare(git, self.gh, "144")
-        self.assertEqual(desktop["release_tag"], "3.0.0")
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^^"), chrome["release_sha"])
-        self.assertEqual(command(self.remote, "rev-parse", chrome["release_tag"]), chrome_tag)
-        self.assertEqual(tauri.prepare(git, self.gh, "144"), desktop)
-
-        self.sync()
-        self.merge_pr(145)
-        self.assertEqual(tauri.prepare(git, self.gh, "145")["version"], "3.0.1")
-
-    def test_chrome_to_tauri_tag_numbering_keeps_a_zero_fourth_component_lossless(self):
-        chrome = self.number_chrome("2.0.9.0", "minor")
-        self.assertEqual(chrome["version"], "2.1.0.0")
-        tauri = self.start_tauri("2.1.0", "tauri_release_commit=tag")
-        migration = self.merge_pr(144, "minor")
-        git = tauri.Git(self.root)
-        result = tauri.prepare(git, self.gh, "144")
-        self.assertEqual(result["release_tag"], "2.2.0")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "2.2.0^"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "2.1.0.0^{}"), chrome["release_sha"])
-        self.assertEqual(tauri.prepare(git, self.gh, "144"), result)
-
-    def test_chrome_to_tauri_rejects_a_nonzero_fourth_component(self):
-        chrome = self.number_chrome("2.1.1.0")
-        self.assertEqual(chrome["version"], "2.1.1.1")
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Cannot convert Chrome version 2.1.1.1"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1.1")
-
-    def test_chrome_to_tauri_rejects_inconsistent_numbering_record(self):
-        numbered = self.number_chrome("2.1.0")["release_sha"]
-        message = command(self.root, "show", "-s", "--format=%B", numbered)
-        source = command(self.root, "rev-parse", numbered + "^")
-        self.commit(
-            message.replace(f"Release-Source: {source}", f"Release-Source: {numbered}")
-            .replace("Release-Run: 128", "Release-Run: 129")
-            .replace("Release-Version: 2.1.1", "Release-Version: 2.1.2")
-        )
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Release version differs from its record"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
-
-    def test_chrome_to_tauri_rejects_disagreeing_original_chrome_sources(self):
-        chrome = self.start_chrome("2.1.0")
-        git = chrome.Git(self.root)
-        manifest = self.root / "src/manifest.json"
-        manifest.write_text(manifest.read_text().replace('"2.1.0"', '"2.0.0"'))
-        source = self.merge_pr(128)
-        policy = chrome.policy_at(git, source)
-        tree = chrome.update_versions(git, source, policy, "2.1.1", None)
-        numbered = git.commit(tree, source, (
-            "chore(release): 2.1.1\n\nRepo-Template-Release: 1\n"
-            f"Release-Source: {source}\nRelease-Run: 128\n"
-            "Release-Tag: 2.1.1\nRelease-Version: 2.1.1\nRelease-PRs: 128\n"
-        ))
-        tag = git.tag_object(numbered, "2.1.1")
-        command(self.root, "push", "--atomic", "origin",
-                f"{numbered}:refs/heads/main", f"{tag}:refs/tags/2.1.1")
-        self.sync()
-
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Declared version sources disagree"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
-
-    def test_rendered_tauri_numbers_first_release_without_a_prior_record(self):
-        self.start_chrome("2.1")
-        tauri = self.start_tauri("2.1.0")
-        self.merge_pr(1)
-        result = tauri.prepare(tauri.Git(self.root), self.gh, "101")
-        self.assertEqual(result["version"], "2.1.1")
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
 
 
 class PythonReleaseTest(NumberingRepository):
@@ -651,7 +630,7 @@ class PythonReleaseTest(NumberingRepository):
         with mock.patch.object(self.gh, "repo", side_effect=release_api):
             for number, level, expected in ((1, "patch", "1.2.4"), (2, "minor", "1.3.0")):
                 source = self.merge_pr(number, level)
-                prepared = release.prepare(release.Git(self.root), self.gh, str(number))
+                prepared = number_release(release, release.Git(self.root), self.gh, str(number))
                 tag = prepared["release_tag"]
                 self.assertEqual(tag, expected)
                 self.assertEqual(command(self.remote, "rev-parse", "main"), source)
@@ -670,7 +649,7 @@ class PythonReleaseTest(NumberingRepository):
                 for _ in range(2):
                     release_id = release.create_release(
                         self.gh, plan["publication"], git=git,
-                        target_sha=prepared["release_sha"], tag_oid=plan["numbering_tag_oid"],
+                        target_sha=prepared["release_sha"], tag_oid=release.finalized_tag(git, release.record_at(git, prepared["release_sha"])),
                     )
                     self.assertEqual(release_id, number)
                 row = self.gh.releases[-1]
@@ -680,9 +659,9 @@ class PythonReleaseTest(NumberingRepository):
                 results.append(prepared)
 
             git = release.Git(self.root)
-            self.assertEqual(release.prepare(git, self.gh, "1"), results[0])
-            self.assertEqual(release.prepare(git, self.gh, "2"), results[1])
-            self.assertEqual(release.prepare(git, self.gh, "3"), {"publish": "false"})
+            self.assertEqual(number_release(release, git, self.gh, "1"), results[0])
+            self.assertEqual(number_release(release, git, self.gh, "2"), results[1])
+            self.assertEqual(number_release(release, git, self.gh, "3"), {"publish": "false"})
             self.assertFalse(release.latest(git, self.gh, results[0]["release_sha"]))
             self.assertTrue(release.latest(git, self.gh, results[1]["release_sha"]))
         self.assertEqual(notes_bases, [None, results[0]["release_tag"]])
@@ -697,7 +676,7 @@ class PythonReleaseTest(NumberingRepository):
         self.commit("Enable standard Python Release")
         self.merge_pr(1)
         git = release.Git(self.root)
-        first = release.prepare(git, self.gh, "1")
+        first = number_release(release, git, self.gh, "1")
         self.assertEqual(first["version"], "1.2.4")
         self.assertEqual(command(self.remote, "rev-parse", "main"), first["release_sha"])
         self.assert_ref_version("main", first["version"])
@@ -709,7 +688,7 @@ class PythonReleaseTest(NumberingRepository):
         command(self.root, "restore", "pyproject.toml", "uv.lock")
         source = self.merge_pr(2)
         self.reject_main_pushes()
-        second = release.prepare(release.Git(self.root), self.gh, "2")
+        second = number_release(release, release.Git(self.root), self.gh, "2")
         self.assertEqual(second["version"], "1.2.5")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "rev-parse", first["release_tag"]), original_tag)
@@ -722,7 +701,7 @@ class PythonReleaseTest(NumberingRepository):
         (self.root / "uv.lock").unlink()
         self.merge_pr(1)
         with self.assertRaisesRegex(release.PreparationError, "uv.lock"):
-            release.prepare(release.Git(self.root), self.gh, "1")
+            number_release(release, release.Git(self.root), self.gh, "1")
         self.assertEqual(command(self.remote, "tag"), "")
 
     def test_rejects_a_tag_moved_during_release_notes_generation(self):
@@ -730,7 +709,7 @@ class PythonReleaseTest(NumberingRepository):
         self.commit("Enable Python tag numbering")
         source = self.merge_pr(1)
         git = release.Git(self.root)
-        prepared = release.prepare(git, self.gh, "1")
+        prepared = number_release(release, git, self.gh, "1")
         commit, tag = prepared["release_sha"], prepared["release_tag"]
         git.command("checkout", "--detach", commit)
         with mock.patch.dict(os.environ, {"RELEASE_SHA": commit}):
@@ -747,7 +726,7 @@ class PythonReleaseTest(NumberingRepository):
         ):
             release.create_release(
                 self.gh, plan["publication"], git=git,
-                target_sha=commit, tag_oid=plan["numbering_tag_oid"],
+                target_sha=commit, tag_oid=release.finalized_tag(git, release.record_at(git, commit)),
             )
 
 
@@ -766,10 +745,10 @@ class NumberMainTest(NumberingRepository):
 
     def test_checkout_numbered_uses_the_reserved_commit_after_main_advances(self):
         event_sha = self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "101")
+        first = number_release(m, self.git, self.gh, "101")
         self.sync()
         self.merge_pr(2)
-        second = m.prepare(self.git, self.gh, "102")
+        second = number_release(m, self.git, self.gh, "102")
         command(self.root, "checkout", "--detach", event_sha)
 
         with self.assertRaisesRegex(m.PreparationError, "this run's numbering commit"):
@@ -778,21 +757,21 @@ class NumberMainTest(NumberingRepository):
         m.checkout_numbered(self.git, first["release_sha"], "101")
         self.assertEqual(command(self.root, "rev-parse", "HEAD"), first["release_sha"])
 
-    def test_checkout_numbered_requires_main_ancestry_and_the_reserved_tag(self):
+    def test_checkout_numbered_requires_main_ancestry_and_the_candidate_ref(self):
         self.enable_tauri_tag_numbering()
         event_sha = self.merge_pr(1)
-        result = m.prepare(self.git, self.gh, "101")
-        sha, tag = result["release_sha"], result["release_tag"]
+        result = number_release(m, self.git, self.gh, "101")
+        sha = result["release_sha"]
         command(self.root, "update-ref", "refs/remotes/origin/main", f"{event_sha}^")
         with self.assertRaisesRegex(m.PreparationError, "first-parent history"):
             m.checkout_numbered(self.git, sha, "101")
         command(self.root, "update-ref", "refs/remotes/origin/main", event_sha)
-        tag_oid = command(self.root, "rev-parse", f"refs/tags/{tag}")
-        command(self.root, "update-ref", f"refs/tags/{tag}", event_sha)
-        with self.assertRaisesRegex(m.PreparationError, "does not point"):
+        ref = "refs/remotes/origin/automation/release-candidates/101"
+        command(self.root, "update-ref", ref, event_sha)
+        with self.assertRaisesRegex(m.PreparationError, "frozen release candidate"):
             m.checkout_numbered(self.git, sha, "101")
         self.assertEqual(command(self.root, "rev-parse", "HEAD"), event_sha)
-        command(self.root, "update-ref", f"refs/tags/{tag}", tag_oid)
+        command(self.root, "update-ref", ref, sha)
         m.checkout_numbered(self.git, sha, "101")
         self.assertEqual(command(self.root, "rev-parse", "HEAD"), sha)
 
@@ -800,7 +779,7 @@ class NumberMainTest(NumberingRepository):
         self.enable_tauri_tag_numbering()
         unclassified = self.merge_pr(1)
         self.gh.prs[unclassified]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "101"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "101"), {"publish": "false"})
         original = self.git.command
 
         def reject_numbering_push_to_main(*args, **kwargs):
@@ -816,7 +795,7 @@ class NumberMainTest(NumberingRepository):
             releases = []
             for number, version in [(2, "0.1.1"), (3, "0.1.2")]:
                 source = self.merge_pr(number)
-                result = m.prepare(self.git, self.gh, str(100 + number))
+                result = number_release(m, self.git, self.gh, str(100 + number))
                 self.assertEqual(result["release_tag"], version)
                 self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                 self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
@@ -824,8 +803,8 @@ class NumberMainTest(NumberingRepository):
                 self.assertEqual(command(self.remote, "rev-parse", f"{version}^"), source)
                 releases.append(result)
 
-            self.assertEqual(m.prepare(self.git, self.gh, "102"), releases[0])
-            self.assertEqual(m.prepare(self.git, self.gh, "104"), {"publish": "false"})
+            self.assertEqual(number_release(m, self.git, self.gh, "102"), releases[0])
+            self.assertEqual(number_release(m, self.git, self.gh, "104"), {"publish": "false"})
             self.gh.releases = [
                 {"tag_name": result["release_tag"], "draft": False}
                 for result in releases
@@ -837,16 +816,16 @@ class NumberMainTest(NumberingRepository):
 
     def test_tauri_tag_numbering_migrates_and_honors_a_committed_version(self):
         self.merge_pr(1)
-        self.assertEqual(m.prepare(self.git, self.gh, "101")["version"], "0.1.1")
+        self.assertEqual(number_release(m, self.git, self.gh, "101")["version"], "0.1.1")
         self.sync()
         self.enable_tauri_tag_numbering()
         self.merge_pr(2)
-        self.assertEqual(m.prepare(self.git, self.gh, "102")["version"], "0.1.2")
+        self.assertEqual(number_release(m, self.git, self.gh, "102")["version"], "0.1.2")
         (self.root / "version").write_text("0.2.1\n")
         self.merge_pr(3, "minor")
-        self.assertEqual(m.prepare(self.git, self.gh, "103")["version"], "0.2.1")
+        self.assertEqual(number_release(m, self.git, self.gh, "103")["version"], "0.2.1")
         self.merge_pr(4)
-        self.assertEqual(m.prepare(self.git, self.gh, "104")["version"], "0.2.2")
+        self.assertEqual(number_release(m, self.git, self.gh, "104")["version"], "0.2.2")
 
     def test_tauri_tag_numbering_recovers_a_successful_push_with_no_response(self):
         self.enable_tauri_tag_numbering()
@@ -862,19 +841,19 @@ class NumberMainTest(NumberingRepository):
             return reply
 
         with mock.patch.object(self.git, "command", side_effect=lose_response):
-            result = m.prepare(self.git, self.gh, "201")
+            result = number_release(m, self.git, self.gh, "201")
         self.assertEqual(len(pushes), 1)
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), result["release_sha"])
-        self.assertEqual(m.prepare(self.git, self.gh, "201"), result)
+        self.assertEqual(number_release(m, self.git, self.gh, "201"), result)
 
     def test_tauri_tag_numbering_rejects_an_unreachable_source(self):
         self.enable_tauri_tag_numbering()
         source = self.merge_pr(1)
-        self.assertEqual(m.prepare(self.git, self.gh, "201")["version"], "0.1.1")
+        self.assertEqual(number_release(m, self.git, self.gh, "201")["version"], "0.1.1")
         command(self.remote, "update-ref", "refs/heads/main", source + "^")
         with self.assertRaisesRegex(m.PreparationError, "commits on main"):
-            m.prepare(self.git, self.gh, "202")
+            number_release(m, self.git, self.gh, "202")
 
     def test_tauri_tag_numbering_does_not_number_a_source_twice(self):
         self.enable_tauri_tag_numbering()
@@ -885,23 +864,28 @@ class NumberMainTest(NumberingRepository):
 
         def concurrent_push(*args, **kwargs):
             if args[:2] == ("push", "--atomic") and not competing:
-                competing.update(m.prepare(other, self.gh, "201"))
+                competing.update(number_release(m, other, self.gh, "201"))
             return original(*args, **kwargs)
 
+        candidate = m.prepare(self.git, self.gh, "202")
         with mock.patch.object(self.git, "command", side_effect=concurrent_push):
-            self.assertEqual(m.prepare(self.git, self.gh, "202"), {"publish": "false"})
+            with self.assertRaises(m.PreparationError):
+                m.finalize(self.git, self.gh, candidate["release_sha"], "202")
+        self.assertEqual(m.prepare(self.git, self.gh, "202"), candidate)
+        self.assertEqual(m.prepare(self.git, self.gh, "203"), {"publish": "false"})
         self.assertEqual(competing["release_tag"], "0.1.1")
+        self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), competing["release_sha"])
         self.assertEqual(command(self.remote, "tag"), "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
 
     def test_tauri_tag_history_ignores_an_unrelated_annotated_tag(self):
         self.enable_tauri_tag_numbering()
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "201")
+        first = number_release(m, self.git, self.gh, "201")
         unrelated = "preview\u2028notes"
         command(self.root, "tag", "-a", unrelated, "-m", "Notes\u2028continued")
         command(self.root, "push", "origin", f"refs/tags/{unrelated}")
-        self.assertEqual(m.prepare(self.git, self.gh, "201"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "201"), first)
 
     def test_tauri_tag_numbering_checks_non_version_manifest_fields(self):
         self.enable_tauri_tag_numbering()
@@ -926,7 +910,7 @@ class NumberMainTest(NumberingRepository):
         tag = self.git.tag_object(commit, "0.1.1", marker=m.TAURI_NUMBERING_TAG)
         self.git.command("push", "origin", f"{tag}:refs/tags/0.1.1")
         with self.assertRaisesRegex(m.PreparationError, "beyond generated version"):
-            m.prepare(self.git, self.gh, "201")
+            number_release(m, self.git, self.gh, "201")
 
     def test_tauri_and_root_rust_share_numbering(self):
         helper = test_template.TemplateTest(methodName="runTest")
@@ -958,11 +942,11 @@ class NumberMainTest(NumberingRepository):
 
         skipped = self.merge_pr(1)
         self.gh.prs[skipped]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "101"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "101"), {"publish": "false"})
         self.assertEqual(command(self.remote, "tag"), "")
 
         self.merge_pr(2)
-        first = m.prepare(self.git, self.gh, "102")
+        first = number_release(m, self.git, self.gh, "102")
         self.assertEqual(first["release_tag"], "0.1.1")
         self.assertEqual(m.read_version(self.git, first["release_sha"], policy), "0.1.1")
         self.assertEqual(
@@ -978,7 +962,7 @@ class NumberMainTest(NumberingRepository):
             + 'dependencies = [\n "cli-fixture 0.1.1",\n "cli-fixture 0.1.2",\n]\n'
         )
         self.merge_pr(3)
-        second = m.prepare(self.git, self.gh, "103")
+        second = number_release(m, self.git, self.gh, "103")
         commit = second["release_sha"]
         self.assertEqual(second["release_tag"], "0.1.2")
         self.assertEqual(command(self.remote, "rev-parse", "0.1.2^{}"), commit)
@@ -996,7 +980,7 @@ class NumberMainTest(NumberingRepository):
         )
         self.sync()
         self.merge_pr(4)
-        third = m.prepare(self.git, self.gh, "104")
+        third = number_release(m, self.git, self.gh, "104")
         self.assertEqual(third["release_tag"], "0.1.3")
         self.assertIn(
             'dependencies = [\n "cli-fixture 0.1.3",\n "cli-fixture 0.1.2",\n]',
@@ -1005,7 +989,7 @@ class NumberMainTest(NumberingRepository):
 
     def test_release_can_opt_in_to_adding_a_version_source_after_numbering(self):
         self.merge_pr(1)
-        self.assertEqual(m.prepare(self.git, self.gh, "101")["release_tag"], "0.1.1")
+        self.assertEqual(number_release(m, self.git, self.gh, "101")["release_tag"], "0.1.1")
         self.sync()
 
         policy = json.loads((self.root / m.POLICY).read_text())
@@ -1016,7 +1000,7 @@ class NumberMainTest(NumberingRepository):
         (self.root / m.POLICY).write_text(json.dumps(policy))
         (self.root / "Cargo.toml").write_text('[package]\nversion = "0.1.1"\n')
         self.merge_pr(2)
-        result = m.prepare(self.git, self.gh, "102")
+        result = number_release(m, self.git, self.gh, "102")
         self.assertEqual(result["release_tag"], "0.1.2")
         self.assertEqual(m.read_version(self.git, result["release_sha"], policy), "0.1.2")
 
@@ -1083,7 +1067,7 @@ class NumberMainTest(NumberingRepository):
         return self.merge_pr(1, level)
 
     def test_without_merged_pr_does_not_reserve_number_or_tag(self):
-        self.assertEqual(m.prepare(self.git, self.gh, "1"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "1"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), self.seed)
         self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
         self.assertEqual(command(self.remote, "tag"), "")
@@ -1111,7 +1095,7 @@ class NumberMainTest(NumberingRepository):
         policy["publication"]["release_tag"] = "v{version}"
         (self.root / m.POLICY).write_text(json.dumps(policy))
         self.merge_pr(2)
-        self.assertEqual(m.prepare(self.git, self.gh, "2")["release_tag"], "v0.1.2")
+        self.assertEqual(number_release(m, self.git, self.gh, "2")["release_tag"], "v0.1.2")
 
     def test_automatic_maintenance_finishes_before_git_returns(self):
         for repository in (self.root, self.remote):
@@ -1210,7 +1194,7 @@ class NumberMainTest(NumberingRepository):
                 self.git = m.Git(self.root)
                 self.gh = FakeGitHub(self.remote)
                 self.merge_pr(1, level)
-                result = m.prepare(self.git, self.gh, "30")
+                result = number_release(m, self.git, self.gh, "30")
                 self.assertEqual(result["version"], after)
                 self.assertEqual(result["release_tag"], tag)
                 self.assertEqual(
@@ -1234,14 +1218,14 @@ class NumberMainTest(NumberingRepository):
                     if not labelled:
                         self.gh.prs[source]["labels"] = []
                         self.assertEqual(
-                            m.prepare(self.git, self.gh, "1940"), {"publish": "false"}
+                            number_release(m, self.git, self.gh, "1940"), {"publish": "false"}
                         )
                         self.assertEqual(
                             command(self.remote, "rev-parse", "main"), source
                         )
                         self.assertEqual(command(self.remote, "tag"), "")
                         source = self.merge_pr(2)
-                    result = m.prepare(self.git, self.gh, "1941")
+                    result = number_release(m, self.git, self.gh, "1941")
                     self.assertEqual(result["version"], expected)
                     self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
                     self.assertEqual(command(self.remote, "show", "main:version"), expected)
@@ -1250,10 +1234,10 @@ class NumberMainTest(NumberingRepository):
                         command(self.remote, "rev-parse", expected + "^{commit}"),
                         result["release_sha"],
                     )
-                    self.assertEqual(m.prepare(self.git, self.gh, "1941"), result)
+                    self.assertEqual(number_release(m, self.git, self.gh, "1941"), result)
                     self.sync()
                     self.merge_pr(3)
-                    next_release = m.prepare(self.git, self.gh, "1942")
+                    next_release = number_release(m, self.git, self.gh, "1942")
                     self.assertEqual(
                         next_release["version"], m.bump(expected, "patch", "semver")
                     )
@@ -1266,7 +1250,7 @@ class NumberMainTest(NumberingRepository):
             "major",
         )
         with self.assertRaisesRegex(m.PreparationError, "Explicit minimum"):
-            m.prepare(self.git, self.gh, "1943")
+            number_release(m, self.git, self.gh, "1943")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1291,7 +1275,7 @@ class NumberMainTest(NumberingRepository):
                 path = spec["path"]
                 source = self.adopt_version_sources([spec], {path: before}, {path: after})
                 with self.assertRaisesRegex(m.PreparationError, "Invalid SemVer"):
-                    m.prepare(self.git, self.gh, "1944")
+                    number_release(m, self.git, self.gh, "1944")
                 self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                 self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1312,11 +1296,11 @@ class NumberMainTest(NumberingRepository):
                 )
                 if error:
                     with self.assertRaisesRegex(m.PreparationError, error):
-                        m.prepare(self.git, self.gh, "1945")
+                        number_release(m, self.git, self.gh, "1945")
                     self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                     self.assertEqual(command(self.remote, "tag"), "")
                 else:
-                    self.assertEqual(m.prepare(self.git, self.gh, "1945")["version"], "1.2.6")
+                    self.assertEqual(number_release(m, self.git, self.gh, "1945")["version"], "1.2.6")
 
     def test_legacy_prefix_is_not_accepted_from_policy_root(self):
         # The initial root already contains release configuration.
@@ -1331,7 +1315,7 @@ class NumberMainTest(NumberingRepository):
         (self.root / "version").write_text("1.2.5\n")
         source = self.merge_pr(1)
         with self.assertRaisesRegex(m.PreparationError, "Invalid SemVer"):
-            m.prepare(self.git, self.gh, "1946")
+            number_release(m, self.git, self.gh, "1946")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1351,7 +1335,7 @@ class NumberMainTest(NumberingRepository):
                 (self.root / m.POLICY).write_text(json.dumps(policy))
                 source = self.merge_pr(2)
                 with self.assertRaisesRegex(m.PreparationError, error):
-                    m.prepare(self.git, self.gh, "1947")
+                    number_release(m, self.git, self.gh, "1947")
                 self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                 self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1375,7 +1359,7 @@ class NumberMainTest(NumberingRepository):
             return "sha256:" + "a" * 64 if image["tag"] == "1.2.8" else None
 
         with mock.patch.object(m, "image_digest", side_effect=existing_image):
-            result = m.prepare(self.git, self.gh, "1948")
+            result = number_release(m, self.git, self.gh, "1948")
         self.assertEqual(result["version"], "1.2.9")
         for tag in ["v1.2.5", "1.2.6"]:
             self.assertEqual(command(self.remote, "rev-parse", tag), source)
@@ -1408,7 +1392,7 @@ class NumberMainTest(NumberingRepository):
                     {path: before},
                     {path: after},
                 )
-                result = m.prepare(self.git, self.gh, "37")
+                result = number_release(m, self.git, self.gh, "37")
                 self.assertEqual(result["version"], "0.1.1")
                 self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
                 self.assertEqual(
@@ -1445,13 +1429,13 @@ class NumberMainTest(NumberingRepository):
                     )
                     if error:
                         with self.assertRaisesRegex(m.PreparationError, error):
-                            m.prepare(self.git, self.gh, "38")
+                            number_release(m, self.git, self.gh, "38")
                         self.assertEqual(
                             command(self.remote, "rev-parse", "main"), source
                         )
                         self.assertEqual(command(self.remote, "tag"), "")
                     else:
-                        result = m.prepare(self.git, self.gh, "38")
+                        result = number_release(m, self.git, self.gh, "38")
                         self.assertEqual(result["version"], "0.1.1")
 
     def test_deferred_adoption_preserves_new_source_version_as_baseline(self):
@@ -1463,13 +1447,13 @@ class NumberMainTest(NumberingRepository):
                     {"package.json": '{"version": "0.1.0"}'},
                 )
                 self.gh.prs[adoption]["labels"] = []
-                self.assertEqual(m.prepare(self.git, self.gh, "70"), {"publish": "false"})
+                self.assertEqual(number_release(m, self.git, self.gh, "70"), {"publish": "false"})
                 (self.root / "package.json").write_text('{"version": "0.2.0"}')
                 skipped = self.merge_pr(2)
                 self.gh.prs[skipped]["labels"] = []
-                self.assertEqual(m.prepare(self.git, self.gh, "71"), {"publish": "false"})
+                self.assertEqual(number_release(m, self.git, self.gh, "71"), {"publish": "false"})
                 source = self.merge_pr(3)
-                result = m.prepare(self.git, self.gh, "72")
+                result = number_release(m, self.git, self.gh, "72")
                 self.assertEqual(result["version"], "0.2.0")
                 self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
 
@@ -1480,7 +1464,7 @@ class NumberMainTest(NumberingRepository):
             {"old.json": '{"version": "0.1.0"}'},
         )
         self.gh.prs[adoption]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "73"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "73"), {"publish": "false"})
         policy = json.loads((self.root / m.POLICY).read_text())
         policy["version"]["sources"].append(
             {"path": "new.json", "format": "json", "key": ["version"]}
@@ -1490,9 +1474,9 @@ class NumberMainTest(NumberingRepository):
             (self.root / path).write_text('{"version": "0.2.0"}')
         skipped = self.merge_pr(2)
         self.gh.prs[skipped]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "74"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "74"), {"publish": "false"})
         source = self.merge_pr(3)
-        result = m.prepare(self.git, self.gh, "75")
+        result = number_release(m, self.git, self.gh, "75")
         self.assertEqual(result["version"], "0.2.0")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
 
@@ -1526,7 +1510,7 @@ class NumberMainTest(NumberingRepository):
                     {path: after},
                 )
                 with self.assertRaises(error):
-                    m.prepare(self.git, self.gh, "39")
+                    number_release(m, self.git, self.gh, "39")
                 self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                 self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1551,11 +1535,11 @@ class NumberMainTest(NumberingRepository):
                 )
                 if error:
                     with self.assertRaisesRegex(m.PreparationError, error):
-                        m.prepare(self.git, self.gh, "41")
+                        number_release(m, self.git, self.gh, "41")
                     self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                     self.assertEqual(command(self.remote, "tag"), "")
                 else:
-                    result = m.prepare(self.git, self.gh, "41")
+                    result = number_release(m, self.git, self.gh, "41")
                     self.assertEqual(result["version"], "0.1.1")
 
     def test_first_adoption_rejects_object_in_place_of_array(self):
@@ -1571,14 +1555,14 @@ class NumberMainTest(NumberingRepository):
             {"package.json": '{"items": [{"version": "0.1.0"}]}'},
         )
         with self.assertRaises(m.PreparationError):
-            m.prepare(self.git, self.gh, "44")
+            number_release(m, self.git, self.gh, "44")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
     def test_new_field_after_numbering_does_not_fallback(self):
         (self.root / "package.json").write_text("{}")
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "42")
+        first = number_release(m, self.git, self.gh, "42")
         self.sync()
         policy = json.loads(json.dumps(POLICY))
         policy["version"]["sources"].append(
@@ -1590,7 +1574,7 @@ class NumberMainTest(NumberingRepository):
         )
         source = self.merge_pr(2)
         with self.assertRaisesRegex(KeyError, "version"):
-            m.prepare(self.git, self.gh, "43")
+            number_release(m, self.git, self.gh, "43")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), first["release_tag"])
 
@@ -1624,13 +1608,13 @@ class NumberMainTest(NumberingRepository):
                         level,
                     )
                     if expected:
-                        result = m.prepare(self.git, self.gh, "40")
+                        result = number_release(m, self.git, self.gh, "40")
                         self.assertEqual(result["version"], expected)
                     else:
                         with self.assertRaisesRegex(
                             m.PreparationError, "Explicit minimum"
                         ):
-                            m.prepare(self.git, self.gh, "40")
+                            number_release(m, self.git, self.gh, "40")
                         self.assertEqual(
                             command(self.remote, "rev-parse", "main"), source
                         )
@@ -1641,7 +1625,7 @@ class NumberMainTest(NumberingRepository):
         source = self.merge_pr(2, "patch")
         self.gh.prs[older]["created_at"] = "2026-10-05T00:00:00Z"
         self.gh.prs[source]["created_at"] = "2026-10-01T00:00:00Z"
-        result = m.prepare(self.git, self.gh, "2")
+        result = number_release(m, self.git, self.gh, "2")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "show", "main:version"), "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
@@ -1676,7 +1660,7 @@ class NumberMainTest(NumberingRepository):
                     return original(path)
 
                 with mock.patch.object(self.gh, "pages", side_effect=pages):
-                    result = m.prepare(self.git, self.gh, str(50 + first_release))
+                    result = number_release(m, self.git, self.gh, str(50 + first_release))
                 self.assertEqual(
                     result["version"], "0.2.0" if first_release else "0.3.0"
                 )
@@ -1697,7 +1681,7 @@ class NumberMainTest(NumberingRepository):
             "labels": [],
             "body": None,
         }
-        result = m.prepare(self.git, self.gh, "52")
+        result = number_release(m, self.git, self.gh, "52")
         self.assertEqual(result["version"], "0.2.0")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), current)
         self.assertEqual(
@@ -1707,29 +1691,29 @@ class NumberMainTest(NumberingRepository):
 
     def test_no_new_merged_pr_does_not_renumber_after_direct_commit(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "53")
+        first = number_release(m, self.git, self.gh, "53")
         self.sync()
         (self.root / "later-change").write_text("current main")
         current = self.commit("later main commit")
-        self.assertEqual(m.prepare(self.git, self.gh, "54"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "54"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), current)
         self.assertEqual(command(self.remote, "tag"), first["release_tag"])
 
     def test_numbering_commit_is_not_a_classification_target(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "55")
+        first = number_release(m, self.git, self.gh, "55")
         with mock.patch.object(
             self.gh, "pages", side_effect=AssertionError("No PR lookup")
         ):
-            self.assertEqual(m.prepare(self.git, self.gh, "56"), {"publish": "false"})
-            self.assertEqual(m.prepare(self.git, self.gh, "55"), first)
+            self.assertEqual(number_release(m, self.git, self.gh, "56"), {"publish": "false"})
+            self.assertEqual(number_release(m, self.git, self.gh, "55"), first)
         self.assertEqual(command(self.remote, "rev-parse", "main"), first["release_sha"])
         self.assertEqual(command(self.remote, "tag"), first["release_tag"])
 
     def test_commit_association_without_merge_commit_sha_numbers_merged_pr(self):
         source = self.merge_pr(1)
         self.assertNotIn("merge_commit_sha", self.gh.prs[source])
-        result = m.prepare(self.git, self.gh, "31")
+        result = number_release(m, self.git, self.gh, "31")
         self.assertEqual(result["publish"], "true")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "1")
@@ -1743,11 +1727,11 @@ class NumberMainTest(NumberingRepository):
             {**merged, "number": 3, "base": {"ref": "develop"}},
         ]
         self.gh.associations[source] = candidates
-        self.assertEqual(m.prepare(self.git, self.gh, "32"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "32"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
         candidates.append(merged)
-        result = m.prepare(self.git, self.gh, "32")
+        result = number_release(m, self.git, self.gh, "32")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "1")
 
@@ -1757,7 +1741,7 @@ class NumberMainTest(NumberingRepository):
         self.gh.timelines[2] = [{"event": "merged", "commit_id": source}]
         self.gh.associations[source] = [merged, {**merged, "number": 2}]
         with self.assertRaisesRegex(m.PreparationError, "squash-merged PR"):
-            m.prepare(self.git, self.gh, "33")
+            number_release(m, self.git, self.gh, "33")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1768,7 +1752,7 @@ class NumberMainTest(NumberingRepository):
         self.gh.prs[last] = self.gh.prs[first]
         self.gh.timelines[1] = [{"event": "merged", "commit_id": last}]
         with self.assertRaisesRegex(m.PreparationError, "Use squash merge only"):
-            m.prepare(self.git, self.gh, "34")
+            number_release(m, self.git, self.gh, "34")
         self.assertEqual(command(self.remote, "rev-parse", "main"), last)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1776,17 +1760,17 @@ class NumberMainTest(NumberingRepository):
         source = self.replay_merge_history("squash")
         self.assertEqual(self.gh.prs[source]["commits"], 3)
         self.assertEqual(m.intent(self.git, self.gh, "71"), {"publish": "true"})
-        result = m.prepare(self.git, self.gh, "71")
+        result = number_release(m, self.git, self.gh, "71")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "147")
-        self.assertEqual(m.prepare(self.git, self.gh, "71"), result)
-        self.assertEqual(m.prepare(self.git, self.gh, "72"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "71"), result)
+        self.assertEqual(number_release(m, self.git, self.gh, "72"), {"publish": "false"})
 
     def test_github_squash_accepts_unrelated_updates_after_recorded_base(self):
         self.merge_pr(1, "major")
         source = self.replay_merge_history("squash_after_base_advanced")
-        result = m.prepare(self.git, self.gh, "73")
+        result = number_release(m, self.git, self.gh, "73")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "64598")
@@ -1823,21 +1807,21 @@ class NumberMainTest(NumberingRepository):
 
     def test_original_rerun_ignores_later_rebase_but_new_run_rejects_it(self):
         self.replay_merge_history("squash")
-        result = m.prepare(self.git, self.gh, "76")
+        result = number_release(m, self.git, self.gh, "76")
         self.sync()
         source = self.replay_merge_history("rebase")
         with mock.patch.object(self.gh, "pages", side_effect=AssertionError("No PR lookup")):
-            self.assertEqual(m.prepare(self.git, self.gh, "76"), result)
+            self.assertEqual(number_release(m, self.git, self.gh, "76"), result)
             self.assertEqual(m.intent(self.git, self.gh, "76"), result)
         with self.assertRaisesRegex(m.PreparationError, "Use squash merge only"):
-            m.prepare(self.git, self.gh, "77")
+            number_release(m, self.git, self.gh, "77")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), result["release_tag"])
 
     def test_latest_squash_does_not_revalidate_older_rebase(self):
         self.replay_merge_history("rebase")
         source = self.merge_pr(1)
-        result = m.prepare(self.git, self.gh, "78")
+        result = number_release(m, self.git, self.gh, "78")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "1")
@@ -1847,7 +1831,7 @@ class NumberMainTest(NumberingRepository):
         source = self.merge_pr(2)
         self.gh.prs[older] = self.gh.prs[source]
         self.gh.prs[self.seed] = self.gh.prs[source]
-        result = m.prepare(self.git, self.gh, "79")
+        result = number_release(m, self.git, self.gh, "79")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "2")
@@ -1861,7 +1845,7 @@ class NumberMainTest(NumberingRepository):
                 self.subTest(base=base),
                 self.assertRaisesRegex(m.PreparationError, "verifiable main base SHA"),
             ):
-                m.prepare(self.git, self.gh, "80")
+                number_release(m, self.git, self.gh, "80")
             self.assertEqual(command(self.remote, "rev-parse", "main"), source)
             self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1869,7 +1853,7 @@ class NumberMainTest(NumberingRepository):
         source = self.replay_merge_history("squash_after_base_advanced")
         with mock.patch.object(self.gh, "api", side_effect=m.PreparationError("API unavailable")):
             with self.assertRaisesRegex(m.PreparationError, "API unavailable"):
-                m.prepare(self.git, self.gh, "81")
+                number_release(m, self.git, self.gh, "81")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -1901,7 +1885,7 @@ class NumberMainTest(NumberingRepository):
         calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
         log = io.StringIO()
         with mock.patch.object(m.time, "sleep") as sleep, redirect_stderr(log):
-            result = m.prepare(self.git, self.gh, "810")
+            result = number_release(m, self.git, self.gh, "810")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(calls.call_count, 3)
@@ -1943,7 +1927,7 @@ class NumberMainTest(NumberingRepository):
         calls = self.use_graphql_transport(mock.Mock(side_effect=transport))
         log = io.StringIO()
         with mock.patch.object(m.time, "sleep"), redirect_stderr(log):
-            result = m.prepare(self.git, self.gh, "811")
+            result = number_release(m, self.git, self.gh, "811")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "2")
         self.assertIn("HTTP 502", log.getvalue())
@@ -1977,7 +1961,7 @@ class NumberMainTest(NumberingRepository):
             redirect_stderr(io.StringIO()),
             self.assertRaisesRegex(m.PreparationError, "retry budget exhausted"),
         ):
-            m.prepare(self.git, self.gh, "812")
+            number_release(m, self.git, self.gh, "812")
         self.assertEqual(page, 11)
         self.assertEqual(calls.call_count, 23)
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
@@ -2007,7 +1991,7 @@ class NumberMainTest(NumberingRepository):
             redirect_stderr(io.StringIO()),
             self.assertRaisesRegex(m.PreparationError, "recovery request budget exhausted"),
         ):
-            m.prepare(self.git, self.gh, "816")
+            number_release(m, self.git, self.gh, "816")
         self.assertEqual(calls.call_count, 5)
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
@@ -2020,7 +2004,7 @@ class NumberMainTest(NumberingRepository):
             redirect_stderr(io.StringIO()),
             self.assertRaisesRegex(m.PreparationError, "single commit with a reduced page size"),
         ):
-            m.prepare(self.git, self.gh, "815")
+            number_release(m, self.git, self.gh, "815")
         self.assertEqual(calls.call_count, 9)
         self.assertIn("first:25", json.loads(calls.call_args.args[0].data)["query"])
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
@@ -2044,7 +2028,7 @@ class NumberMainTest(NumberingRepository):
                     transport.side_effect = [response]
                     transport.reset_mock()
                     with self.assertRaisesRegex(m.PreparationError, message):
-                        m.prepare(self.git, self.gh, "813")
+                        number_release(m, self.git, self.gh, "813")
                     transport.assert_called_once()
             for status in (502, 503, 504):
                 with self.subTest(status=status):
@@ -2074,7 +2058,7 @@ class NumberMainTest(NumberingRepository):
             mock.patch.object(self.gh, "api", wraps=self.gh.api) as graphql,
         ):
             self.assertEqual(m.intent(self.git, self.gh, "82"), {"publish": "true"})
-            result = m.prepare(self.git, self.gh, "82")
+            result = number_release(m, self.git, self.gh, "82")
         association_requests = sum(
             call.args[0].startswith("/commits/") for call in calls.call_args_list
         ) + graphql.call_count
@@ -2098,7 +2082,7 @@ class NumberMainTest(NumberingRepository):
         ):
             if two_phase:
                 self.assertEqual(m.intent(self.git, self.gh, "86"), {"publish": "true"})
-            result = m.prepare(self.git, self.gh, "86")
+            result = number_release(m, self.git, self.gh, "86")
         association_requests = sum(
             call.args[0].startswith("/commits/") for call in calls.call_args_list
         ) + graphql.call_count
@@ -2139,7 +2123,7 @@ class NumberMainTest(NumberingRepository):
             return result
 
         with mock.patch.object(self.gh, "api", side_effect=api) as calls:
-            result = m.prepare(self.git, self.gh, "87")
+            result = number_release(m, self.git, self.gh, "87")
         self.assertEqual(calls.call_count, 2)
         variables = calls.call_args_list[1].kwargs["payload"]["variables"]
         self.assertEqual(variables["c0After"], "latest-page")
@@ -2166,7 +2150,7 @@ class NumberMainTest(NumberingRepository):
 
         with mock.patch.object(self.gh, "api", side_effect=api) as calls:
             with self.assertRaisesRegex(m.PreparationError, "squash-merged PR"):
-                m.prepare(self.git, self.gh, "88")
+                number_release(m, self.git, self.gh, "88")
         self.assertEqual(calls.call_count, 2)
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
@@ -2192,7 +2176,7 @@ class NumberMainTest(NumberingRepository):
 
         with mock.patch.object(self.gh, "api", side_effect=api) as calls:
             with self.assertRaisesRegex(m.PreparationError, "Use squash merge only"):
-                m.prepare(self.git, self.gh, "83")
+                number_release(m, self.git, self.gh, "83")
         self.assertEqual(calls.call_count, 3)
         variables = calls.call_args_list[2].kwargs["payload"]["variables"]
         self.assertEqual(variables["c0After"], "next-page")
@@ -2241,7 +2225,7 @@ class NumberMainTest(NumberingRepository):
                 mock.patch.object(self.gh, "api", side_effect=api),
                 self.assertRaises(m.PreparationError),
             ):
-                m.prepare(self.git, self.gh, "84")
+                number_release(m, self.git, self.gh, "84")
             self.assertEqual(command(self.remote, "rev-parse", "main"), source)
             self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2258,7 +2242,7 @@ class NumberMainTest(NumberingRepository):
 
         with mock.patch.object(self.gh, "api", side_effect=api) as calls:
             with self.assertRaisesRegex(m.PreparationError, "Invalid PR association cursor"):
-                m.prepare(self.git, self.gh, "85")
+                number_release(m, self.git, self.gh, "85")
         self.assertEqual(calls.call_count, 2)
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
@@ -2275,11 +2259,11 @@ class NumberMainTest(NumberingRepository):
                 self.subTest(events=events),
                 self.assertRaisesRegex(m.PreparationError, "merge event"),
             ):
-                m.prepare(self.git, self.gh, "35")
+                number_release(m, self.git, self.gh, "35")
             self.assertEqual(command(self.remote, "rev-parse", "main"), source)
             self.assertEqual(command(self.remote, "tag"), "")
         self.gh.timelines[1] = [{"event": "merged", "commit_id": self.seed}]
-        self.assertEqual(m.prepare(self.git, self.gh, "35"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "35"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2294,7 +2278,7 @@ class NumberMainTest(NumberingRepository):
 
         with mock.patch.object(self.gh, "pages", side_effect=pages):
             with self.assertRaisesRegex(m.PreparationError, "API unavailable"):
-                m.prepare(self.git, self.gh, "36")
+                number_release(m, self.git, self.gh, "36")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2302,7 +2286,7 @@ class NumberMainTest(NumberingRepository):
         for has_prior_release in [False, True]:
             with self.subTest(has_prior_release=has_prior_release):
                 if has_prior_release:
-                    m.prepare(self.git, self.gh, "58")
+                    number_release(m, self.git, self.gh, "58")
                     self.sync()
                 tags = command(self.remote, "tag")
                 self.merge_pr(len(self.gh.prs) + 1, "patch")
@@ -2318,63 +2302,144 @@ class NumberMainTest(NumberingRepository):
                         self.subTest(events=events),
                         self.assertRaisesRegex(m.PreparationError, "merge event"),
                     ):
-                        m.prepare(self.git, self.gh, "57")
+                        number_release(m, self.git, self.gh, "57")
                     self.assertEqual(command(self.remote, "rev-parse", "main"), source)
                     self.assertEqual(command(self.remote, "tag"), tags)
                 self.gh.timelines[number] = [{"event": "merged", "commit_id": source}]
 
     def test_rerun_reuses_commit_after_new_pr_and_does_not_renumber(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "3")
+        first = number_release(m, self.git, self.gh, "3")
         self.sync()
         newer = self.merge_pr(2, "minor")
         self.gh.prs[newer]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "3"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "3"), first)
         self.assertEqual(command(self.remote, "rev-parse", "main"), newer)
-        self.assertEqual(m.prepare(self.git, self.gh, "4"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "4"), {"publish": "false"})
         self.gh.prs[newer]["labels"] = [{"name": "release:minor"}]
-        second = m.prepare(self.git, self.gh, "4")
+        second = number_release(m, self.git, self.gh, "4")
         self.assertEqual(second["version"], "0.2.0")
-        self.assertEqual(m.prepare(self.git, self.gh, "5"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "5"), {"publish": "false"})
 
-    def test_push_conflict_collects_new_pr_and_recalculates(self):
+    def test_prepare_retains_the_same_untagged_candidate_for_retry(self):
+        source = self.merge_pr(1)
+        first = m.prepare(self.git, self.gh, "4")
+        self.assertEqual(command(self.remote, "tag"), "")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        m.checkout_numbered(self.git, first["release_sha"], "4")
+        self.assertEqual(command(self.root, "rev-parse", "HEAD"), first["release_sha"])
+        self.assertEqual(m.prepare(self.git, self.gh, "4"), first)
+        oid = m.finalize(self.git, self.gh, first["release_sha"], "4")
+        self.assertEqual(m.finalize(self.git, self.gh, first["release_sha"], "4"), oid)
+        self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), first["release_sha"])
+        self.assertEqual(command(self.remote, "rev-parse", "main"), first["release_sha"])
+
+    def test_finalize_installs_the_local_tag_for_release_notes(self):
         self.merge_pr(1)
+        first = number_release(m, self.git, self.gh, "4")
+        self.sync()
+        self.merge_pr(2)
+        candidate = m.prepare(self.git, self.gh, "5")
+        tag = candidate["release_tag"]
+        self.assertNotIn(tag, command(self.root, "tag").splitlines())
+        m.finalize(self.git, self.gh, candidate["release_sha"], "5")
+        release = {
+            "tag_name": first["release_tag"], "draft": False, "prerelease": False,
+            "published_at": "2026-12-10T00:00:00Z",
+        }
+        self.assertEqual(m.previous_release_tag(self.git, tag, False, [release]), first["release_tag"])
+
+    def test_concurrent_merge_keeps_the_original_candidate_without_tagging(self):
+        for mode in ("main", "tag"):
+            with self.subTest(mode=mode):
+                if mode == "tag":
+                    self.enable_tauri_tag_numbering()
+                run = "6" if mode == "main" else "8"
+                self.merge_pr(int(run))
+                candidate = m.prepare(self.git, self.gh, run)
+                newer = self.merge_pr(int(run) + 1, "minor")
+                self.assertEqual(m.prepare(self.git, self.gh, run), candidate)
+                with self.assertRaisesRegex(m.PreparationError, "main advanced"):
+                    m.finalize(self.git, self.gh, candidate["release_sha"], run)
+                self.assertEqual(command(self.remote, "tag"), "")
+                self.assertEqual(command(self.remote, "rev-parse", "main"), newer)
+
+    def test_concurrent_tag_creation_does_not_move_main_or_replace_tag(self):
+        source = self.merge_pr(1)
+        first = m.prepare(self.git, self.gh, "20")
         original = self.git.command
-        pushes = []
-
-        def competing_push(*args, **kwargs):
-            if args[:2] == ("push", "--atomic"):
-                pushes.append(args)
-                if len(pushes) == 1:
-                    self.merge_pr(2, "minor")
-            return original(*args, **kwargs)
-
-        with mock.patch.object(self.git, "command", side_effect=competing_push):
-            result = m.prepare(self.git, self.gh, "6")
-        self.assertEqual(result["version"], "0.2.0")
-        self.assertEqual(len(pushes), 2)
-        self.assertEqual(command(self.remote, "tag"), "0.2.0")
-
-    def test_tag_reserved_by_another_actor_during_push_advances_number(self):
-        self.merge_pr(1)
-        original = self.git.command
-        pushes = []
 
         def collision(*args, **kwargs):
             if args[:2] == ("push", "--atomic"):
-                pushes.append(args)
-                if len(pushes) == 1:
-                    command(self.root, "tag", "0.1.1")
-                    command(self.root, "push", "origin", "refs/tags/0.1.1")
+                command(self.root, "tag", "0.1.1", source)
+                command(self.root, "push", "origin", "refs/tags/0.1.1")
             return original(*args, **kwargs)
 
         with mock.patch.object(self.git, "command", side_effect=collision):
-            result = m.prepare(self.git, self.gh, "20")
-        self.assertEqual(result["version"], "0.1.2")
-        self.assertEqual(len(pushes), 2)
-        self.assertEqual(
-            command(self.remote, "rev-parse", "main"), result["release_sha"]
-        )
+            with self.assertRaises(m.PreparationError):
+                m.finalize(self.git, self.gh, first["release_sha"], "20")
+        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.1"), source)
+        self.assertEqual(m.prepare(self.git, self.gh, "20"), first)
+
+    def test_finalized_artifact_receipt_rejects_replacement_and_wrong_run(self):
+        self.merge_pr(1)
+        candidate = m.prepare(self.git, self.gh, "20")
+        sha = candidate["release_sha"]
+        with self.assertRaisesRegex(m.PreparationError, "this run"):
+            m.finalize(self.git, self.gh, sha, "21")
+        self.assertEqual(command(self.remote, "tag"), "")
+        m.finalize(self.git, self.gh, sha, "20", verification={"files": {"a": "original"}})
+        with self.assertRaisesRegex(m.PreparationError, "artifacts differ"):
+            m.finalize(self.git, self.gh, sha, "20", verification={"files": {"a": "changed"}})
+
+    def test_docker_publication_retries_use_frozen_digests_without_retagging_git(self):
+        policy = json.loads((self.root / m.POLICY).read_text())
+        policy["publication"]["images"] = [
+            {"name": "app", "repository": "owner/app", "tag": "{version}"},
+        ]
+        (self.root / m.POLICY).write_text(json.dumps(policy))
+        source = self.merge_pr(1)
+        digest = "sha256:" + "a" * 64
+        interrupted = False
+        registry = {}
+        original_run = m.run
+
+        def publish(*args, **kwargs):
+            nonlocal interrupted
+            if args[0] == "git":
+                return original_run(*args, **kwargs)
+            if args[:4] == ("docker", "buildx", "imagetools", "create"):
+                self.assertEqual(args[-1], f"owner/app@{digest}")
+                if not interrupted:
+                    interrupted = True
+                    raise m.PreparationError("interrupted publishing the fixed tag")
+                registry["0.1.1"] = digest
+            return b""
+
+        with (
+            mock.patch.object(m, "image_digest", side_effect=lambda image: registry.get(image["tag"])),
+            mock.patch.object(m, "run", side_effect=publish),
+        ):
+            candidate = m.prepare(self.git, self.gh, "20")
+            sha = candidate["release_sha"]
+            with self.assertRaisesRegex(m.PreparationError, "digest is unavailable"):
+                m.publish_verified_images(self.git, self.gh, sha, "20", {"app": digest})
+            self.assertEqual(command(self.remote, "tag"), "")
+            self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+
+            registry[digest] = digest
+            with self.assertRaisesRegex(m.PreparationError, "interrupted"):
+                m.publish_verified_images(self.git, self.gh, sha, "20", {"app": digest})
+            oid = command(self.remote, "rev-parse", "refs/tags/0.1.1")
+            self.assertNotIn("0.1.1", registry)
+            m.publish_verified_images(self.git, self.gh, sha, "20")
+            self.assertEqual(registry["0.1.1"], digest)
+            self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.1"), oid)
+            self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), sha)
+            registry["0.1.1"] = "sha256:" + "b" * 64
+            with self.assertRaisesRegex(m.PreparationError, "Image digest collision"):
+                m.publish_verified_images(self.git, self.gh, sha, "20")
 
     def test_lost_push_response_is_resolved_without_another_push(self):
         self.merge_pr(1)
@@ -2389,7 +2454,7 @@ class NumberMainTest(NumberingRepository):
             return result
 
         with mock.patch.object(self.git, "command", side_effect=lost_response):
-            result = m.prepare(self.git, self.gh, "7")
+            result = number_release(m, self.git, self.gh, "7")
         self.assertEqual(len(pushes), 1)
         self.assertEqual(
             result["release_sha"], command(self.remote, "rev-parse", "main")
@@ -2405,8 +2470,8 @@ class NumberMainTest(NumberingRepository):
             return original(*args, **kwargs)
 
         with mock.patch.object(self.git, "command", side_effect=rejection):
-            with self.assertRaisesRegex(m.PreparationError, "permissions"):
-                m.prepare(self.git, self.gh, "8")
+            with self.assertRaisesRegex(m.PreparationError, "protected branch"):
+                number_release(m, self.git, self.gh, "8")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2418,9 +2483,9 @@ class NumberMainTest(NumberingRepository):
                 self.subTest(labels=labels),
                 self.assertRaisesRegex(m.PreparationError, "exactly one"),
             ):
-                m.prepare(self.git, self.gh, "9")
+                number_release(m, self.git, self.gh, "9")
         self.gh.prs.clear()
-        self.assertEqual(m.prepare(self.git, self.gh, "9"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "9"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
@@ -2443,14 +2508,14 @@ class NumberMainTest(NumberingRepository):
         ):
             for run_id in ["59", "60"]:
                 self.assertEqual(
-                    m.prepare(self.git, self.gh, run_id), {"publish": "false"}
+                    number_release(m, self.git, self.gh, run_id), {"publish": "false"}
                 )
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
         self.assertEqual(command(self.remote, "tag"), "")
 
         source = self.merge_pr(3, "patch")
-        result = m.prepare(self.git, self.gh, "61")
+        result = number_release(m, self.git, self.gh, "61")
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(m.record_at(self.git, result["release_sha"])["PRs"], "3")
@@ -2458,8 +2523,8 @@ class NumberMainTest(NumberingRepository):
             self.assertEqual(
                 command(self.remote, "show", f"main:change-{number}"), str(number)
             )
-        self.assertEqual(m.prepare(self.git, self.gh, "61"), result)
-        self.assertEqual(m.prepare(self.git, self.gh, "62"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "61"), result)
+        self.assertEqual(number_release(m, self.git, self.gh, "62"), {"publish": "false"})
 
     def configure_upstream(self, *, initial_zero=False, revision="r0"):
         policy = json.loads(json.dumps(POLICY))
@@ -2480,7 +2545,7 @@ class NumberMainTest(NumberingRepository):
     def test_upstream_publishes_every_merge_without_classification(self):
         self.configure_upstream()
         self.unlabelled_merge(1)
-        first = m.prepare(self.git, self.gh, "2170")
+        first = number_release(m, self.git, self.gh, "2170")
         self.assertEqual(first["release_tag"], "0.1.0-r1")
         for number, labels in enumerate(
             [[], ["release:none"], ["release:major", "release:minor"]], 2
@@ -2494,21 +2559,21 @@ class NumberMainTest(NumberingRepository):
             )
             with mock.patch.object(m, "classification", side_effect=AssertionError("No classification")):
                 self.assertEqual(m.intent(self.git, self.gh, str(2170 + number)), {"publish": "true"})
-                result = m.prepare(self.git, self.gh, str(2170 + number))
+                result = number_release(m, self.git, self.gh, str(2170 + number))
             self.assertEqual(result["release_tag"], f"0.1.0-r{number}")
             self.assertEqual(command(self.remote, "show", "main:version"), "0.1.0")
             self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
-        self.assertEqual(m.prepare(self.git, self.gh, "2180"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "2180"), {"publish": "false"})
 
     def test_upstream_new_version_and_pending_merges_survive_replay(self):
         self.configure_upstream()
         self.unlabelled_merge(1)
-        first = m.prepare(self.git, self.gh, "2181")
+        first = number_release(m, self.git, self.gh, "2181")
         self.sync()
         (self.root / "version").write_text("2.46.4\n")
         self.unlabelled_merge(2)
         source = self.unlabelled_merge(3)
-        second = m.prepare(self.git, self.gh, "2182")
+        second = number_release(m, self.git, self.gh, "2182")
         self.assertEqual(second["release_tag"], "2.46.4")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
@@ -2516,33 +2581,33 @@ class NumberMainTest(NumberingRepository):
             self.assertEqual(command(self.remote, "show", f"main:change-{number}"), str(number))
         self.sync()
         newer = self.unlabelled_merge(4)
-        self.assertEqual(m.prepare(self.git, self.gh, "2181"), first)
-        self.assertEqual(m.prepare(self.git, self.gh, "2182"), second)
+        self.assertEqual(number_release(m, self.git, self.gh, "2181"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "2182"), second)
         self.assertEqual(command(self.remote, "rev-parse", "main"), newer)
-        third = m.prepare(self.git, self.gh, "2183")
+        third = number_release(m, self.git, self.gh, "2183")
         self.assertEqual(third["release_tag"], "2.46.4-r1")
-        self.assertEqual(m.prepare(self.git, self.gh, "2184"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "2184"), {"publish": "false"})
 
     def test_first_zero_profile_preserves_numbering_and_retries(self):
         self.configure_upstream(initial_zero=True, revision=None)
         self.unlabelled_merge(1)
-        first = m.prepare(self.git, self.gh, "4161")
+        first = number_release(m, self.git, self.gh, "4161")
         self.assertEqual(first["release_tag"], "0.1.0")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
 
         self.sync()
         self.unlabelled_merge(2, filename="README.md")
-        second = m.prepare(self.git, self.gh, "4162")
+        second = number_release(m, self.git, self.gh, "4162")
         self.assertEqual(second["release_tag"], "0.1.0-r1")
-        self.assertEqual(m.prepare(self.git, self.gh, "4161"), first)
-        self.assertEqual(m.prepare(self.git, self.gh, "4162"), second)
-        self.assertEqual(m.prepare(self.git, self.gh, "4163"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "4161"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "4162"), second)
+        self.assertEqual(number_release(m, self.git, self.gh, "4163"), {"publish": "false"})
 
         self.sync()
         (self.root / "version").write_text("2.0.0\n")
         (self.root / "revision").write_text("")
         self.unlabelled_merge(3)
-        third = m.prepare(self.git, self.gh, "4164")
+        third = number_release(m, self.git, self.gh, "4164")
         self.assertEqual(third["release_tag"], "2.0.0")
         self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
 
@@ -2551,7 +2616,7 @@ class NumberMainTest(NumberingRepository):
         prior = command(self.remote, "rev-parse", "main")
         command(self.remote, "tag", "0.1.0", prior)
         self.unlabelled_merge(1)
-        first = m.prepare(self.git, self.gh, "4165")
+        first = number_release(m, self.git, self.gh, "4165")
         self.assertEqual(first["release_tag"], "0.1.0-r1")
         self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.0"), prior)
         self.assertEqual(command(self.remote, "show", "main:revision"), "r1")
@@ -2559,44 +2624,45 @@ class NumberMainTest(NumberingRepository):
     def test_first_zero_profile_respects_existing_numbering_record(self):
         self.configure_upstream()
         self.unlabelled_merge(1)
-        old = m.prepare(self.git, self.gh, "4166")
+        old = number_release(m, self.git, self.gh, "4166")
         self.assertEqual(old["release_tag"], "0.1.0-r1")
         self.sync()
 
         self.configure_upstream(initial_zero=True, revision="r1")
         self.unlabelled_merge(2)
-        current = m.prepare(self.git, self.gh, "4167")
+        current = number_release(m, self.git, self.gh, "4167")
         self.assertEqual(current["release_tag"], "0.1.0-r2")
-        self.assertEqual(m.prepare(self.git, self.gh, "4166"), old)
+        self.assertEqual(number_release(m, self.git, self.gh, "4166"), old)
 
     def test_upstream_direct_commit_without_new_pr_does_not_renumber(self):
         self.configure_upstream()
         self.unlabelled_merge(1)
-        m.prepare(self.git, self.gh, "2185")
+        number_release(m, self.git, self.gh, "2185")
         self.sync()
         (self.root / "README.md").write_text("Direct edit\n")
         source = self.commit("direct edit")
-        self.assertEqual(m.prepare(self.git, self.gh, "2186"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "2186"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
 
-    def test_upstream_push_race_collects_latest_unlabelled_main(self):
+    def test_upstream_concurrent_push_requires_a_new_candidate(self):
         self.configure_upstream()
         self.unlabelled_merge(1)
+        first = m.prepare(self.git, self.gh, "2187")
         original = self.git.command
-        pushes = []
 
         def competing_push(*args, **kwargs):
             if args[:2] == ("push", "--atomic"):
-                pushes.append(args)
-                if len(pushes) == 1:
-                    (self.root / "version").write_text("2.46.4\n")
-                    self.unlabelled_merge(2)
+                (self.root / "version").write_text("2.46.4\n")
+                self.unlabelled_merge(2)
             return original(*args, **kwargs)
 
         with mock.patch.object(self.git, "command", side_effect=competing_push):
-            result = m.prepare(self.git, self.gh, "2187")
-        self.assertEqual(result["release_tag"], "2.46.4")
-        self.assertEqual(len(pushes), 2)
+            with self.assertRaisesRegex(m.PreparationError, "atomic push failed"):
+                m.finalize(self.git, self.gh, first["release_sha"], "2187")
+        self.assertEqual(m.prepare(self.git, self.gh, "2187"), first)
+        self.assertEqual(command(self.remote, "tag"), "")
+        next_release = number_release(m, self.git, self.gh, "2189")
+        self.assertEqual(next_release["release_tag"], "2.46.4")
         self.assertEqual(command(self.remote, "tag"), "2.46.4")
 
     def test_upstream_verification_and_lookup_failures_still_stop(self):
@@ -2604,22 +2670,22 @@ class NumberMainTest(NumberingRepository):
         source = self.unlabelled_merge(1)
         with mock.patch.object(m, "remote_collisions", side_effect=m.PreparationError("Registry unavailable")):
             with self.assertRaisesRegex(m.PreparationError, "Registry unavailable"):
-                m.prepare(self.git, self.gh, "2188")
+                number_release(m, self.git, self.gh, "2188")
         self.gh.prs[source]["base"]["sha"] = source
         with self.assertRaisesRegex(m.PreparationError, "verifiable main base"):
-            m.prepare(self.git, self.gh, "2188")
+            number_release(m, self.git, self.gh, "2188")
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
 
     def test_unlabelled_pr_after_numbering_skips_without_changing_reservation(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "63")
+        first = number_release(m, self.git, self.gh, "63")
         self.sync()
         source = self.merge_pr(2)
         self.gh.prs[source]["labels"] = []
         self.gh.prs[source]["body"] = None
         for run_id in ["64", "65"]:
-            self.assertEqual(m.prepare(self.git, self.gh, run_id), {"publish": "false"})
+            self.assertEqual(number_release(m, self.git, self.gh, run_id), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), first["release_tag"])
         self.assertEqual(command(self.remote, "show", "main:version"), first["version"])
@@ -2628,9 +2694,9 @@ class NumberMainTest(NumberingRepository):
         (self.root / "version").write_text("0.2.0\n")
         skipped = self.merge_pr(1)
         self.gh.prs[skipped]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "66"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "66"), {"publish": "false"})
         source = self.merge_pr(2)
-        result = m.prepare(self.git, self.gh, "67")
+        result = number_release(m, self.git, self.gh, "67")
         self.assertEqual(result["version"], "0.2.0")
         self.assertEqual(command(self.remote, "rev-parse", "main^"), source)
         self.assertEqual(command(self.remote, "show", "main:change-1"), "1")
@@ -2655,9 +2721,9 @@ class NumberMainTest(NumberingRepository):
         source = self.merge_pr(1)
         self.assertEqual(m.intent(self.git, self.gh, "69"), {"publish": "true"})
         self.gh.prs[source]["labels"] = []
-        self.assertEqual(m.prepare(self.git, self.gh, "69"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "69"), {"publish": "false"})
         self.gh.prs[source]["labels"] = [{"name": "release:patch"}]
-        first = m.prepare(self.git, self.gh, "69")
+        first = number_release(m, self.git, self.gh, "69")
         self.sync()
         source = self.merge_pr(2)
         self.gh.prs[source]["labels"] = []
@@ -2670,7 +2736,7 @@ class NumberMainTest(NumberingRepository):
         self.merge_pr(1)
         command(self.root, "tag", "0.1.1")
         command(self.root, "push", "origin", "refs/tags/0.1.1")
-        result = m.prepare(self.git, self.gh, "10")
+        result = number_release(m, self.git, self.gh, "10")
         self.assertEqual(result["version"], "0.1.2")
         self.sync()
         self.merge_pr(2)
@@ -2678,11 +2744,11 @@ class NumberMainTest(NumberingRepository):
             self.gh, "pages", side_effect=m.PreparationError("API unavailable")
         ):
             with self.assertRaisesRegex(m.PreparationError, "API unavailable"):
-                m.prepare(self.git, self.gh, "11")
+                number_release(m, self.git, self.gh, "11")
 
     def test_explicit_version_below_required_increment_stops(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "21")
+        first = number_release(m, self.git, self.gh, "21")
         self.sync()
         for value, level in [("0.0.5", "patch"), ("0.2.0", "major")]:
             (self.root / "version").write_text(value + "\n")
@@ -2691,13 +2757,13 @@ class NumberMainTest(NumberingRepository):
                 self.subTest(value=value),
                 self.assertRaisesRegex(m.PreparationError, "Explicit minimum"),
             ):
-                m.prepare(self.git, self.gh, "22")
+                number_release(m, self.git, self.gh, "22")
             self.assertEqual(command(self.remote, "rev-parse", "main"), source)
             self.assertEqual(command(self.remote, "tag"), first["release_tag"])
 
     def test_explicit_prerelease_transitions_number_and_tag_main(self):
         self.merge_pr(6)
-        m.prepare(self.git, self.gh, "30")
+        number_release(m, self.git, self.gh, "30")
         self.sync()
         for number, level, version in [
             (1, "patch", "0.1.2-rc.1"),
@@ -2710,7 +2776,7 @@ class NumberMainTest(NumberingRepository):
                 if number != 2:
                     (self.root / "version").write_text(version + "\n")
                 source = self.merge_pr(number, level)
-                result = m.prepare(self.git, self.gh, str(30 + number))
+                result = number_release(m, self.git, self.gh, str(30 + number))
                 self.assertEqual(result["version"], version)
                 self.assertEqual(result["release_tag"], version)
                 self.assertEqual(
@@ -2731,7 +2797,7 @@ class NumberMainTest(NumberingRepository):
                     {"version": "1.20.0-alpha\n"},
                     {"version": version + "\n"},
                 )
-                result = m.prepare(self.git, self.gh, "91")
+                result = number_release(m, self.git, self.gh, "91")
                 self.assertEqual(result["version"], version)
                 self.assertEqual(result["release_tag"], version)
                 self.assertEqual(
@@ -2742,10 +2808,10 @@ class NumberMainTest(NumberingRepository):
 
     def test_old_run_cannot_roll_back_latest(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "12")
+        first = number_release(m, self.git, self.gh, "12")
         self.sync()
         self.merge_pr(2)
-        second = m.prepare(self.git, self.gh, "13")
+        second = number_release(m, self.git, self.gh, "13")
         self.gh.releases = [
             {"tag_name": first["release_tag"], "draft": False},
             {"tag_name": second["release_tag"], "draft": False},
@@ -2767,7 +2833,7 @@ class NumberMainTest(NumberingRepository):
                 self.assertIsNone(m.record_at(self.git, commit))
                 self.assertEqual(m.records(self.git, commit), [])
                 self.assertEqual(m.intent(self.git, self.gh, "71"), {"publish": "false"})
-                self.assertEqual(m.prepare(self.git, self.gh, "71"), {"publish": "false"})
+                self.assertEqual(number_release(m, self.git, self.gh, "71"), {"publish": "false"})
                 with mock.patch.dict(os.environ, {"RELEASE_SHA": commit}):
                     with self.assertRaisesRegex(m.PreparationError, "not a numbering commit"):
                         m.checkout_plan(self.git)
@@ -2779,27 +2845,27 @@ class NumberMainTest(NumberingRepository):
         self.commit("docs: explain releases\n\nRepo-Template-Release: 1")
         self.merge_pr(1)
         self.assertEqual(m.intent(self.git, self.gh, "72"), {"publish": "true"})
-        first = m.prepare(self.git, self.gh, "72")
+        first = number_release(m, self.git, self.gh, "72")
         self.assertEqual(first["version"], "0.1.1")
         self.sync()
         self.commit("docs: explain reruns\n\nRepo-Template-Release: 1\n\nMore explanation.")
         following = self.commit("docs: follow up")
         self.gh.releases = [{"tag_name": first["release_tag"], "draft": False}]
         self.assertEqual(m.intent(self.git, self.gh, "72"), first)
-        self.assertEqual(m.prepare(self.git, self.gh, "72"), first)
-        self.assertEqual(m.prepare(self.git, self.gh, "73"), {"publish": "false"})
+        self.assertEqual(number_release(m, self.git, self.gh, "72"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "73"), {"publish": "false"})
         self.assertEqual(command(self.remote, "rev-parse", "main"), following)
         self.assertTrue(m.latest(self.git, self.gh, first["release_sha"]))
 
         source = self.merge_pr(2)
         self.assertEqual(m.intent(self.git, self.gh, "73"), {"publish": "true"})
-        second = m.prepare(self.git, self.gh, "73")
+        second = number_release(m, self.git, self.gh, "73")
         self.assertEqual(second["version"], "0.1.2")
         self.sync()
         self.commit("docs: quote a marker\n\n```text\nRepo-Template-Release: 1\n```")
         self.commit("docs: another follow up")
-        self.assertEqual(m.prepare(self.git, self.gh, "73"), second)
-        self.assertEqual(m.prepare(self.git, self.gh, "72"), first)
+        self.assertEqual(number_release(m, self.git, self.gh, "73"), second)
+        self.assertEqual(number_release(m, self.git, self.gh, "72"), first)
         self.assertEqual(
             [r["commit"] for r in m.records(self.git, self.git.fetch_main())],
             [second["release_sha"], first["release_sha"]],
@@ -2813,7 +2879,7 @@ class NumberMainTest(NumberingRepository):
 
     def test_malformed_numbering_records_still_stop_numbering_and_latest(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "74")
+        first = number_release(m, self.git, self.gh, "74")
         self.sync()
         self.gh.releases = [{"tag_name": first["release_tag"], "draft": False}]
         original = command(self.root, "show", "-s", "--format=%B", first["release_sha"])
@@ -2892,10 +2958,10 @@ class NumberMainTest(NumberingRepository):
         policy["version"]["scheme"] = "chrome"
         (self.root / m.POLICY).write_text(json.dumps(policy))
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "12")
+        first = number_release(m, self.git, self.gh, "12")
         self.sync()
         self.merge_pr(2)
-        second = m.prepare(self.git, self.gh, "13")
+        second = number_release(m, self.git, self.gh, "13")
         state_path = project / "releases.json"
         state_path.write_text(json.dumps({
             "latest": None,
@@ -2925,6 +2991,8 @@ if Path(sys.argv[0]).name == "python3":
             release = next(r for r in state["releases"] if r["tag_name"] == tag)
             print(json.dumps(None if release["draft"] else release))
     else:
+        if args[:4] == ["-I", ".github/scripts/release.py", "verify-uploads", "--draft-response"]:
+            sys.exit()
         assert args[:4] == ["-I", ".github/scripts/release.py", "notes", "--draft-response"]
         draft = json.loads(Path(args[4]).read_text())
         assert draft["draft"] and draft["tag_name"] == os.environ["TAG"]
@@ -3011,14 +3079,14 @@ else:
         log = io.StringIO()
         with mock.patch.object(self.gh, "api") as api, redirect_stderr(log):
             self.assertEqual(
-                m.prepare(self.git, self.gh, "15", control), {"publish": "false"}
+                number_release(m, self.git, self.gh, "15", control), {"publish": "false"}
             )
         api.assert_not_called()
         self.assertIn("main has updated release", log.getvalue())
         self.assertIn("this run will not publish", log.getvalue())
         self.assertEqual(command(self.remote, "rev-parse", "main"), source)
         self.assertEqual(command(self.remote, "tag"), "")
-        result = m.prepare(self.git, self.gh, "16", source)
+        result = number_release(m, self.git, self.gh, "16", source)
         self.assertEqual(result["version"], "0.1.1")
         self.assertEqual(
             command(self.root, "show", "-s", "--format=%an", result["release_sha"]),
@@ -3027,11 +3095,11 @@ else:
 
     def test_later_prerelease_does_not_block_stable_latest(self):
         self.merge_pr(1)
-        first = m.prepare(self.git, self.gh, "17")
+        first = number_release(m, self.git, self.gh, "17")
         self.sync()
         (self.root / "version").write_text("0.2.0-rc.1\n")
         self.merge_pr(2)
-        second = m.prepare(self.git, self.gh, "18")
+        second = number_release(m, self.git, self.gh, "18")
         self.gh.releases = [
             {"tag_name": first["release_tag"], "draft": False},
             {"tag_name": second["release_tag"], "draft": False, "prerelease": True},
@@ -3050,10 +3118,10 @@ else:
 
     def test_misclassified_current_stable_requires_metadata_recovery_before_latest(self):
         self.merge_pr(1)
-        previous = m.prepare(self.git, self.gh, "1970")
+        previous = number_release(m, self.git, self.gh, "1970")
         self.sync()
         self.merge_pr(2)
-        current = m.prepare(self.git, self.gh, "1971")
+        current = number_release(m, self.git, self.gh, "1971")
         plan = m.publication_at(self.git, current["release_sha"])
         for have_previous in (False, True):
             with self.subTest(have_previous=have_previous):
@@ -3088,7 +3156,7 @@ else:
 
     def test_image_ownership_reservation_is_retained_and_cannot_be_stolen(self):
         self.merge_pr(1)
-        result = m.prepare(self.git, self.gh, "19")
+        result = number_release(m, self.git, self.gh, "19")
         image = "image-" + result["release_tag"]
         owner = next(
             ROOT.joinpath(".github").rglob("manage-docker-image-owner.sh.jinja")
@@ -3118,7 +3186,7 @@ else:
 
     def test_checkout_must_use_numbered_sha_and_tag(self):
         self.merge_pr(1)
-        result = m.prepare(self.git, self.gh, "14")
+        result = number_release(m, self.git, self.gh, "14")
         with mock.patch.dict(os.environ, {"RELEASE_SHA": result["release_sha"]}):
             with self.assertRaisesRegex(m.PreparationError, "prepared release SHA"):
                 m.checkout_plan(self.git)
@@ -3344,6 +3412,26 @@ class VersionDataTest(unittest.TestCase):
                 self.assertEqual(plan["release_tag"], tag)
                 self.assertEqual(plan["images"][0]["tag"], tag.replace("+", "_"))
                 self.assertEqual(plan["is_prerelease"], prerelease)
+
+    def test_python_variant_preserves_upstream_prerelease_precedence(self):
+        policy = json.loads(json.dumps(POLICY))
+        policy["version"]["scheme"] = "upstream-revision"
+        policy["publication"]["release_tag"] = "{version}{revision_suffix}"
+        prerelease = "3.9.6-rc.1-python3.14"
+        stable = "3.9.6-python3.14"
+        self.assertTrue(m.publication(policy, stable)["is_prerelease"])
+
+        policy["version"]["upstream_format"] = "semver-python"
+        self.assertTrue(m.publication(policy, prerelease)["is_prerelease"])
+        self.assertFalse(m.publication(policy, stable)["is_prerelease"])
+        self.assertEqual(m.choose(policy, prerelease, None, None, lambda _: [],
+                                  input_version=stable)[:2], (stable, "r0"))
+        self.assertEqual(m.choose(policy, "3.9.6-python3.9", None, None, lambda _: [],
+                                  input_version=stable)[:2], (stable, "r0"))
+        with self.assertRaisesRegex(m.PreparationError, "Upstream version would decrease"):
+            m.choose(policy, stable, None, None, lambda _: [], input_version=prerelease)
+        with self.assertRaisesRegex(m.PreparationError, "Python variant"):
+            m.publication(policy, "3.9.6")
 
     def test_metadata_image_tags_are_distinct_rerunnable_and_collision_checked(self):
         policy = json.loads(json.dumps(POLICY))

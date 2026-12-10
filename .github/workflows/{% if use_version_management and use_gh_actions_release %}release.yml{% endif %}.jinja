@@ -1,3 +1,4 @@
+{% from '_release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
 {% from "_action_pins.yml.jinja" import action %}{% set verified = use_rust and (rust_verified_distribution | default({})) %}{% if verified %}{% from '_rust_verified_jobs.yml.jinja' import release_job with context %}{% from '_rust_verified_steps.yml.jinja' import artifact_directory, artifact_download, packaging_python, license_check with context %}{% from '_rust_quality_steps.yml.jinja' import quality_steps with context %}{% endif %}name: Release
 
 on:
@@ -39,22 +40,6 @@ jobs:
 {% filter trim('\n') -%}
 {% include '_release_checkout.yml.jinja' %}
 {% endfilter %}
-{% if verified %}
-{{ packaging_python() }}
-      - name: Install Rust toolchain
-        run: rustup show
-{{ quality_steps('Validate Rust release', 30, linux_ffmpeg=true) }}
-{{ artifact_download() }}
-      - name: Verify complete asset set and provenance
-        run: python -I .github/scripts/rust-verified-distribution.py verify
-{% else %}{% filter trim('\n') -%}
-{% include '_release_validate.yml.jinja' %}
-{% endfilter %}
-{% endif %}      - name: Classify release version
-        id: metadata
-        run: |
-          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
-          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
       - name: Inspect release state
         id: release-state
         env:
@@ -65,6 +50,27 @@ jobs:
 {% filter trim | indent(width=10, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
+{% if verified %}
+{{ packaging_python() }}
+      - name: Install Rust toolchain
+        run: rustup show
+{{ quality_steps('Validate Rust release', 30, linux_ffmpeg=true, condition="steps.release-state.outputs.tag_exists != 'true'") }}
+{{ artifact_download() }}
+      - name: Verify complete asset set and provenance
+        run: python -I .github/scripts/rust-verified-distribution.py verify
+{% else %}{% filter trim('\n') -%}
+{% include '_release_validate.yml.jinja' %}
+{% endfilter %}
+{% if use_rust %}{% include '_release_rust_artifacts.yml.jinja' %}{% endif %}{% endif %}      - name: Finalize verified Git tag
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+{% if use_rust %}          RELEASE_VERIFIED_DIR: {{ '${{ runner.temp }}/rust-release' }}
+{% endif %}        run: python3 -I .github/scripts/release.py finalize
+      - name: Classify release version
+        id: metadata
+        run: |
+          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
+          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
       - name: Create GitHub Release
         id: create-release
         if: steps.release-state.outputs.release_exists != 'true'
@@ -110,14 +116,5 @@ jobs:
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python -I .github/scripts/rust-verified-distribution.py published-check
 
-{% endif %}      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{% endif %}{{ read_latest_state() }}
+{{ mark_github_release_latest() }}

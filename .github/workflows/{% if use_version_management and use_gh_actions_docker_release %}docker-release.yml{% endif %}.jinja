@@ -1,4 +1,5 @@
 {% from "_action_pins.yml.jinja" import action %}{% from '_dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
+{% from '_release_latest.yml.jinja' import read_latest_state, publish_latest_image, mark_github_release_latest with context -%}
 name: Docker Release
 
 on:
@@ -41,31 +42,6 @@ jobs:
 {% filter trim('\n') -%}
 {% include '_release_checkout.yml.jinja' %}
 {% endfilter %}
-{% filter trim('\n') -%}
-{% with release_rust_locked_quality = docker_release_rust_locked_quality %}{% include '_release_validate.yml.jinja' %}{% endwith %}
-{% endfilter %}
-{% if docker_release_unittest %}
-      - name: Validate project Python tests
-        run: python3 -B -m unittest discover -s tests -v
-{% endif %}{% if use_aws_ecr %}
-      - name: Configure AWS credentials
-        uses: {{ action('aws-actions/configure-aws-credentials') }}
-        with:
-          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
-          aws-region: {{ aws_region }}
-{% endif %}
-      - name: Inspect versioned image
-        id: image-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py image-state
-      - name: Classify release version
-        id: metadata
-        run: |
-          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
-          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
-          has_latest_image="$(jq -er '.publication.latest_image != null | tostring' "$RELEASE_PLAN_OUTPUT")"
-          echo "has_latest_image=$has_latest_image" >> "$GITHUB_OUTPUT"
       - name: Inspect GitHub Release
         id: release-state
         env:
@@ -76,25 +52,82 @@ jobs:
 {% filter trim | indent(width=10, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
-      - name: Reject incomplete public release
-        if: steps.release-state.outputs.release_exists == 'true' && steps.release-state.outputs.release_is_draft != 'true' && steps.image-state.outputs.version_exists != 'true'
+{% filter trim('\n') -%}
+{% with release_rust_locked_quality = docker_release_rust_locked_quality %}{% include '_release_validate.yml.jinja' %}{% endwith %}
+{% endfilter %}
+{% if docker_release_unittest %}
+      - name: Validate project Python tests
+        if: steps.release-state.outputs.tag_exists != 'true'
+        run: python3 -B -m unittest discover -s tests -v
+{% endif %}{% if use_aws_ecr %}
+      - name: Configure AWS credentials
+        uses: {{ action('aws-actions/configure-aws-credentials') }}
+        with:
+          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
+          aws-region: {{ aws_region }}
+{% endif %}
+      - name: Classify release version
+        id: metadata
         run: |
-          echo '::error::Published versioned image is missing; refusing to overwrite the release.'
-          exit 1
-      - name: Verify existing image ownership
-        if: steps.image-state.outputs.version_exists == 'true'
+          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
+          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
+          has_latest_image="$(jq -er '.publication.latest_image != null | tostring' "$RELEASE_PLAN_OUTPUT")"
+          echo "has_latest_image=$has_latest_image" >> "$GITHUB_OUTPUT"
+{% if use_rust %}{% include '_release_rust_artifacts.yml.jinja' %}{% endif %}      - name: Inspect image staging reference
+        id: staging
+        if: steps.release-state.outputs.tag_exists != 'true'
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.image-state.outputs.image_tag }}' }}
-        run: bash .github/scripts/manage-docker-image-owner.sh verify "$TAG"
-      - name: Build and validate native image
-        if: steps.image-state.outputs.version_exists != 'true'
-{% if docker_release_additional_smokes or docker_release_smoke_script %}        env:
+        run: python3 -I .github/scripts/release.py image-stage-plan
+      - name: Validate Docker build definition
+        if: steps.release-state.outputs.tag_exists != 'true'
+        run: docker build --check .
+{% if 'linux/arm64' in docker_release_platforms %}
+      - name: Set up QEMU
+        if: steps.release-state.outputs.tag_exists != 'true'
+        uses: {{ action('docker/setup-qemu-action') }}
+        with:
+          platforms: arm64
+{% endif %}
+      - name: Set up Docker Buildx
+        uses: {{ action('docker/setup-buildx-action') }}
+{% if use_aws_ecr %}
+      - name: Login to Amazon ECR
+        uses: {{ action('aws-actions/amazon-ecr-login') }}
+{% else %}
+      - name: Login to Docker Hub
+        uses: {{ action('docker/login-action') }}
+        with:
+          username: {{ docker_login_username | tojson }}
+          password: {{ dockerhub_token() }}
+{% endif %}
+      - name: Build candidate image
+        id: build-image
+        if: steps.release-state.outputs.tag_exists != 'true'
+        uses: {{ action('docker/build-push-action') }}
+        with:
+          context: .
+          push: true
+{% if docker_release_platforms %}          platforms: {{ docker_release_platforms | join(',') | tojson }}
+{% endif %}          tags: {{ docker_registry }}/{{ docker_image_name }}:{{ '${{ steps.staging.outputs.stage_tag }}' }}
+      - name: Verify candidate image digest
+        id: verified-image
+        if: steps.release-state.outputs.tag_exists != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          BUILT_IMAGE_DIGEST: {{ '${{ steps.build-image.outputs.digest }}' }}
+        run: python3 -I .github/scripts/release.py image-stage-verify
+      - name: Smoke test candidate image
+        if: steps.release-state.outputs.tag_exists != 'true'
+        env:
+          DIGEST: {{ '${{ steps.verified-image.outputs.digest }}' }}
 {% if docker_release_additional_smokes %}          DOCKER_RELEASE_ADDITIONAL_SMOKES: {{ docker_release_additional_smokes | tojson | tojson }}
 {% endif %}{% if docker_release_smoke_script %}          DOCKER_RELEASE_SMOKE_SCRIPT: {{ docker_release_smoke_script | tojson }}
-{% endif %}{% endif %}        run: |
-          docker build --check .
-          docker build -t release-check .
+{% endif %}
+        run: |
+          image="{{ docker_registry }}/{{ docker_image_name }}@$DIGEST"
+          docker pull{% if docker_release_platforms == ["linux/arm64"] %} --platform linux/arm64{% endif %} "$image"
+          docker tag "$image" release-check
 {% if docker_smoke_command | default('') %}          docker run --rm{% if docker_release_smoke_offline %} --network none{% endif %} release-check {{ docker_smoke_command }}
 {% endif %}{% if docker_release_additional_smokes %}          python3 - <<'PY'
           import json, os, subprocess
@@ -106,45 +139,13 @@ jobs:
           PY
 {% endif %}{% if docker_release_smoke_script %}          env -u GH_TOKEN -u DOCKERHUB_TOKEN -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
             bash "./$DOCKER_RELEASE_SMOKE_SCRIPT" release-check
-{% endif %}{% if 'linux/arm64' in docker_release_platforms %}
-      - name: Set up QEMU
-        if: steps.image-state.outputs.version_exists != 'true'
-        uses: {{ action('docker/setup-qemu-action') }}
-        with:
-          platforms: arm64
 {% endif %}
-      - name: Set up Docker Buildx
-        if: steps.image-state.outputs.version_exists != 'true'
-        uses: {{ action('docker/setup-buildx-action') }}
-{% if use_aws_ecr %}
-      - name: Login to Amazon ECR
-        if: steps.image-state.outputs.version_exists != 'true'
-        uses: {{ action('aws-actions/amazon-ecr-login') }}
-{% else %}
-      - name: Login to Docker Hub
-        if: steps.image-state.outputs.version_exists != 'true'
-        uses: {{ action('docker/login-action') }}
-        with:
-          username: {{ docker_login_username | tojson }}
-          password: {{ dockerhub_token() }}
-{% endif %}
-      - name: Reserve image ownership
-        if: steps.image-state.outputs.version_exists != 'true'
-        env:
-          TAG: {{ '${{ steps.image-state.outputs.image_tag }}' }}
-        run: bash .github/scripts/manage-docker-image-owner.sh record "$TAG"
-      - name: Build and push immutable image
-        if: steps.image-state.outputs.version_exists != 'true'
-        uses: {{ action('docker/build-push-action') }}
-        with:
-          context: .
-          push: true
-{% if docker_release_platforms %}          platforms: {{ docker_release_platforms | join(',') | tojson }}
-{% endif %}          tags: {{ docker_registry }}/{{ docker_image_name }}:{{ '${{ steps.image-state.outputs.image_tag }}' }}
-      - name: Verify published image
+      - name: Finalize Git tag and publish verified image
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py image-verify
+          VERIFIED_IMAGE_DIGEST: {{ '${{ steps.verified-image.outputs.digest }}' }}
+{% if use_rust %}          RELEASE_VERIFIED_DIR: {{ '${{ runner.temp }}/rust-release' }}
+{% endif %}        run: python3 -I .github/scripts/release.py publish-images
       - name: Create GitHub Release
         id: create-release
         if: steps.release-state.outputs.release_exists != 'true'
@@ -173,44 +174,9 @@ jobs:
           fetch-depth: 0
 
 {% include '_release_checkout.yml.jinja' %}
-      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Set up Docker Buildx
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/setup-buildx-action') }}
-{% if use_aws_ecr %}
-      - name: Configure AWS credentials
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('aws-actions/configure-aws-credentials') }}
-        with:
-          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
-          aws-region: {{ aws_region }}
-      - name: Login to Amazon ECR
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('aws-actions/amazon-ecr-login') }}
-{% else %}
-      - name: Login to Docker Hub
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/login-action') }}
-        with:
-          username: {{ docker_login_username | tojson }}
-          password: {{ dockerhub_token() }}
-{% endif %}
-      - name: Publish latest image
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
-          TAG: {{ '${{ steps.latest-state.outputs.image_tag }}' }}
-        run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{{ read_latest_state() }}
+{{ publish_latest_image(docker_login_username, aws_region if use_aws_ecr else none, auth_separator='\n') }}
+{{ mark_github_release_latest() }}
 
 {% filter trim('\n') -%}
 {% include '_docker_image_owner_cleanup.yml.jinja' %}

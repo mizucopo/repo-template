@@ -1,6 +1,4 @@
 {% from '_release_config_paths.yml.jinja' import prefix, version_sources, release_paths, docker_upstream with context -%}
-{% set docker_multi = use_gh_actions_docker_project_pipeline and docker_upstream and docker_project_release_layout == 'base-process' -%}
-{% set docker_authored = docker_multi and docker_project_authored_revision -%}
 {% set docker_tag_prefix = docker_release_tag_prefix if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) else '' -%}
 {% set revision_suffix = '{revision_suffix}' if docker_upstream else '' -%}
 {% set release_paths_json = release_paths | tojson -%}
@@ -11,8 +9,8 @@
 {% if use_tauri and use_gh_actions_tauri_build %}    "use_recorded_version_sources": true,
 {% endif %}
 {% if docker_upstream %}    "revision_path": {{ docker_project_revision_path | tojson }},
-{% endif %}{% if docker_authored %}    "revision_policy": "authored",
-{% elif docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
+{% endif %}{% if docker_upstream and docker_project_upstream_version_format != 'semver' %}    "upstream_format": {{ docker_project_upstream_version_format | tojson }},
+{% endif %}{% if docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
 {% endif %}    "sources": [
 {% for source in version_sources %}      {
         "path": {{ source.path | tojson }},
@@ -64,25 +62,23 @@
 {% if use_tauri and use_gh_actions_tauri_build and tauri_release_commit == 'tag' %}    "tauri_tag_numbering": true,
 {% endif %}{% if python_tag_numbering %}    "python_tag_numbering": true,
 {% endif %}{% if use_gh_actions_docker_project_pipeline and docker_project_filter_release_push %}    "filter_release_push": true,
-{% endif %}{% if docker_project_build and docker_authored %}    "tag_source_commit": true,
-{% endif %}{% if docker_authored %}    "github_release_prerelease": false,
 {% endif %}{# Match the generated Prettier printWidth of 100, including the property and comma. #}    "release_paths": {{ release_paths_json if (release_paths_json | length) + 22 <= 100 else (release_paths | tojson(indent=2) | indent(4)) }},
 {% if use_rust and (use_gh_actions_release or use_gh_actions_docker_release) %}    "rust": {
 {% set rust_targets_json = rust_release_targets | tojson %}      "targets": {{ rust_targets_json if (rust_targets_json | length) + 18 <= 100 else (rust_release_targets | tojson(indent=2) | indent(6)) }},
       "smoke_args": ["--help"],
       "stage_command": {{ (['sh', rust_verified_distribution.stage] if (use_gh_actions_release and rust_verified_distribution | default({}) and rust_verified_distribution.stage is defined) else []) | tojson }}
     },
-{% endif %}    "latest_image": {% if not docker_multi and (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) %}"extended"{% else %}null{% endif %},
+{% endif %}    "latest_image": {% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline %}"extended"{% else %}null{% endif %},
     "images": {% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline %}[
-{% for name in (['base', 'process'] if docker_multi else ['extended']) %}      {
-        "name": {{ name | tojson }},
+      {
+        "name": "extended",
         "repository": {{ (docker_image_name if use_aws_ecr else docker_registry ~ '/' ~ docker_image_name) | tojson }},
-        "tag": {{ ('{version}' ~ ('-' ~ name if docker_multi else '') ~ revision_suffix) | tojson }},
-        "aliases": {{ '[]' if docker_multi else '["latest"]' }},
+        "tag": {{ ('{version}' ~ revision_suffix) | tojson }},
+        "aliases": ["latest"],
         "registry": {{ ('ecr' if use_aws_ecr else 'dockerhub') | tojson }}{% if use_aws_ecr %},
         "account": {{ aws_account_id | tojson }},
         "region": {{ aws_region | tojson }}{% endif %}
-      }{% if not loop.last %},{% endif %}
-{% endfor %}    ]{% else %}[]{% endif %}
+      }
+    ]{% else %}[]{% endif %}
   }
 }

@@ -1,5 +1,5 @@
-{% set source_build = docker_project_build and docker_project_authored_revision | default(false) -%}
 {% from "_action_pins.yml.jinja" import action %}{% from '_dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
+{% from '_release_latest.yml.jinja' import read_latest_state, publish_latest_image, mark_github_release_latest with context -%}
 name: Docker Project Release
 
 on:
@@ -7,7 +7,7 @@ on:
     branches:
       - main
 {% if docker_project_filter_release_push %}{% from '_release_config_paths.yml.jinja' import release_paths with context %}    paths:
-{% set wake_paths = (release_paths if source_build else release_paths + ['.github/release.json', '.github/workflows/**', '.github/scripts/**']) | unique | list -%}
+{% set wake_paths = (release_paths + ['.github/release.json', '.github/workflows/**', '.github/scripts/**']) | unique | list -%}
 {% for path in wake_paths %}      - {{ path | tojson }}
 {% endfor %}{% endif %}  workflow_dispatch:
 
@@ -20,7 +20,7 @@ concurrency:
   queue: max
 
 jobs:
-{% if source_build %}{% include '_docker_project_source_release.yml.jinja' %}{% else %}{% include '_release_prepare.yml.jinja' %}
+{% include '_release_prepare.yml.jinja' %}
   release:
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
@@ -44,12 +44,19 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Inspect candidate tag state
+        id: tag-state
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python3 -I .github/scripts/release.py release-tag-state
+
       - name: Validate project images
+        if: steps.tag-state.outputs.tag_exists != 'true'
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality
 
-      - name: Publish missing images and GitHub Release
+      - name: Finalize tag and publish verified images and GitHub Release
         id: publish
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
@@ -76,34 +83,10 @@ jobs:
           fetch-depth: 0
 
 {% include '_release_checkout.yml.jinja' %}
-      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Set up Docker Buildx
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/setup-buildx-action') }}
-      - name: Login to Docker Hub
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/login-action') }}
-        with:
-          username: {{ docker_project_login_username | tojson }}
-          password: {{ dockerhub_token() }}
-      - name: Publish latest image
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
-          TAG: {{ '${{ steps.latest-state.outputs.image_tag }}' }}
-        run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{{ read_latest_state() }}
+{{ publish_latest_image(docker_project_login_username) }}
+{{ mark_github_release_latest() }}
 
 {% filter trim('\n') -%}
 {% include '_docker_image_owner_cleanup.yml.jinja' %}
 {% endfilter %}
-{% endif -%}

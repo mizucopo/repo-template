@@ -23,20 +23,25 @@ read_tags() {
   fi
 }
 
+smoke() {
+  docker run --rm --entrypoint sh "$1" -eu -c \
+    'docker --version && ffmpeg -version && n8n --version'
+}
+
 case "$1" in
   quality)
     read_tags
     shellcheck .github/scripts/*.sh
     docker buildx build --check --build-arg "N8N_VERSION=$version" .
     docker build --build-arg "N8N_VERSION=$version" --tag n8n-extended:pr .
-    docker run --rm --entrypoint sh n8n-extended:pr -eu -c \
-      'docker --version && ffmpeg -version && n8n --version'
+    smoke n8n-extended:pr
     ;;
   publish)
     [ "$2" = extended ] || { echo "Unknown image: $2" >&2; exit 2; }
     read_tags
     docker build --build-arg "N8N_VERSION=$version" \
       --platform linux/amd64 --tag "$3" .
+    smoke "$3"
     docker push "$3"
     ;;
   notes)

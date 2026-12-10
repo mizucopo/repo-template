@@ -1,0 +1,338 @@
+"""Regression tests for opt-in Tauri updater packaging and publication."""
+
+import base64
+from copy import deepcopy
+import importlib.util
+from io import BytesIO
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
+
+import yaml
+
+from template_tests import test_template
+
+
+WINDOWS = "x86_64-pc-windows-msvc"
+MACOS = "aarch64-apple-darwin"
+VERSION = "1.2.3"
+REPO = "owner/project"
+
+
+def minisign(*args):
+    return subprocess.run(["minisign", *args], check=True, capture_output=True, text=True).stdout
+
+
+class TauriUpdaterTemplateTest(unittest.TestCase):
+    def render(self, *answers):
+        fixture = test_template.TemplateTest()
+        self.addCleanup(fixture.doCleanups)
+        result, project = fixture.copy_template(
+            "use_tauri=true", "use_gh_actions_tauri_build=true", *answers,
+        )
+        return result, project
+
+    def test_updater_is_opt_in(self):
+        result, project = self.render("use_gh_actions_tauri_homebrew_notify=true",
+                                      "homebrew_tap_repository=owner/tap")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((project / ".github/scripts/tauri-updater.py").exists())
+        self.assertFalse((project / "docs/tauri-updater.md").exists())
+        self.assertFalse((project / "src/lib/updater.ts").exists())
+        workflow = (project / ".github/workflows/tauri-build.yml").read_text()
+        self.assertNotIn("TAURI_SIGNING", workflow)
+        self.assertIn("notify-homebrew:", workflow)
+        self.assertIn("Upload distribution ZIP", workflow)
+
+    def test_selected_targets_are_release_only(self):
+        key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+        result, project = self.render(
+            f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
+            f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+            "use_gh_actions_native_pr=true", "tauri_native_pr_distribution=true",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        release = yaml.safe_load((project / ".github/workflows/tauri-build.yml").read_text())
+        jobs = release["jobs"]
+        targets = jobs["build"]["strategy"]["matrix"]["include"]
+        self.assertEqual({row["target"] for row in targets if row["updater"]}, {MACOS, WINDOWS})
+        steps = jobs["build"]["steps"]
+        signing_steps = [step for step in steps if "TAURI_SIGNING_PRIVATE_KEY" in step.get("env", {})]
+        self.assertEqual(len(signing_steps), 2)
+        for step in signing_steps:
+            self.assertIn("matrix.updater", step["if"])
+            self.assertIn("needs.preflight.outputs.is_prerelease == 'false'", step["if"])
+        names = [step.get("name") for step in steps]
+        self.assertLess(names.index("Create Windows distribution ZIP"),
+                        names.index("Build signed Windows updater bundle"))
+        self.assertLess(names.index("Build signed macOS updater bundle"),
+                        names.index("Create macOS distribution ZIP"))
+        quality = (project / ".github/workflows/tauri-quality-checks.yml").read_text()
+        self.assertNotIn("TAURI_SIGNING", quality)
+        self.assertNotIn("updater.py", quality)
+        self.assertEqual(json.loads((project / "src-tauri/tauri.conf.json").read_text())["plugins"]["updater"],
+                         {"pubkey": key, "endpoints": [], "requireSignedVersion": True})
+        subprocess.run(["actionlint", str(project / ".github/workflows/tauri-build.yml")],
+                       cwd=project, check=True)
+
+    def test_generated_guide_has_no_consecutive_blank_lines(self):
+        key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+        for target in (MACOS, WINDOWS):
+            with self.subTest(target=target):
+                result, project = self.render(
+                    f"tauri_updater_targets=[{target}]",
+                    f"tauri_updater_repository={REPO}",
+                    f"tauri_updater_public_key={key}",
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                guide = (project / "docs/tauri-updater.md").read_text()
+                self.assertNotIn("\n\n\n", guide)
+                self.assertEqual("## macOS ARM64 で有効にする" in guide, target == MACOS)
+
+    def test_updater_target_must_have_zip_distribution(self):
+        result, _ = self.render(f"tauri_release_targets=[{MACOS}]", f"tauri_updater_targets=[{WINDOWS}]")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Updater の対象は Tauri ZIP 配布対象にも含めてください", result.stdout)
+
+    def test_invalid_keys_are_rejected_as_public_input(self):
+        keys = {
+            "malformed": "invalid-public-key!",
+            "secret": base64.b64encode(b"untrusted comment: minisign encrypted secret key").decode(),
+            "SLH-DSA": base64.b64encode(
+                b"untrusted comment: minisign2 public key 0000000000000000\n"
+                + base64.b64encode(b"SL" + bytes(40)) + b"\n"
+            ).decode(),
+        }
+        for kind, key in keys.items():
+            with self.subTest(kind=kind):
+                result, _ = self.render(
+                    f"tauri_updater_targets=[{WINDOWS}]",
+                    f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Tauri が生成した Base64 形式の公開鍵", result.stdout)
+
+
+@unittest.skipUnless(shutil.which("minisign"), "Minisign is required for signed Tauri fixtures")
+class TauriUpdaterPublicationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture = test_template.TemplateTest()
+        cls.addClassCleanup(fixture.doCleanups)
+        keys = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        public, cls.secret = keys / "public", keys / "secret"
+        version = minisign("-v").split()[1]
+        # Minisign 2 defaults to SLH-DSA. Older versions only support Ed25519.
+        algorithm_flag = ("-E",) if int(version.split(".", 1)[0]) >= 2 else ()
+        minisign("-G", *algorithm_flag, "-W", "-p", str(public), "-s", str(cls.secret))
+        key = base64.b64encode(public.read_bytes()).decode()
+        result, cls.project = fixture.copy_template(
+            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            f"tauri_version={VERSION}", f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
+            f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+        )
+        if result.returncode:
+            raise RuntimeError(result.stdout)
+        spec = importlib.util.spec_from_file_location("tauri_updater", cls.project / ".github/scripts/tauri-updater.py")
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def setUp(self):
+        self.plan = {"generated_version": VERSION, "publication": {"release_tag": VERSION, "is_prerelease": False}}
+        with patch.object(self.module, "public_key", return_value=base64.b64decode(
+            json.loads((self.project / "src-tauri/tauri.conf.json").read_text())["plugins"]["updater"]["pubkey"]
+        )):
+            self.updater = self.module.ReleaseUpdater(self.plan, "project-" + VERSION)
+        scratch = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.build = scratch / "build"
+        self.work = scratch / "work"
+        self.build.mkdir()
+        self.work.mkdir()
+        self.windows, self.mac = self.updater.packages.values()
+        (self.build / self.windows).write_text("signed Windows installer")
+        self.sign(self.windows, VERSION)
+        self.write_mac_build(b"macOS test app")
+        self.release = {"id": 11, "tag_name": VERSION, "draft": True, "prerelease": False, "assets": []}
+        self.uploaded = []
+        self.contents = {}
+        self.enterContext(patch.object(self.updater, "upload", side_effect=self.upload))
+        self.enterContext(patch.object(self.updater, "download", side_effect=self.download))
+        self.enterContext(patch.object(self.updater, "read_release", return_value=self.release))
+
+    def write_mac_build(self, payload):
+        name = "Example.app/Contents/MacOS/app"
+        with tarfile.open(self.build / self.mac, "w:gz") as package:
+            entry = tarfile.TarInfo(name)
+            entry.mode = 0o755
+            entry.size = len(payload)
+            package.addfile(entry, BytesIO(payload))
+        with ZipFile(self.build / self.updater.mac_zip, "w") as package:
+            entry = ZipInfo(name)
+            entry.external_attr = 0o100755 << 16
+            package.writestr(entry, payload)
+            package.writestr("Example.app/Contents/MacOS/._app", b"\x00\x05\x16\x07AppleDouble")
+        self.sign(self.mac, VERSION)
+
+    def sign(self, name, version):
+        sig = self.build / (name + ".minisig")
+        minisign("-S", "-s", str(self.secret), "-m", str(self.build / name), "-x", str(sig),
+                 "-t", f"timestamp:123\tfile:{name}\tversion:{version}")
+        sig.with_suffix(".sig").write_bytes(base64.b64encode(sig.read_bytes()))
+
+    def upload(self, release_id, path, *, replace=False):
+        self.assertEqual(release_id, self.release["id"])
+        previous = self.updater.uploaded_asset(self.release, path.name)
+        self.assertEqual(replace, previous is not None)
+        if previous:
+            self.release["assets"].remove(previous)
+        payload = path.read_bytes()
+        self.release["assets"].append(
+            {"id": len(self.contents) + 100, "name": path.name, "state": "uploaded",
+             "size": len(payload), "browser_download_url": self.updater.url(path.name)}
+        )
+        self.contents[path.name] = payload
+        self.uploaded.append(path.name)
+
+    def download(self, release, name, directory):
+        if not self.updater.uploaded_asset(release, name):
+            raise ValueError("Missing uploaded asset")
+        path = directory / name
+        path.write_bytes(self.contents[name])
+        return path
+
+    def test_local_signatures_and_mac_bundle_are_checked_before_tagging(self):
+        manifest = self.updater.verify_local(self.build)
+        self.assertEqual(manifest["version"], VERSION)
+        (self.build / self.windows).write_bytes(b"changed after signing")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.updater.verify_local(self.build)
+        self.assertEqual(self.uploaded, [])
+
+    def test_verified_draft_resumes_without_replacing_complete_assets(self):
+        names = list(self.updater.packages.values())
+        for name in names[0], names[0] + ".sig", names[1]:
+            self.upload(self.release["id"], self.build / name)
+        before = deepcopy(self.release["assets"][:2])
+        (self.build / names[0]).unlink()
+        self.uploaded.clear()
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.release["assets"][:2], before)
+        self.assertEqual(self.uploaded, [names[1], names[1] + ".sig"])
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+        self.assertEqual(self.uploaded[-1], "latest.json")
+        self.uploaded.clear()
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.uploaded, [])
+
+    def test_bad_signature_wrong_version_and_missing_target_never_upload(self):
+        name = next(iter(self.updater.packages.values()))
+        artifact = self.build / name
+        artifact.write_bytes(b"changed after signing")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.updater.update_draft(self.release, self.build, self.work)
+        self.sign(name, "1.2.2")
+        with self.assertRaisesRegex(ValueError, "signature version differs"):
+            self.updater.update_draft(self.release, self.build, self.work)
+        artifact.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.uploaded, [])
+
+    def test_remote_url_and_manifest_are_verified_before_promotion(self):
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+        asset = self.release["assets"][0]
+        correct_url = asset["browser_download_url"]
+        asset["browser_download_url"] = "https://example.invalid/another-file"
+        with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+            self.updater.verify_uploaded(self.release, self.work)
+        asset["browser_download_url"] = correct_url
+        manifest = json.loads(self.contents["latest.json"])
+        manifest["version"] = "9.9.9"
+        self.contents["latest.json"] = json.dumps(manifest).encode()
+        with self.assertRaisesRegex(ValueError, "differs from verified updater assets"):
+            self.updater.verify_uploaded(self.release, self.work)
+
+    def test_draft_temporary_urls_are_verified_without_putting_them_in_the_manifest(self):
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        draft_ref = "untagged-0123456789abcdef0123"
+        origin = f"https://github.com/{REPO}/releases"
+        self.release["html_url"] = f"{origin}/tag/{draft_ref}"
+        for asset in self.release["assets"]:
+            asset["browser_download_url"] = f"{origin}/download/{draft_ref}/{asset['name']}"
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+        manifest = json.loads(self.contents["latest.json"])
+        self.assertEqual(manifest["platforms"]["darwin-aarch64"]["url"], self.updater.url(self.mac))
+        self.release["assets"][-1]["browser_download_url"] = f"{origin}/download/{draft_ref}/latest.json"
+        self.updater.verify_uploaded(self.release, self.work)
+        self.uploaded.clear()
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.uploaded, [])
+
+        asset = self.release["assets"][0]
+        with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+            self.updater.uploaded_asset({**self.release, "draft": False}, asset["name"])
+        for wrong_url in (
+            asset["browser_download_url"].replace(draft_ref, "untagged-deadbeef"),
+            asset["browser_download_url"].replace("https://github.com/", "https://example.invalid/"),
+            asset["browser_download_url"] + "?another=path",
+        ):
+            with self.subTest(url=wrong_url), patch.dict(asset, browser_download_url=wrong_url):
+                with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+                    self.updater.uploaded_asset(self.release, asset["name"])
+        with patch.dict(self.release, html_url=draft_ref):
+            with self.assertRaisesRegex(ValueError, "Unexpected distribution URL"):
+                self.updater.uploaded_asset(self.release, asset["name"])
+
+    def test_draft_prerelease_and_older_release_cannot_be_made_latest(self):
+        latest = {"id": 12, "tag_name": "v1.3.0+build.7", "draft": False, "prerelease": False}
+        with patch.object(self.module, "gh_api") as api:
+            for state in self.release, {**self.release, "draft": False, "prerelease": True}:
+                with self.assertRaisesRegex(ValueError, "publication state"):
+                    self.updater.promote(state, latest)
+            stable = {**self.release, "draft": False}
+            self.assertFalse(self.updater.promote(stable, latest))
+            self.assertTrue(self.updater.promote(stable, stable))
+            api.assert_not_called()
+            api.return_value = stable
+            self.assertTrue(self.updater.promote(stable, None))
+            self.assertIn("make_latest=true", api.call_args.args)
+
+
+    def test_unsigned_mac_zip_is_matched_to_the_same_signed_bundle_after_rebuild(self):
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.write_mac_build(b"rebuilt macOS app")
+        self.uploaded.clear()
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.assertEqual(self.uploaded, [self.mac, self.mac + ".sig"])
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+
+        self.write_mac_build(b"another app build")
+        self.contents[self.updater.mac_zip] = (self.build / self.updater.mac_zip).read_bytes()
+        with self.assertRaisesRegex(ValueError, "different application bundles"):
+            self.updater.verify_uploaded(self.release, self.work)
+
+    def test_stable_build_metadata_uses_exact_version_and_encoded_url(self):
+        version = VERSION + "+build.7"
+        self.assertEqual(self.module.stable_version(version), (1, 2, 3))
+        plan = {**self.plan, "generated_version": version, "publication": {
+            "release_tag": "v" + version, "is_prerelease": False
+        }}
+        prefix = "project-" + version
+        with patch.object(self.module, "public_key", return_value=self.updater.key):
+            release = self.module.ReleaseUpdater(plan, prefix)
+        self.sign(self.windows, version)
+        self.module.verify_signature(
+            self.build / self.windows, self.build / (self.windows + ".sig"), release.key, version
+        )
+        self.assertIn("v1.2.3%2Bbuild.7/project-1.2.3%2Bbuild.7-", release.url(next(iter(release.packages.values()))))

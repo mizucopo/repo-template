@@ -102,7 +102,11 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         self.assertIn("guard::cancel_safely", pr_path.read_text())
         self.assertIn("rust-verified-distribution.py build", pr_path.read_text())
         self.assertIn("rust-verified-distribution.py verify", pr_path.read_text())
-        self.assertIn("git merge-base --is-ancestor", release_path.read_text())
+        rust_checkout = next(
+            step for step in release["jobs"]["rust-builds"]["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
+        self.assertEqual(rust_checkout["with"]["ref"], "${{ needs.prepare.outputs.release_sha }}")
         self.assertIn("rust-verified-distribution.py publish", release_path.read_text())
         self.assertIn("release.py create --verify-target-sha", release_path.read_text())
         self.assertIn("rust-verified-distribution.py published-check", release_path.read_text())

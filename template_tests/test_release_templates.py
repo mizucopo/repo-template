@@ -85,15 +85,18 @@ class ReleaseTemplateTest(unittest.TestCase):
                 workflow = yaml.safe_load((root / ".github/workflows/docker-release.yml").read_text())
                 steps = workflow["jobs"]["release"]["steps"]
                 names = [step["name"] for step in steps]
-                inspected = steps[names.index("Inspect versioned image")]
-                verified = steps[names.index("Verify published image")]
-                self.assertEqual(inspected["run"], "python3 -I .github/scripts/release.py image-state")
-                self.assertEqual(verified["run"], "python3 -I .github/scripts/release.py image-verify")
-                self.assertLess(names.index("Build and push immutable image"), names.index("Verify published image"))
-                self.assertLess(names.index("Verify published image"), names.index("Create GitHub Release"))
+                build = steps[names.index("Build candidate image")]
+                verified = steps[names.index("Verify candidate image digest")]
+                finalize = steps[names.index("Finalize Git tag and publish verified image")]
+                self.assertIn("steps.staging.outputs.stage_tag", build["with"]["tags"])
+                self.assertIn("steps.build-image.outputs.digest", verified["env"]["BUILT_IMAGE_DIGEST"])
+                self.assertIn("steps.verified-image.outputs.digest", finalize["env"]["VERIFIED_IMAGE_DIGEST"])
+                self.assertLess(names.index("Build candidate image"), names.index("Smoke test candidate image"))
+                self.assertLess(names.index("Smoke test candidate image"), names.index(finalize["name"]))
+                self.assertLess(names.index(finalize["name"]), names.index("Create GitHub Release"))
                 self.assertNotIn("continue-on-error", verified)
                 self.assertIn("release", workflow["jobs"]["promote-latest"]["needs"])
-                self.assertIn("steps.image-state.outputs.version_exists != 'true'", steps[names.index("Build and push immutable image")]["if"])
+                self.assertEqual(build["if"], "steps.release-state.outputs.tag_exists != 'true'")
 
     def test_docker_owner_cleanup_waits_for_publication_and_latest(self):
         cases = [
@@ -295,13 +298,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_release_paths_follow_runtime_sources_and_publication(self):
         runtimes = [
             ((), ["version"]),
-            *[
-                (
-                    ("use_python=true", f"python_project_kind={kind}"),
-                    ["pyproject.toml"],
-                )
-                for kind in ("application", "package", "library")
-            ],
+            (("use_python=true",), ["pyproject.toml"]),
             (("use_rust=true",), ["Cargo.toml"]),
             (
                 ("use_chrome_extension=true",),

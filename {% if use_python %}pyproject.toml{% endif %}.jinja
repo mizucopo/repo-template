@@ -63,29 +63,19 @@ convention = "google"
 [tool.mypy]
 strict = true
 python_version = "{{ python_version }}"
-{% if python_project_kind == 'application' %}
+
 # Discover both roots together so an empty src/ is allowed.
 files = ["."]
 exclude = ["^(?!(src|tests)/)"]
 {% if python_mypy_explicit_package_bases %}explicit_package_bases = true
-{% endif %}{% else %}
-files = ["src", "tests"]
 {% endif %}
-mypy_path = "{{ '.' if python_project_kind == 'application' and python_mypy_import_root == 'repository' else 'src' }}:stubs"
+mypy_path = "{{ '.' if python_mypy_import_root == 'repository' else 'src' }}:stubs"
 
 [tool.taskipy.tasks]
-check = "ruff check src tests stubs && ruff format --check src tests stubs && mypy && {{ 'python tests/run_pytest.py' if python_project_kind == 'application' else 'pytest' }}"
+check = "ruff check src tests stubs && ruff format --check src tests stubs && mypy && python tests/run_pytest.py"
 fix = "ruff check --fix src tests stubs && ruff format src tests stubs"
 test = "task check"
 
-{% if python_project_kind != 'application' %}
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = [{{ ("src/" ~ python_package_name) | tojson }}]
-
-{% endif %}
+{# Keep the generated blank line for Copier merges with project-owned UV and build settings. #}
 [tool.uv]
-package = {{ (python_project_kind != 'application' or python_application_editable) | lower }}
+package = {{ python_application_editable | lower }}

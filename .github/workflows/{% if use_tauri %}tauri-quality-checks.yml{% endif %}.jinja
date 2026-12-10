@@ -38,7 +38,11 @@ jobs:
             npm install
           fi
 
-      - name: Run quality gate
+{% if tauri_credential_contract %}      - name: Verify credential storage contract
+        timeout-minutes: 20
+        run: python3 .github/scripts/check-credential-contract.py
+
+{% endif %}      - name: Run quality gate
         timeout-minutes: 20
         run: npm run check
 {% if use_gh_actions_native_pr | default(false) -%}

@@ -6,7 +6,7 @@
 
 **Runtime support**: The generated source layout, tool configuration and quality gate for Python, Rust, Chrome Extension or Tauri.
 
-**Python application runtime support**: Directly executed modules at the src root, with dependencies installed but the project itself not installed as a package.
+**Python application runtime support**: Directly executed modules at the src root by default, with optional editable installation and project-owned build configuration.
 
 **Copier-managed codebase**: Generated configuration and source updated through Copier three-way merge. Project-specific implementation remains in the destination project.
 
@@ -26,7 +26,7 @@
 
 **Rerunnable release**: Publication of the numbering commit whose tag and existing deliverables are checked before resuming missing work. Completed releases remain immutable.
 
-**Project Docker image pipeline**: Shared numbering, image ownership checks and publication with project-owned quality/publish/notes hooks and declarative image order.
+**Project Docker image pipeline**: Shared numbering, image ownership checks and publication for a single Docker Hub image using a build declaration or project-owned quality, publish and notes hooks.
 
 **Homebrew Tap notification**: Optional notification after a completed stable Tauri release. The separate Tap verifies assets and publishes Casks.
 

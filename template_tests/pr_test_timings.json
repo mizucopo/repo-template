@@ -16,6 +16,5 @@
   "test_template.TemplateTest.test_docker_build_context_policy_is_generated_only_for_docker": 9.8,
   "test_template.TemplateTest.test_generated_workflows_pin_current_github_actions": 10.3,
   "test_template.TemplateTest.test_release_workflows_use_stable_copier_author": 6.7,
-  "test_template_policy_languages.TemplateLanguagePolicyTests.test_chrome_to_tauri_migration_at_same_and_new_revisions": 14.3,
   "test_template_policy_languages.TemplateLanguagePolicyTests.test_disabling_chrome_without_selecting_tauri_is_still_rejected": 8.3
 }
