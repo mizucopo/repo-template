@@ -1,4 +1,5 @@
 {% from "_action_pins.yml.jinja" import action %}{% from '_dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
+{% from '_release_latest.yml.jinja' import read_latest_state, publish_latest_image, mark_github_release_latest with context -%}
 name: Docker Release
 
 on:
@@ -173,44 +174,9 @@ jobs:
           fetch-depth: 0
 
 {% include '_release_checkout.yml.jinja' %}
-      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Set up Docker Buildx
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/setup-buildx-action') }}
-{% if use_aws_ecr %}
-      - name: Configure AWS credentials
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('aws-actions/configure-aws-credentials') }}
-        with:
-          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
-          aws-region: {{ aws_region }}
-      - name: Login to Amazon ECR
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('aws-actions/amazon-ecr-login') }}
-{% else %}
-      - name: Login to Docker Hub
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        uses: {{ action('docker/login-action') }}
-        with:
-          username: {{ docker_login_username | tojson }}
-          password: {{ dockerhub_token() }}
-{% endif %}
-      - name: Publish latest image
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
-          TAG: {{ '${{ steps.latest-state.outputs.image_tag }}' }}
-        run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{{ read_latest_state() }}
+{{ publish_latest_image(docker_login_username, aws_region if use_aws_ecr else none, auth_separator='\n') }}
+{{ mark_github_release_latest() }}
 
 {% filter trim('\n') -%}
 {% include '_docker_image_owner_cleanup.yml.jinja' %}
