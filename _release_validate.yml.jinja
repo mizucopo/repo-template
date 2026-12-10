@@ -8,8 +8,7 @@
         run: |
           uv sync --locked
           uv run task check
-{% if python_project_kind != 'application' %}          uv build
-{% endif %}{% endif %}{% if use_chrome_extension or use_tauri %}
+{% endif %}{% if use_chrome_extension or use_tauri %}
       - name: Set up Node.js
         uses: {{ action('actions/setup-node') }}
         with:
