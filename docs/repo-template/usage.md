@@ -27,10 +27,82 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 ## 生成後に確認する
 
 1. プロジェクト固有の依存やビルド設定を用意します。Docker を選んだ場合は `Dockerfile` も用意します。
-2. 選んだ構成の品質チェックをローカルで実行します。Python は `uv run task check`、Chrome 拡張と Tauri は `npm run check` を使います。Rust のコマンドは生成先の `.codex/languages/rust.md` にあります。
-3. 生成ファイルをコミットし、初回導入や更新の PR で CI の結果を確認します。CodeQL を選んだ場合は生成先の `docs/codeql.md` に従って GitHub 側の設定を切り替えます。公開を設定する場合は [リリースガイド](releases.md) を参照してください。
+2. 選んだ構成の品質チェックをローカルで実行します。[使用ツールと実行コマンド](#使用ツールと実行コマンド)
+3. 生成ファイルをコミットし、初回導入や更新の PR で検証結果を確認します。[CI と依存更新](#ci-と依存更新)
 
 作業指示は `AGENTS.md`、プロジェクト固有の追記は `.codex/project.md`、言語別の指示は `.codex/languages/` にあります。適用の優先順位は `AGENTS.md` に記載しています。
+
+## 使用ツールと実行コマンド
+
+各構成を有効にすると、次のツール設定やスクリプトが標準で生成されます。コマンドは生成先のプロジェクトルートで実行します。
+
+### Python
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | uv | `uv sync` |
+| リンター | Ruff | `uv run ruff check src tests stubs` |
+| コード整形 | Ruff | `uv run ruff format --check src tests stubs` |
+| 型チェック | mypy | `uv run mypy` |
+| テスト | pytest | `uv run python tests/run_pytest.py` |
+| 品質チェックをまとめて実行 | Taskipy | `uv run task check` |
+
+### Rust
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| ツールチェーン | rustup | `rustup show active-toolchain` |
+| 依存関係管理 | Cargo | `cargo generate-lockfile` |
+| リンター | Clippy | `cargo clippy --all-targets --all-features -- -D warnings` |
+| コード整形 | rustfmt | `cargo fmt --all --check` |
+| テスト | Cargo | `cargo test --all-targets --all-features` |
+| ビルド | Cargo | `cargo build --release` |
+
+公開用アーカイブの作成と対象 OS は [Rust・Tauri の配布対象](releases.md#rusttauri-の配布対象)を参照してください。
+
+### Chrome 拡張
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | npm | `npm install` |
+| リンター | Oxlint | `npm run lint` |
+| コード整形 | Prettier | `npm run format:check` |
+| 型チェック | TypeScript | `npm run typecheck` |
+| テスト | Vitest | `npm run test:run` |
+| 配布用ビルド | TypeScript、Node.js | `npm run build` |
+| 品質チェックをまとめて実行 | npm | `npm run check` |
+
+### Tauri
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | 画面側は npm、Rust 側は Cargo | `npm install`、`cargo generate-lockfile --manifest-path src-tauri/Cargo.toml` |
+| リンター | 画面側は Oxlint、Rust 側は Clippy | `npm run lint`、`npm run cargo:clippy` |
+| コード整形 | 画面側は Prettier、Rust 側は rustfmt | `npm run format:check`、`npm run cargo:fmt` |
+| 型チェック（画面側） | TypeScript | `npm run typecheck` |
+| テスト | 画面側は Vitest、Rust 側は Cargo | `npm run test:run`、`npm run cargo:test` |
+| ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
+| 品質チェックをまとめて実行 | npm | `npm run check` |
+
+PR で配布用 ZIP の作成と起動まで検証する設定は [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
+
+### Docker
+
+次は、リポジトリ直下の Dockerfile と、`my-app --help` を実行できるイメージを使ったローカルでの実行例です。PR に追加する検証は [標準 PR 品質チェック](copier-options.md#標準-pr-品質チェック) を参照してください。
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| ビルド設定の検証 | Docker Buildx | `docker buildx build --check --file Dockerfile .` |
+| イメージのビルド | Docker Buildx | `docker buildx build --load --tag my-app --file Dockerfile .` |
+| 起動検証 | Docker | `docker run --rm --entrypoint sh my-app -eu -c 'my-app --help'` |
+
+## CI と依存更新
+
+通常の PR CI は読み取り権限で動作し、シークレットを受け取らずに品質チェックを実行します。
+
+- CodeQL を選んだ場合は、生成先の `docs/codeql.md` に従って GitHub 側の設定を切り替えます。
+- Dependabot の更新 PR は、変更内容と CI の結果を確認して承認・マージします。
+- 公開を設定する場合は、方式に応じた採番条件とリリース分類を確認します。[リリースガイド](releases.md)
 
 ## 生成先で読む文書
 
