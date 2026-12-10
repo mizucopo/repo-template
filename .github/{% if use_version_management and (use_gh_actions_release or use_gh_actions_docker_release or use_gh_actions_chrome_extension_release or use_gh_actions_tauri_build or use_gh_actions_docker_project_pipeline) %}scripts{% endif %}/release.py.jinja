@@ -70,6 +70,23 @@ def version_key(version, scheme):
     return core, 0, identifiers
 
 
+def policy_version_key(policy, version):
+    config = policy["version"]
+    scheme = config["scheme"]
+    if scheme != "upstream-revision":
+        return version_key(version, scheme)
+    if config.get("upstream_format") != "semver-python":
+        return version_key(version, "semver")
+    match = (
+        re.fullmatch(r"([0-9][0-9A-Za-z.-]*)-python([1-9][0-9]*)\.(0|[1-9][0-9]*)", version)
+        if isinstance(version, str)
+        else None
+    )
+    require(match, f"Invalid upstream version with Python variant: {version}")
+    upstream, major, minor = match.groups()
+    return (*version_key(upstream, "semver"), int(major), int(minor))
+
+
 def bump(version, level, scheme):
     require(level in LEVELS, f"Unsupported release level: {level}")
     version_key(version, scheme)
@@ -180,7 +197,7 @@ def publication(policy, version, revision=None):
             spec["github_release_prerelease"]
             if "github_release_prerelease" in spec
             else policy["version"]["scheme"] != "chrome"
-            and version_key(version, "semver")[1] == 0
+            and policy_version_key(policy, version)[1] == 0
         ),
     }
 
@@ -200,8 +217,8 @@ def choose(
     scheme = policy["version"]["scheme"]
     if scheme == "upstream-revision":
         version = input_version or base_version
-        precedence = version_key(version, "semver")
-        base_precedence = version_key(base_version, "semver")
+        precedence = policy_version_key(policy, version)
+        base_precedence = policy_version_key(policy, base_version)
         require(precedence >= base_precedence, "Upstream version would decrease")
         floor = (
             revision_number(base_revision or "r0") + 1
@@ -560,8 +577,6 @@ class Git:
 def read_version(git, tree, policy, allow_missing=False, allow_legacy_prefix=False):
     specs = policy["version"]["sources"]
     require(specs, "No version sources declared")
-    scheme = policy["version"]["scheme"]
-    scheme = "semver" if scheme == "upstream-revision" else scheme
     values = []
     for spec in specs:
         blob = git.blob(tree, spec["path"], allow_missing)
@@ -586,12 +601,12 @@ def read_version(git, tree, policy, allow_missing=False, allow_legacy_prefix=Fal
             value = value.removeprefix("v")
         if allow_missing:
             # A new field may be absent; existing fields must still be valid.
-            version_key(value, scheme)
+            policy_version_key(policy, value)
         values.append(value)
     require(len(set(values)) <= 1, "Declared version sources disagree")
     if len(values) != len(specs):
         return None
-    version_key(values[0], scheme)
+    policy_version_key(policy, values[0])
     return values[0]
 
 
@@ -802,6 +817,13 @@ def policy_at(git, commit):
         "release.json requires version and publication only",
     )
     version = policy["version"]
+    if "upstream_format" in version:
+        require(
+            version["scheme"] == "upstream-revision"
+            and version.get("revision_policy") != "authored"
+            and version["upstream_format"] in ("semver", "semver-python"),
+            "upstream_format requires automatic upstream-revision and a supported format",
+        )
     if "revision_policy" in version:
         require(
             version["revision_policy"] == "authored"
