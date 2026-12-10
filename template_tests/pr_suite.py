@@ -36,7 +36,6 @@ REPRESENTATIVE_CASES = {
     "test_docker_commonization.DockerCommonizationTest": (
         "test_default_docker_quality_keeps_single_job",
         "test_docker_release_smoke_can_run_offline_independently",
-        "test_filtered_release_recovers_pending_inputs_after_control_only_push",
     ),
     "test_docker_image_owner.DockerImageOwnerTest": (
         "test_copier_update_adds_public_checksum_validation_and_keeps_project_changes",
@@ -88,6 +87,7 @@ REPRESENTATIVE_CASES = {
     ),
     "test_template.TemplateTest": (
         "test_copier_update_merges_template_and_project_code_changes",
+        "test_copier_update_removes_docker_release_push_filter",
         "test_docker_build_context_policy_is_generated_only_for_docker",
         "test_generated_python_projects_pass_local_quality_gate",
         "test_generated_workflows_pin_current_github_actions",

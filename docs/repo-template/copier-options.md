@@ -309,7 +309,6 @@ docker_project_upstream_version_format: semver-python
 | `docker_project_login_username` | `docker_registry` の値 | プロジェクト Docker パイプラインが有効なときに表示。Docker Hub のログインユーザー名。名前空間と異なる場合は空でないユーザー名を指定します。 |
 | `docker_project_build` | `{}` | プロジェクト Docker パイプラインの `upstream-revision` で表示。`extended` イメージの Dockerfile・ビルド引数・スモークなどをマッピングで宣言します。空でない設定には、Python・Rust CLI・Chrome 拡張・Tauri を有効にせず、`version` ファイルを使う構成が必要です。 |
 | `docker_project_release_paths` | `[]` | プロジェクト Docker パイプラインが有効なときに表示。公開計画に含める追加ファイルのリポジトリ相対パスのリスト。glob、`.`・`..`・`.git` のパス要素は使えません。 |
-| `docker_project_filter_release_push` | `false` | プロジェクト Docker パイプラインが有効なときに表示。`true` で main への push による起動を公開計画の入力パスに絞ります。`.github/release.json`、`.github/workflows/**`、`.github/scripts/**` の変更も起動対象になります。手動起動は利用できます。 |
 
 単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../%7B%25%20if%20use_gh_actions_docker_project_pipeline%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
 

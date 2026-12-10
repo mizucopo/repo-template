@@ -192,6 +192,70 @@ class TemplateTest(unittest.TestCase):
         command.append(str(destination))
         return self.run_process(command, destination.parent)
 
+    def test_copier_update_removes_docker_release_push_filter(self):
+        options = (
+            "use_python=false",
+            "use_docker=true",
+            "use_version_management=true",
+            "use_gh_actions_docker_project_pipeline=true",
+            "docker_project_release_paths=[Dockerfile]",
+        )
+        legacy_answer = "docker_project_filter_release_push"
+        answers_path = ".copier-answers.yml"
+        workflow_path = ".github/workflows/docker-project-release.yml"
+        policy_path = ".github/release.json"
+        expected_triggers = {"push": {"branches": ["main"]}, "workflow_dispatch": ""}
+
+        def assert_unfiltered(project):
+            answers = yaml.safe_load((project / answers_path).read_text())
+            self.assertNotIn(legacy_answer, answers)
+            workflow = yaml.load((project / workflow_path).read_text(), Loader=yaml.BaseLoader)
+            self.assertEqual(workflow["on"], expected_triggers)
+            publication = json.loads((project / policy_path).read_text())["publication"]
+            self.assertNotIn("filter_release_push", publication)
+            self.assertIn("Dockerfile", publication["release_paths"])
+
+        copied, fresh = self.copy_template(*options)
+        self.assertEqual(copied.returncode, 0, copied.stdout)
+        assert_unfiltered(fresh)
+
+        template = self.copy_template_repository()
+        config = template / "copier.yml"
+        workflow = next((template / ".github/workflows").glob("*docker-project-release.yml*"))
+        policy = next((template / ".github").glob("*release.json*"))
+        current = {path: path.read_text() for path in (config, workflow, policy)}
+        legacy_condition = "{% if " + legacy_answer + " %}"
+        config.write_text(current[config] + f"\n{legacy_answer}:\n  type: bool\n  default: false\n")
+        workflow.write_text(current[workflow].replace(
+            "  workflow_dispatch:",
+            legacy_condition + "    paths: [Dockerfile]\n{% endif %}  workflow_dispatch:",
+        ))
+        policy.write_text(current[policy].replace(
+            '  "publication": {\n',
+            '  "publication": {\n' + legacy_condition
+            + '    "filter_release_push": true,\n{% endif %}',
+        ))
+        self.commit_repository(template, "template with optional release path filter")
+        projects = {
+            value: self.create_versioned_project(template, *options, f"{legacy_answer}={value}")
+            for value in ("true", "false")
+        }
+        for path, contents in current.items():
+            path.write_text(contents)
+        self.commit_repository(template, "template without release path filter")
+
+        for value, project in projects.items():
+            with self.subTest(old_value=value):
+                previous_answers = yaml.safe_load((project / answers_path).read_text())
+                self.assertIs(previous_answers[legacy_answer], value == "true")
+                previous_workflow = yaml.load(
+                    (project / workflow_path).read_text(), Loader=yaml.BaseLoader,
+                )
+                self.assertEqual("paths" in previous_workflow["on"]["push"], value == "true")
+                updated = self.update_versioned_project(project)
+                self.assertEqual(updated.returncode, 0, updated.stdout)
+                assert_unfiltered(project)
+
     def commit_repository(self, repository: Path, message: str) -> None:
         if not (repository / ".git").exists():
             init = self.run_process(["git", "init", "-b", "main"], repository)

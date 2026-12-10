@@ -1118,12 +1118,6 @@ docker_project_release_paths:
     {% endfor %}
     {% endif %}
 
-docker_project_filter_release_push:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_project_pipeline }}"
-  help: "main push時はrelease計画に含む入力pathが変更された場合だけ起動する（手動起動は保持）"
-
 docker_project_login_username:
   type: str
   default: "{{ docker_registry }}"
