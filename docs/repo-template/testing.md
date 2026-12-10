@@ -40,13 +40,19 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 | タイミング | 主な検証 |
 | --- | --- |
 | PR | Ubuntu の 4 ジョブで回帰テストを分担し、各ジョブで 2 プロセスを使用。Actions 用 CodeQL、Docker の実ビルド、Linux x64・Windows x64・Windows ARM64 での Rust・Tauri 配布物の起動を検証。 |
-| main への push・手動実行 | macOS で回帰テスト全件を実行。公開構成の整形、共通ポリシーによる管理対象の削除拒否、Homebrew・Docker・各言語の Copier 更新などを検証。 |
+| main への push・手動実行 | macOS で回帰テスト全件を実行。配布確認では PR の対象 OS に macOS ARM64 を加え、Rust CLI と Tauri の配布物をそれぞれビルド、展開、起動する。 |
 
-PR の回帰テストで使うモジュールと代表ケースは [pr_suite.py](../../template_tests/pr_suite.py) にあります。セキュリティ検査の回帰テストは公開 fixture を使い、サービスや認証情報は用意不要です。
+PR の回帰テストで使うモジュールと代表ケースは [pr_suite.py](../../template_tests/pr_suite.py) にあります。全件実行には公開構成の整形、共通ポリシーによる管理対象の削除拒否、Homebrew・Docker・各言語の Copier 更新の検証も含まれます。セキュリティ検査の回帰テストは公開 fixture を使い、サービスや認証情報は用意不要です。
 
-PR の macOS ARM64 配布確認は、Linux ジョブがマージ差分を調べ、Rust・Tauri のどちらを実行するか決めます。文書だけの差分では省略し、共通の入力が変わった場合や差分を判定できない場合は両方を実行します。判定理由は実行サマリーに出ます。`template-quality-checks` は回帰テスト、または必要な macOS 検査が失敗・キャンセル・欠落した場合に失敗します。
+repo-template 本体の PR では、`template-quality-checks` が Ubuntu の回帰テスト全 4 ジョブの成功を確認します。
 
 CI では、Rust CLI を併用し、タグへの採番と起動検証を有効にした Tauri 配布ワークフローを生成し、Actions 用 CodeQL で解析します。
+
+### マージ後の配布確認が失敗した場合
+
+CI 通知から `Template Quality Checks` の main 実行を開き、コミット SHA と失敗したジョブ・ステップを確認します。ビルド、展開、起動やテストで不具合が確認できた場合は、実行リンク・SHA・失敗ジョブ・原因を修正 Issue に記録します。同じ原因を追跡中の Issue があれば結果を追記し、なければ起票します。
+
+ランナー不足で検証ステップが始まらなかった場合は、同じ実行の失敗したジョブを再試行します。[GitHub Actions の再実行手順](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-failed-jobs)
 
 ## 実行時間を比較する
 
