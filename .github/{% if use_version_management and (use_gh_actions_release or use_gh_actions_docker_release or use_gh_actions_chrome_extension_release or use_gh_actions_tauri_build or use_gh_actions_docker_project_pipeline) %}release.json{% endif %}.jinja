@@ -11,6 +11,7 @@
 {% if use_tauri and use_gh_actions_tauri_build %}    "use_recorded_version_sources": true,
 {% endif %}
 {% if docker_upstream %}    "revision_path": {{ docker_project_revision_path | tojson }},
+{% endif %}{% if docker_upstream and not docker_authored and docker_project_upstream_version_format != 'semver' %}    "upstream_format": {{ docker_project_upstream_version_format | tojson }},
 {% endif %}{% if docker_authored %}    "revision_policy": "authored",
 {% elif docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
 {% endif %}    "sources": [

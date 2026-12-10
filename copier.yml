@@ -1115,6 +1115,13 @@ docker_project_authored_revision:
   when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' and docker_project_release_layout == 'base-process' }}"
   help: "既存worker互換: version/revisionはプロジェクトで編集し、自動増分しない"
 
+docker_project_upstream_version_format:
+  type: str
+  choices: [semver, semver-python]
+  default: semver
+  when: "{{ (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and docker_project_version_scheme == 'upstream-revision' and not (use_gh_actions_docker_project_pipeline and docker_project_authored_revision) }}"
+  help: "上流の Docker タグが x.y.z-pythonX.Y 形式なら semver-python を選ぶ"
+
 docker_project_initial_revision_zero:
   type: bool
   default: false

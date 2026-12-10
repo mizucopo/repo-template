@@ -369,6 +369,69 @@ class NumberingRepository(unittest.TestCase):
         return release
 
 
+class UpstreamDockerNumberingTest(NumberingRepository):
+    def test_python_variant_migrates_to_immutable_numbered_stable_images(self):
+        version = "3.9.6-python3.14"
+        answers = (
+            "use_docker=true",
+            "use_gh_actions_docker_project_pipeline=true",
+            "docker_project_version_scheme=upstream-revision",
+        )
+        self.install_rendered_numbering(
+            version, *answers,
+            "docker_project_release_layout=base-process",
+            "docker_project_authored_revision=true",
+            "docker_project_filter_release_push=true",
+        )
+        (self.root / "revision").write_text("")
+        legacy = self.commit("authored image pair")
+        command(self.remote, "tag", version, legacy)
+        self.gh.releases.append({"tag_name": version, "draft": False})
+
+        release = self.install_rendered_numbering(
+            version, *answers,
+            "docker_project_initial_revision_zero=true",
+            "docker_project_upstream_version_format=semver-python",
+        )
+        (self.root / "revision").unlink()
+
+        with mock.patch.object(release, "image_digest", return_value=None):
+            self.merge_pr(1)
+            first = release.prepare(self.git, self.gh, "1")
+            self.assertEqual(first["release_tag"], version + "-r1")
+            self.assertEqual(command(self.remote, "rev-parse", f"{version}^{{commit}}"), legacy)
+
+            self.sync()
+            self.merge_pr(2)
+            second = release.prepare(self.git, self.gh, "2")
+            self.assertEqual(second["release_tag"], version + "-r2")
+
+            self.sync()
+            updated = "3.9.7-python3.14"
+            (self.root / "version").write_text(updated + "\n")
+            self.merge_pr(3)
+            third = release.prepare(self.git, self.gh, "3")
+            self.assertEqual(third["release_tag"], updated)
+            self.assertEqual(command(self.remote, "show", "main:revision"), "r0")
+            self.assertEqual(release.prepare(self.git, self.gh, "1"), first)
+
+        for result in (first, second, third):
+            plan = release.publication_at(self.git, result["release_sha"])
+            self.assertFalse(plan["is_prerelease"])
+            self.assertEqual(plan["latest_image"], "extended")
+            self.assertEqual([image["tag"] for image in plan["images"]], [result["release_tag"]])
+            self.assertEqual(
+                command(self.remote, "rev-parse", f"{result['release_tag']}^{{commit}}"),
+                result["release_sha"],
+            )
+            self.gh.releases.append({"tag_name": result["release_tag"], "draft": False})
+
+        self.assertFalse(release.latest(self.git, self.gh, first["release_sha"]))
+        self.assertTrue(release.latest(self.git, self.gh, third["release_sha"]))
+        self.gh.releases[-1]["draft"] = True
+        self.assertTrue(release.latest(self.git, self.gh, second["release_sha"]))
+
+
 class TauriNumberingTest(NumberingRepository):
     def test_tauri_can_add_version_source_before_first_release(self):
         self.install_rendered_numbering(
@@ -3201,6 +3264,26 @@ class VersionDataTest(unittest.TestCase):
                 self.assertEqual(plan["release_tag"], tag)
                 self.assertEqual(plan["images"][0]["tag"], tag.replace("+", "_"))
                 self.assertEqual(plan["is_prerelease"], prerelease)
+
+    def test_python_variant_preserves_upstream_prerelease_precedence(self):
+        policy = json.loads(json.dumps(POLICY))
+        policy["version"]["scheme"] = "upstream-revision"
+        policy["publication"]["release_tag"] = "{version}{revision_suffix}"
+        prerelease = "3.9.6-rc.1-python3.14"
+        stable = "3.9.6-python3.14"
+        self.assertTrue(m.publication(policy, stable)["is_prerelease"])
+
+        policy["version"]["upstream_format"] = "semver-python"
+        self.assertTrue(m.publication(policy, prerelease)["is_prerelease"])
+        self.assertFalse(m.publication(policy, stable)["is_prerelease"])
+        self.assertEqual(m.choose(policy, prerelease, None, None, lambda _: [],
+                                  input_version=stable)[:2], (stable, "r0"))
+        self.assertEqual(m.choose(policy, "3.9.6-python3.9", None, None, lambda _: [],
+                                  input_version=stable)[:2], (stable, "r0"))
+        with self.assertRaisesRegex(m.PreparationError, "Upstream version would decrease"):
+            m.choose(policy, stable, None, None, lambda _: [], input_version=prerelease)
+        with self.assertRaisesRegex(m.PreparationError, "Python variant"):
+            m.publication(policy, "3.9.6")
 
     def test_metadata_image_tags_are_distinct_rerunnable_and_collision_checked(self):
         policy = json.loads(json.dumps(POLICY))

@@ -24,6 +24,10 @@ Rust CLI と Tauri を併用する構成で公開する場合は `use_gh_actions
 
 SemVer と Chrome 拡張は最後にマージされた対象 PR の分類を使います。upstream-revision の標準構成では、新しい squash merge があれば文書だけの変更でも現在の `main` 全体を分類ラベルなしで公開します。入力を限定する既存の互換構成や手動指定は、生成先の `docs/docker-project-pipeline.md` を参照してください。
 
+Docker の自動採番の upstream-revision で、上流タグが `3.9.6-python3.14` のように Python バリアントを含む場合は `docker_project_upstream_version_format: semver-python` を指定します。公開タグにはバリアントを含めます。安定版かどうかはバリアントの前の SemVer で判定し、同じ SemVer 内で Python のバージョンが上がった場合も revision を初期化します。`3.9.6-rc.1-python3.14` はプレリリースとして扱います。
+
+新規プロジェクトでこの形式を使う場合は、最初のコミット前に `version` に完全な上流タグを書きます。既存プロジェクトで有効にする場合は、採番の基準になる履歴上の上流タグも同じ形式であることを確認します。
+
 公開には、標準の `GITHUB_TOKEN` で公開タグを作成できる設定が必要です。採番コミットを `main` に保存する既定方式では、`main` とタグを同時に push できる必要があります。GitHub が必要な push を拒否した場合は公開を停止します。
 
 `main` への変更に PR が必須の場合、標準 Python Release では `python_release_commit=tag`、Tauri 配布では `tauri_release_commit=tag` を選べます。採番済みのマニフェストとロックファイルは公開タグが指すコミットから取得します。既存の利用先を `main` から切り替える手順は、生成先の `docs/release.md` を参照してください。
