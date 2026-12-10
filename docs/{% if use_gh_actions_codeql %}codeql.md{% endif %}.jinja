@@ -14,7 +14,7 @@ copier update --trust --defaults --vcs-ref HEAD \
 
 `codeql_languages` には repository に実在する解析対象をすべて指定します。選択肢は `actions`、`javascript-typescript`、`python`、`ruby`、`rust` です。初期値の `actions` だけでは製品の source code を解析しません。runtime の回答から言語を自動追加しないため、Python の release script 等も確認し、対応言語を追加したら Copier の回答を更新します。
 
-解析は `main` 向けの PR、`main` の push、毎週月曜 03:17 UTC、手動実行で行います。Dependabot PR も `pull_request` で解析します。`pull_request_target` は使用せず、workflow に製品の build・依存 install・release hook の明示的な step はありません。
+解析は同じリポジトリ内の `main` 向け PR、`main` の push、毎週月曜 03:17 UTC、`main` からの手動実行で行います。Dependabot PR も `pull_request` で解析します。`pull_request_target` は使用せず、workflow に製品の build・依存 install・release hook の明示的な step はありません。
 
 言語ごとに標準 `ubuntu-latest` runner を使い、`build-mode: none` で解析します。Rust では製品全体の build を行いませんが、解析器の `rust-analyzer` は `build.rs` を compile・実行し、macro code を compile します。`none` は source 内の code を一切実行しないという意味ではありません。通常の品質 CI は別途実行します。
 
@@ -31,7 +31,7 @@ Copier は GitHub の Code scanning 設定を変更しません。Default setup 
 
 Default setup が未設定の repository では手順2の無効化は不要です。失敗時には job の log と Code scanning の解析履歴を確認し、独自 token や runner への変更で回避しません。
 
-workflow の書き込み権限は解析 job の `security-events: write` に限定し、結果の upload に使います。source の読み取りには `contents: read` を使い、checkout した token は保存しません。secret や追加 credential は不要です。
+PR の解析には `contents: read` を使います。GitHub Code scanning は `pull_request` からの結果 upload を受け付けます。`security-events: write` は `main` の push・週次・手動解析の結果 upload に使います。いずれの job も checkout 後に token を保存せず、secret や追加 credential は不要です。
 
 GitHub.com の public repository は追加の Code Security ライセンス不要で、標準 GitHub-hosted runner の実行時間も無料です。private/internal repository のライセンス条件、larger runner、Actions の保存容量には別の料金条件があります。
 

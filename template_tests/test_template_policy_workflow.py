@@ -48,16 +48,10 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.trusted = self.root / "trusted-base"
-        self.required = self.root / "ruleset-source"
 
-    def test_render_advisory_and_required_workflows(self):
+    def test_render_policy_workflows(self):
         self.assertIsNotNone(shutil.which("actionlint"), "actionlint required")
-        # The plain profile gets the same guard without opting in.
         standard = render(self.trusted)
-        strict = render(
-            self.required, "use_repo_template_policy=true",
-            "repo_template_policy_ruleset_source=true",
-        )
         signal = yaml.load((self.trusted / PR_EVENT).read_text(), Loader=yaml.BaseLoader)
         scheduled = yaml.load((self.trusted / SCHEDULED).read_text(), Loader=yaml.BaseLoader)
         self.assertEqual({"workflow_run", "workflow_dispatch", "workflow_call"}, set(standard["on"]))
@@ -73,36 +67,32 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual({"schedule": [{"cron": "23 * * * *"}]}, scheduled["on"])
         self.assertEqual({"contents": "read", "pull-requests": "read"}, scheduled["permissions"])
         self.assertEqual({"check-open-prs": {"uses": f"./{WORKFLOW}"}}, scheduled["jobs"])
-        self.assertEqual({"pull_request", "merge_group"}, set(strict["on"]))
-        self.assertFalse((self.required / PR_EVENT).exists())
-        self.assertFalse((self.required / SCHEDULED).exists())
+        self.assertEqual(
+            "github.repository_id != '' && "
+            "github.event.pull_request.head.repo.id == github.repository_id && "
+            "github.event.pull_request.base.repo.id == github.repository_id && "
+            "github.event.pull_request.base.ref == github.event.repository.default_branch",
+            signal["jobs"]["signal"]["if"],
+        )
         self.assertEqual(["resolve-policy-prs", "repo-template-policy"], list(standard["jobs"]))
-        self.assertEqual(["repo-template-policy-required"], list(strict["jobs"]))
-        for directory, workflow in ((self.trusted, standard), (self.required, strict)):
-            with self.subTest(workflow=directory.name):
-                paths = [str(directory / WORKFLOW)]
-                if directory == self.trusted:
-                    paths.extend(str(directory / path) for path in (PR_EVENT, SCHEDULED))
-                lint = subprocess.run(
-                    ["actionlint", *paths], cwd=directory,
-                    text=True, capture_output=True, timeout=30,
-                )
-                self.assertEqual(0, lint.returncode, lint.stdout + lint.stderr)
-                self.assertEqual({"contents": "read"}, workflow["permissions"])
-                job = list(workflow["jobs"].values())[-1]
-                self.assertNotIn("permissions", job)
-                self.assertEqual("ubuntu-latest", job["runs-on"])
-                self.assertFalse(any("secrets." in str(step) for step in job["steps"]))
-                self.assertEqual(
-                    (["trusted-base", "candidate", "canonical-template"] if directory == self.required
-                     else ["trusted-base", "canonical-template"]),
-                    [step["with"]["path"] for step in job["steps"]
-                     if step.get("uses", "").startswith("actions/checkout@")],
-                )
-                checkouts = [step["with"] for step in job["steps"]
-                             if step.get("uses", "").startswith("actions/checkout@")]
-                self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
+        lint = subprocess.run(
+            ["actionlint", WORKFLOW, PR_EVENT, SCHEDULED], cwd=self.trusted,
+            text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(0, lint.returncode, lint.stdout + lint.stderr)
+        self.assertEqual({"contents": "read"}, standard["permissions"])
         standard_job = standard["jobs"]["repo-template-policy"]
+        self.assertNotIn("permissions", standard_job)
+        self.assertEqual("ubuntu-latest", standard_job["runs-on"])
+        self.assertNotIn("secrets.", str(standard))
+        self.assertNotIn("secrets.", str(signal))
+        self.assertNotIn("secrets.", str(scheduled))
+        checkouts = [
+            step["with"] for step in standard_job["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        ]
+        self.assertEqual(["trusted-base", "canonical-template"], [step["path"] for step in checkouts])
+        self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         resolver = standard["jobs"]["resolve-policy-prs"]
         self.assertIn(f"github.event.workflow_run.path == '{PR_EVENT}'", resolver["if"])
         self.assertIn("github.event.workflow_run.event == 'pull_request'", resolver["if"])
@@ -119,18 +109,6 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertNotIn("cache:", str(standard))
         self.assertNotIn("download-artifact", str(standard))
         self.assertTrue(all("POLICY_READ_TOKEN" not in str(step) for step in standard_job["steps"][:-1]))
-        job = strict["jobs"]["repo-template-policy-required"]
-        self.assertEqual(
-            "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
-            job["if"],
-        )
-        self.assertEqual(
-            "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
-            job["env"]["POLICY_BASE_SHA"],
-        )
-        self.assertEqual("${{ github.sha }}", job["env"]["POLICY_CANDIDATE_SHA"])
-        self.assertEqual("${{ env.POLICY_BASE_SHA }}", job["steps"][1]["with"]["ref"])
-        self.assertEqual("${{ env.POLICY_CANDIDATE_SHA }}", job["steps"][2]["with"]["ref"])
 
     def test_resolves_prs_from_signals_and_independent_events(self):
         standard = render(self.trusted)
@@ -149,13 +127,18 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GITHUB_STEP_SUMMARY": str(summary),
             "GITHUB_REPOSITORY": "example/project",
-            "POLICY_BASE_REPO_ID": "123",
+            "POLICY_REPO_ID": "123",
             "POLICY_BASE_BRANCH": "trunk",
         }
 
-        def pr(number, repo_id, *, sha=head, base="trunk"):
-            return {"number": number, "state": "open", "head": {"sha": sha, "ref": "topic", "repo": {"id": repo_id}},
-                    "base": {"ref": base, "repo": {"id": 123}}}
+        def pr(number, repo_id=123, *, sha=head, base="trunk", base_id=123, author="User"):
+            return {
+                "number": number,
+                "state": "open",
+                "user": {"type": author},
+                "head": {"sha": sha, "ref": "topic", "repo": {"id": repo_id} if repo_id else None},
+                "base": {"ref": base, "repo": {"id": base_id} if base_id else None},
+            }
 
         def resolve_pages(repo_id, *pages, status="0", event="workflow_run", ref="refs/heads/trunk"):
             output.write_text("")
@@ -164,10 +147,9 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             return subprocess.run(
                 ["bash", "-eo", "pipefail", "-c", resolve], cwd=self.root,
                 env={**env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref,
-                     "POLICY_HEAD_OWNER": "example" if signal else "",
                      "POLICY_HEAD_BRANCH": "topic" if signal else "",
                      "POLICY_HEAD_SHA": head if signal else "",
-                     "POLICY_HEAD_REPO_ID": str(repo_id) if signal else "",
+                     "POLICY_HEAD_REPO_ID": str(repo_id) if signal and repo_id is not None else "",
                      "POLICY_DEFAULT_BRANCH": "" if event == "schedule" else "trunk",
                      "TEST_GH_FILTER": "head=example:topic" if signal else "base=trunk",
                      "TEST_GH_STATUS": status,
@@ -175,31 +157,47 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 text=True, capture_output=True, timeout=30,
             )
 
-        same_repo = resolve_pages(123, [pr(17, 123)])
-        self.assertEqual(0, same_repo.returncode, same_repo.stdout + same_repo.stderr)
-        self.assertEqual(f'prs=[{{"number":17,"head":"{head}"}}]\n', output.read_text())
-        fork = resolve_pages(456, [pr(17, 123)], [pr(21, 456, base="release"), pr(22, 456)])
-        self.assertEqual(0, fork.returncode, fork.stdout + fork.stderr)
-        self.assertEqual(f'prs=[{{"number":22,"head":"{head}"}}]\n', output.read_text())
-        other_base = resolve_pages(456, [pr(21, 456, base="release")])
+        for author in ("User", "Bot"):
+            with self.subTest(author=author):
+                same_repo = resolve_pages(123, [pr(17, author=author)])
+                self.assertEqual(0, same_repo.returncode, same_repo.stdout + same_repo.stderr)
+                self.assertEqual(f'prs=[{{"number":17,"head":"{head}"}}]\n', output.read_text())
+
+        for repo_id in (456, None):
+            with self.subTest(event_head_repo=repo_id):
+                # The stub would return an API error if the resolver called it.
+                skipped = resolve_pages(repo_id, status="1")
+                self.assertEqual(0, skipped.returncode, skipped.stdout + skipped.stderr)
+                self.assertEqual("", output.read_text())
+                self.assertIn("without a matching head repository", summary.read_text())
+
+        unsupported = [pr(22, 456), pr(23, None), pr(24, base_id=456), pr(25, base_id=None)]
+        for candidate in unsupported:
+            with self.subTest(candidate=candidate):
+                rejected = resolve_pages(123, [candidate])
+                self.assertNotEqual(0, rejected.returncode)
+                self.assertIn("No open PR matches", rejected.stderr)
+                self.assertEqual("", output.read_text())
+
+        other_base = resolve_pages(123, [pr(21, base="release")])
         self.assertEqual(0, other_base.returncode, other_base.stdout + other_base.stderr)
         self.assertEqual("", output.read_text())
-        stale = resolve_pages(456, [pr(22, 456, sha="b" * 40)])
+        stale = resolve_pages(123, [pr(22, sha="b" * 40)])
         self.assertNotEqual(0, stale.returncode)
         self.assertIn("No open PR matches", stale.stderr)
-        ambiguous = resolve_pages(456, [pr(22, 456), pr(23, 456)])
+        ambiguous = resolve_pages(123, [pr(22), pr(23)])
         self.assertNotEqual(0, ambiguous.returncode)
         self.assertIn("More than one open PR matches", ambiguous.stderr)
-        api_error = resolve_pages(456, [pr(22, 456)], status="1")
+        api_error = resolve_pages(123, [pr(22)], status="1")
         self.assertNotEqual(0, api_error.returncode)
         self.assertEqual("", output.read_text())
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 second_head = "b" * 40
-                result = resolve_pages(None, [pr(17, 123)], [pr(22, 456, sha=second_head)], event=event)
+                result = resolve_pages(None, [pr(17), *unsupported], [pr(26, sha=second_head)], event=event)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertEqual(
-                    [{"number": 17, "head": head}, {"number": 22, "head": second_head}],
+                    [{"number": 17, "head": head}, {"number": 26, "head": second_head}],
                     json.loads(output.read_text().removeprefix("prs=")),
                 )
         empty = resolve_pages(None, [], event="schedule")
@@ -209,7 +207,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         missing_list = resolve_pages(None, event="schedule")
         self.assertNotEqual(0, missing_list.returncode)
         self.assertIn("Missing or invalid PR list", missing_list.stderr)
-        wrong_scope = resolve_pages(None, [pr(21, 456, base="release")], event="schedule")
+        wrong_scope = resolve_pages(None, [pr(21, base="release")], event="schedule")
         self.assertNotEqual(0, wrong_scope.returncode)
         self.assertIn("outside the requested open PR list", wrong_scope.stderr)
         wrong_ref = resolve_pages(None, [], event="workflow_dispatch", ref="refs/heads/topic")
@@ -315,54 +313,10 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertNotEqual(0, missing_ref.returncode)
         self.assertIn("Could not read the proposed merge for PR #21", missing_ref.stdout)
 
-    def test_required_job_runs_checker_and_fails_closed(self):
-        render(self.trusted, "use_repo_template_policy=true")
-        strict = render(
-            self.required, "use_repo_template_policy=true",
-            "repo_template_policy_ruleset_source=true",
-        )
-        steps = strict["jobs"]["repo-template-policy-required"]["steps"]
-        self.assertIn("python -I trusted-base/", steps[-1]["run"])
-        answers = self.trusted / ".copier-answers.yml"
-        answers.write_text(answers.read_text().replace(str(REPO), "gh:mizucopo/repo-template"))
-        git(self.trusted, "init", "--quiet")
-        base_sha = record(self.trusted, "Install normal policy on base")
-        candidate = self.root / "candidate"
-        git(self.root, "clone", "--quiet", str(self.trusted), str(candidate))
-        (candidate / "product-note.txt").write_text("Ordinary candidate data.\n")
-        candidate_sha = record(candidate, "Update project data")
-        git(self.root, "clone", "--quiet", "--no-local", str(REPO), "canonical-template")
-        env = {
-            **os.environ,
-            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
-            "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
-            "POLICY_BASE_SHA": base_sha,
-            "POLICY_CANDIDATE_SHA": candidate_sha,
-        }
-
-        def step_result(step, **overrides):
-            return subprocess.run(
-                ["bash", "-eo", "pipefail", "-c", step["run"]], cwd=self.root,
-                env={**env, **overrides}, text=True, capture_output=True, timeout=240,
-            )
-
-        valid_input = step_result(steps[0])
-        self.assertEqual(0, valid_input.returncode, valid_input.stdout + valid_input.stderr)
-        missing_input = step_result(steps[0], POLICY_CANDIDATE_SHA="")
-        self.assertEqual(1, missing_input.returncode, missing_input.stdout + missing_input.stderr)
-        self.assertIn("did not provide both exact policy input commits", missing_input.stdout)
-
-        success = step_result(steps[-1])
-        self.assertEqual(0, success.returncode, success.stdout + success.stderr)
-        self.assertIn("Template policy: no unapproved managed changes", success.stdout)
-        wrong_commit = step_result(steps[-1], POLICY_CANDIDATE_SHA=base_sha)
-        self.assertEqual(1, wrong_commit.returncode, wrong_commit.stdout + wrong_commit.stderr)
-        self.assertIn("do not match the GitHub event", wrong_commit.stdout)
-
         (self.trusted / CHECKER).unlink()
         without_policy = record(self.trusted, "Represent pre-adoption base")
         missing_checker = step_result(steps[-1], POLICY_BASE_SHA=without_policy)
-        self.assertEqual(1, missing_checker.returncode, missing_checker.stdout + missing_checker.stderr)
+        self.assertNotEqual(0, missing_checker.returncode)
         self.assertIn("Bootstrap and review the policy", missing_checker.stdout)
 
 

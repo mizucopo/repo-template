@@ -62,11 +62,27 @@ class CodeQLTemplateTest(unittest.TestCase):
                 self.assertIn("workflow_dispatch", triggers)
                 self.assertNotIn("pull_request_target", triggers)
                 job = workflow["jobs"]["analyze"]
+                main_job = workflow["jobs"]["analyze-main"]
                 self.assertEqual(job["runs-on"], "ubuntu-latest")
+                self.assertEqual(workflow["permissions"], {"contents": "read"})
+                self.assertNotIn("permissions", job)
+                self.assertEqual(job["name"], "Analyze (${{ matrix.language }})")
                 self.assertEqual(
-                    job["permissions"],
+                    job["if"],
+                    "github.event_name == 'pull_request' && github.repository_id != '' && "
+                    "github.event.pull_request.head.repo.id == github.repository_id && "
+                    "github.event.pull_request.base.repo.id == github.repository_id",
+                )
+                self.assertEqual(
+                    main_job["if"],
+                    "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'",
+                )
+                self.assertEqual(
+                    main_job["permissions"],
                     {"contents": "read", "security-events": "write"},
                 )
+                self.assertEqual(main_job["strategy"], job["strategy"])
+                self.assertEqual(main_job["steps"], job["steps"])
                 self.assertIs(job["strategy"]["fail-fast"], False)
                 self.assertEqual(job["strategy"]["matrix"]["language"], languages)
                 checkout, init, analyze = job["steps"]
@@ -75,9 +91,7 @@ class CodeQLTemplateTest(unittest.TestCase):
                     init["with"],
                     {"languages": "${{ matrix.language }}", "build-mode": "none"},
                 )
-                self.assertEqual(
-                    analyze["with"]["category"], "/language:${{ matrix.language }}"
-                )
+                self.assertEqual(analyze["with"], {"category": "/language:${{ matrix.language }}"})
                 self.assertNotIn("secrets.", text)
                 self.assertTrue(all("run" not in s for s in job["steps"]))
                 for step in job["steps"]:

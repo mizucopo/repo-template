@@ -4004,6 +4004,15 @@ except m.PreparationError as exc:
 
     def test_generated_workflows_pin_current_github_actions(self) -> None:
         workflows_without_external_actions = {"repo-template-policy-pr.yml", "repo-template-policy-scheduled.yml"}
+        read_only_pr_workflows = {
+            "chrome-extension-quality-checks.yml",
+            "docker-project-quality-checks.yml",
+            "docker-quality-checks.yml",
+            "pr-quality-checks.yml",
+            "release-classification.yml",
+            "rust-quality-checks.yml",
+            "tauri-quality-checks.yml",
+        }
         configurations = {
             "python_release": (
                 (
@@ -4088,6 +4097,16 @@ except m.PreparationError as exc:
                     workflow = workflow_directory / workflow_name
                     if workflow_name not in workflows_without_external_actions:
                         self.assert_workflow_matches_action_pin_registry(workflow, registry)
+                    if workflow_name in read_only_pr_workflows:
+                        source = workflow.read_text()
+                        config = yaml.safe_load(source)
+                        self.assertNotIn("secrets.", source, workflow_name)
+                        for job in config["jobs"].values():
+                            permissions = job.get("permissions", config["permissions"])
+                            self.assertNotIn("write", permissions.values(), workflow_name)
+                            for step in job["steps"]:
+                                if step.get("uses", "").startswith("actions/checkout@"):
+                                    self.assertIs(step["with"]["persist-credentials"], False, workflow_name)
                     checked = subprocess.run(
                         ["actionlint", "-shellcheck=", str(workflow)],
                         capture_output=True,

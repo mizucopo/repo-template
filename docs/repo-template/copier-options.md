@@ -149,7 +149,6 @@ Rust CLI では `rust_release_targets` で対象を選びます。生成先の `
 | `use_gh_actions_codeql` | `false` | `true` で CodeQL の Advanced setup 用ワークフローと導入手順を生成し、PR・main への push・週次で解析します。 |
 | `codeql_languages` | `[actions]` | CodeQL が有効なときに表示。`actions`、`javascript-typescript`、`python`、`ruby`、`rust` から 1 件以上を選びます。製品と補助スクリプトの解析対象を指定します。 |
 | `use_repo_template_policy` | `true` | `true` で Copier 管理ファイルや独自ワークフローの差分を PR で検査する共通ポリシーを生成します。 |
-| `repo_template_policy_ruleset_source` | `false` | `use_repo_template_policy=true` で表示。`true` は組織の保護済み Ruleset の必須ワークフローを供給するリポジトリ向けで、初回導入が未完了なら検査が失敗します。`false` は採用先で検査を起動する通常構成です。 |
 
 生成先の `docs/security-checks.md` と `docs/codeql.md` に実行・結果確認の手順があります。共通ポリシーの方式の選び方は [共通ポリシーの導入手順](../repo-template-policy-trust.md) を参照してください。
 
