@@ -28,11 +28,16 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 
 | 用途 | Copier の回答 | 主な生成内容 |
 | --- | --- | --- |
-| Python | `use_python` | ソースのひな形、uv、pytest、Ruff、mypy |
-| Rust | `use_rust` | Cargo、Rust ツールチェーン、整形・lint・テスト |
-| Chrome 拡張 | `use_chrome_extension` | Manifest V3、TypeScript、Vitest、配布用ビルド |
-| Tauri | `use_tauri` | デスクトップアプリのひな形、フロントエンドと Rust の品質チェック |
-| Docker | `use_docker` | `.dockerignore`、任意のビルド・起動検証 |
+| Python | `use_python` | ソースのひな形、依存関係管理、リンター、コード整形、型チェック、テストの設定 |
+| Rust | `use_rust` | Rust プロジェクトのひな形、ツールチェーン、依存関係管理、リンター、コード整形、テストの設定 |
+| Chrome 拡張 | `use_chrome_extension` | 拡張機能のひな形とマニフェスト、依存関係管理、リンター、コード整形、型チェック、テスト、配布用ビルドの設定 |
+| Tauri | `use_tauri` | デスクトップアプリのひな形、依存関係管理、リンター、コード整形、型チェック（画面側）、テスト、画面側と Rust 側をまとめるアプリのビルド設定 |
+
+[使用ツールと実行コマンド](docs/repo-template/usage.md#使用ツールと実行コマンド)
+
+### Docker を併用する
+
+`use_docker=true` で、ビルド対象から除外するファイルを定める `.dockerignore` を生成します。PR でのビルド検証と起動検証は任意で追加できます。Dockerfile は手動で用意します。
 
 回答の既定値と組み合わせの条件は設定ファイルで確認できます。[copier.yml](copier.yml)
 
