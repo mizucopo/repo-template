@@ -64,7 +64,7 @@ Add .github/scripts/docker-image-project.sh. It remains project-owned. The curre
 | Operation              | Behavior                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | quality                | Build checks, local build and smoke tests; nonzero on failure. No publication secrets in PR CI. |
-| publish NAME IMAGE_REF | Build and push the named image to the supplied reference.                 |
+| publish NAME IMAGE_REF | Build and push the named image to the supplied reference.                                       |
 | notes                  | Write nonempty release notes to stdout.                                                         |
 
 IMAGE_REPOSITORY is namespace/repository. DOCKER_RELEASE_PLAN points to the resolved JSON containing release_tag, images, latest_image and release_paths. Hooks do not number versions. The n8n example in docs/examples shows how to pass build arguments.

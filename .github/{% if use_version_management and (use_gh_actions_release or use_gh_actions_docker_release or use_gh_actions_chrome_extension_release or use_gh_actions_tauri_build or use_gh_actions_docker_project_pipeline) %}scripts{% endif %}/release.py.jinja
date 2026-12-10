@@ -1352,9 +1352,7 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
             source_policy = policy_at(git, last["Source"])
             last_source_version = read_version(git, last["Source"], source_policy)
         explicit = (
-            version
-            if not revision_path and version != last_source_version
-            else None
+            version if not revision_path and version != last_source_version else None
         )
         # The seed revision is not a release record. For projects that
         # formerly reserved the bare tag, probe r0 first on the initial run
