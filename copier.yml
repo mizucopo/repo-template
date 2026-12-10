@@ -1216,9 +1216,3 @@ use_repo_template_policy:
   type: bool
   default: true
   help: "Copier生成の共通設定と独自workflowの差分をPR CIで検査する"
-
-repo_template_policy_ruleset_source:
-  type: bool
-  default: false
-  when: "{{ use_repo_template_policy }}"
-  help: "組織の保護済み Ruleset 用に、初回導入が未完了なら失敗する必須ワークフロー定義を生成"
