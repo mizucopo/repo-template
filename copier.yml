@@ -7,6 +7,8 @@ _exclude:
   - "CONTEXT.md"
   - "README.md"
   - "docs/repo-template-policy-trust.md"
+  - "docs/repo-template"
+  - "docs/repo-template/**"
   - "repo-template.code-workspace"
   - "template_tests"
   - "template_tests/**"
