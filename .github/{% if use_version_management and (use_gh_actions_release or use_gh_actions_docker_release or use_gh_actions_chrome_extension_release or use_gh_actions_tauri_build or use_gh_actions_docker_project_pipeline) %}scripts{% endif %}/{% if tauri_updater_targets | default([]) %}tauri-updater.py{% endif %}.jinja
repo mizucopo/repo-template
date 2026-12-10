@@ -263,15 +263,23 @@ class ReleaseUpdater:
         require(path.stat().st_size == asset["size"], f"Downloaded asset size differs: {name}")
         return path
 
+    def verify_local(self, directory, mac_zip=None):
+        expected = self.manifest(directory)
+        if self.mac_package:
+            mac_zip = mac_zip or directory / self.mac_zip
+            require(
+                same_mac_bundle(directory / self.mac_package, mac_zip),
+                "macOS ZIP and updater archive contain different application bundles",
+            )
+        return expected
+
     def verify_uploaded(self, release, directory, *, create_manifest=False):
         for name in self.packages.values():
             self.download(release, name, directory)
             self.download(release, name + ".sig", directory)
-        expected = self.manifest(directory)
         if self.mac_zip:
-            mac_zip = self.download(release, self.mac_zip, directory)
-            require(same_mac_bundle(directory / self.mac_package, mac_zip),
-                    "macOS ZIP and updater archive contain different application bundles")
+            self.download(release, self.mac_zip, directory)
+        expected = self.verify_local(directory)
         if create_manifest and not self.uploaded_asset(release, "latest.json"):
             path = directory / "latest.json"
             write_json(path, expected)
@@ -331,10 +339,7 @@ class ReleaseUpdater:
 
         # Verify the entire set before changing a draft. Once it has a manifest,
         # all its updater files must already exist and agree with the manifest.
-        expected = self.manifest(directory)
-        if self.mac_zip:
-            require(same_mac_bundle(directory / self.mac_package, mac_zip),
-                    "macOS ZIP and updater archive contain different application bundles")
+        expected = self.verify_local(directory, mac_zip if self.mac_zip else None)
         if self.uploaded_asset(release, "latest.json"):
             require(not pending, "Draft with a manifest is missing matching updater files")
             path = self.download(release, "latest.json", directory)
@@ -370,7 +375,7 @@ def read_release_api(path, *, missing=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("config", "stage", "draft", "verify-draft", "promote"))
+    parser.add_argument("action", choices=("config", "stage", "verify-local", "draft", "verify-draft", "promote"))
     parser.add_argument("input")
     args = parser.parse_args()
     require(
@@ -396,6 +401,9 @@ def main():
                 )
         return
     updater = ReleaseUpdater(load(Path(os.environ["RELEASE_PLAN_OUTPUT"])), prefix)
+    if args.action == "verify-local":
+        updater.verify_local(Path(args.input))
+        return
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         if args.action == "promote":

@@ -32,6 +32,15 @@ class ReleaseNotesTest(unittest.TestCase):
             "published_at": "2026-12-01T00:00:00Z", **overrides,
         }
 
+    def test_verified_upload_rejects_a_replaced_asset_of_the_same_name(self):
+        asset = {"name": "app.zip", "state": "uploaded", "size": 42,
+                 "digest": "sha256:" + "a" * 64}
+        files = {"app.zip": "a" * 64}
+        m.verify_release_uploads(self.git, self.gh, files, [asset])
+        asset["digest"] = "sha256:" + "b" * 64
+        with self.assertRaisesRegex(m.PreparationError, "differs from the verified artifact"):
+            m.verify_release_uploads(self.git, self.gh, files, [asset])
+
     def test_baseline_skips_reserved_draft_prerelease_and_unrelated_tags(self):
         self.commit("Old release")
         self.git.text("tag", "v1.0.0")

@@ -158,3 +158,84 @@ def complete_image_owners(git, gh, plan):
     )
     for image in plan["images"]:
         run("bash", helper, "remove", image["tag"], cwd=git.root)
+
+
+def staged_image_tag(run_id, attempt, index):
+    require(
+        str(run_id).isdigit() and str(attempt).isdigit(),
+        "Invalid release run or attempt",
+    )
+    return f"rt-candidate-{run_id}-{attempt}-{index}"
+
+
+def image_repository(image):
+    if image.get("registry") == "ecr":
+        return (
+            f"{image['account']}.dkr.ecr.{image['region']}.amazonaws.com/"
+            f"{image['repository']}"
+        )
+    return image["repository"]
+
+
+def publish_verified_images(git, gh, commit, run_id, images=None):
+    record = record_at(git, commit)
+    require(
+        record and record["Run"] == str(run_id), "Expected this run's release candidate"
+    )
+    plan = publication_at(git, commit)
+    require(plan["images"], "Expected a Docker publication")
+    existing_tag = finalized_tag(git, record)
+    if existing_tag and "Base" in record:
+        images = tag_verification(git, existing_tag)["images"]
+    elif existing_tag:
+        images = {
+            image["name"]: verify_published_image(image) for image in plan["images"]
+        }
+    require(
+        isinstance(images, dict)
+        and set(images) == {image["name"] for image in plan["images"]}
+        and all(
+            re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in images.values()
+        ),
+        "Expected one verified registry digest for each image",
+    )
+    for image in plan["images"]:
+        digest = images[image["name"]]
+        require(
+            image_digest({**image, "tag": digest}) == digest,
+            f"Verified image digest is unavailable: {image['name']}",
+        )
+    verification = {"images": images}
+    if directory := os.environ.get("RELEASE_VERIFIED_DIR"):
+        verification["files"] = verified_files(directory)
+    finalize(git, gh, commit, run_id, verification=verification)
+
+    owner = Path(__file__).with_name("manage-docker-image-owner.sh")
+    published = existing_tag and any(
+        r["tag_name"] == plan["release_tag"] and not r["draft"]
+        for r in gh.pages("/releases")
+    )
+    for image in plan["images"]:
+        tag, digest = image["tag"], images[image["name"]]
+        current = image_digest(image)
+        if current is None:
+            require(not published, f"Published versioned image is missing: {tag}")
+            run("bash", str(owner), "record", tag, cwd=git.root)
+            repository = image_repository(image)
+            run(
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "--prefer-index=false",
+                "--tag",
+                f"{repository}:{tag}",
+                f"{repository}@{digest}",
+                cwd=git.root,
+            )
+        else:
+            require(current == digest, f"Image digest collision: {tag}")
+            run("bash", str(owner), "verify", tag, cwd=git.root)
+        require(
+            verify_published_image(image) == digest, f"Published image differs: {tag}"
+        )

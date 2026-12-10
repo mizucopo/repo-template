@@ -72,21 +72,10 @@
       PYTHON: python
     steps:
 {{ artifact_directory() }}
-      - name: Checkout trusted main history
+      - name: Checkout numbering commit
         uses: {{ action('actions/checkout') }}
         with:
-          ref: main
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify and checkout numbering commit from main
-        run: |
-          export LC_ALL=C
-          test "$GITHUB_REF" = 'refs/heads/main'
-          if ! [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo '::error::Prepared release SHA must be 40 lowercase hexadecimal characters.'
-            exit 1
-          fi
-          git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
-          git checkout --detach "$RELEASE_SHA"
-          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
 {{ native_steps() }}{% endmacro %}

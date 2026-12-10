@@ -31,18 +31,20 @@ flowchart TD
     history --> eligible{"対象 PR と release:* ラベルがある？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
     eligible -->|はい| number["採番し、バージョンファイルと該当するロックファイルを同期"]
-    number --> tag["採番済みコミットに Git タグを作成"]
-    tag --> build["同じ Actions 実行で必要なビルド・検証"]
-    build -->|失敗| stop["Git タグは残り、公開は未完了"]
-    build -->|成功| release["GitHub Release を作成・公開"]
+    number --> build["同じ候補 SHA で必要なビルド・検証"]
+    build -->|失敗・中断| stop["正式 Git タグを発行せず停止"]
+    build -->|全件成功| confirm["main と版の競合を再確認"]
+    confirm -->|競合あり| stop
+    confirm -->|競合なし| tag["検証済み SHA に正式 Git タグを発行"]
+    tag --> release["検証済み成果物を添付して GitHub Release を公開"]
     release --> pages["Releases 一覧と個別の Release ページに掲載"]
 ```
 
 SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。未定義の `release:*` ラベル、複数の分類ラベル、PR 本文の分類理由の欠落はエラーになります。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布用 ZIP を検証します。
 
-たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。採番済みコミットに `1.2.4` タグを作り、検証が通ると GitHub Release ページに掲載します。
+たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。そのコミットを検証し、成功後に同じ SHA へ `1.2.4` タグを付けて GitHub Release に掲載します。
 
-既定方式では、標準の `GITHUB_TOKEN` で採番コミットと Git タグを同時に push し、採番結果を `main` に反映します。`main` の変更に PR が必須なら、標準 Python Release の `python_release_commit=tag` や Tauri 配布の `tauri_release_commit=tag` を選べます。この方式では、採番時に `main` を維持し、更新済みのマニフェストとロックファイルを Git タグが指すコミットに保存します。GitHub が必要な push を拒否すると、公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
+既定方式では、検証が成功してから標準の `GITHUB_TOKEN` で採番コミットと正式 Git タグを同時に push し、採番結果を `main` に反映します。`main` の変更に PR が必須なら、標準 Python Release の `python_release_commit=tag` や Tauri 配布の `tauri_release_commit=tag` を選べます。この方式では、採番時に `main` を維持し、更新済みのマニフェストとロックファイルを Git タグが指すコミットに保存します。GitHub が必要な push を拒否すると、公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
 
 ### 図2 Docker の単一イメージ公開
 
@@ -55,10 +57,13 @@ flowchart TD
     start --> eligible{"対象 PR があり、方式ごとの採番条件を満たす？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
     eligible -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
-    number --> tag["採番済みコミットに Git タグを作成"]
-    tag --> image["イメージをビルド・検証し、レジストリに固定タグで公開"]
-    image -->|失敗| stop["Git タグは残り、公開は未完了"]
-    image -->|成功| release["GitHub Release を公開し、イメージの取得方法を掲載"]
+    number --> build["同じ候補 SHA でイメージをビルド・検証"]
+    build -->|失敗・中断| stop["正式 Git タグと配布用イメージタグを発行せず停止"]
+    build -->|全件成功| confirm["main と版の競合を再確認"]
+    confirm -->|競合あり| stop
+    confirm -->|競合なし| tag["検証済み SHA に正式 Git タグを発行"]
+    tag --> image["検証済みダイジェストを配布用の固定タグで公開"]
+    image --> release["GitHub Release を公開し、イメージの取得方法を掲載"]
 ```
 
 Docker の起動・採番条件は、各プロジェクトのワークフローと `.github/release.json` の設定で決まります。
@@ -86,6 +91,13 @@ Docker の自動採番の upstream-revision で、上流タグが `3.9.6-python3
 ```sh
 docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 ```
+
+## 失敗した公開を再試行する
+
+- 正式タグ発行前に失敗した場合は、元の Actions run の失敗ジョブを再実行します。同じ候補 SHA と版を使います。確定前に `main` の更新や版の競合が見つかった場合は停止します。後続の main push で起動した run、または対象 workflow が許す場合は main の手動実行で、新しい候補を作成・検証します。
+- 正式タグ発行後にアップロードや公開が失敗した場合は、元の run の失敗ジョブを再実行します。同じタグ、SHA、検証済み成果物を使い、不足した公開工程を続けます。Git タグ、GitHub Release、Docker の `:latest` はそれぞれ別の工程です。
+
+操作は [GitHub Actions の再実行手順](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) と [生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
 
 ## Rust・Tauri の配布対象
 

@@ -8,8 +8,6 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from unittest import mock
-from urllib import request
-from urllib import error
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE = {
@@ -83,6 +81,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertNotIn("  resolve:\n", release)
         self.assertIn("promote_latest: ${{ steps.publish.outputs.promote_latest }}", release)
         self.assertIn("needs.release.outputs.promote_latest == 'true'", release)
+        self.assertLess(release.index("release.py release-tag-state"), release.index("Validate project images"))
+        self.assertIn("if: steps.tag-state.outputs.tag_exists != 'true'", release)
 
     def test_incompatible_pipeline_answers_are_rejected(self) -> None:
         incompatible = [
@@ -183,114 +183,56 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertNotIn("DOCKERHUB_TOKEN", hook_env)
         self.assertIn("DOCKER_RELEASE_PLAN", hook_env)
 
-    def test_numbered_runtime_releases_do_not_require_plain_version_or_path_changes(self) -> None:
-        for paths in (["pyproject.toml"], ["Cargo.toml"], ["package.json", "src/manifest.json"]):
-            with self.subTest(paths=paths), mock.patch.object(self.pipeline, "repository", return_value="owner/image"):
-                plan = self.pipeline.validate_plan({**deepcopy(MULTI), "release_paths": paths})
-                with (
-                    mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push", "RELEASE_SHA": "a" * 40}),
-                    mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                    mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
-                    mock.patch.object(self.pipeline, "image_exists", return_value=True),
-                    mock.patch.object(self.pipeline, "command") as command,
-                    mock.patch.object(self.pipeline, "output"),
-                ):
-                    self.pipeline.release(plan, is_prerelease=False)
-                command.assert_any_call("bash", str(self.pipeline.OWNER), "verify", "3.4.5-base-r2")
-
     def test_partial_release_resumes_in_dependency_order(self) -> None:
         plan = {**deepcopy(MULTI), "image_repository": "mizucopo/prefect-worker"}
-        env = {"GITHUB_REF": "refs/heads/main",
-               "GITHUB_EVENT_NAME": "workflow_dispatch",
-               "RELEASE_SHA": "a" * 40,
-               "GIT_USER_NAME": "release",
-               "GIT_USER_EMAIL": "release@example.com"}
+        publication = {
+            "images": [
+                {**image, "registry": "dockerhub", "repository": plan["image_repository"]}
+                for image in plan["images"]
+            ],
+            "is_prerelease": False,
+        }
+        env = {"GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
+               "GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "3"}
+        controller = self.pipeline.release_controller()
+        digest = "sha256:" + "a" * 64
         with (
             mock.patch.dict(os.environ, env),
-            mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release", return_value=None),
-            mock.patch.object(self.pipeline, "image_exists", side_effect=[True, False, True]),
+            mock.patch.object(controller, "GitHub"),
+            mock.patch.object(controller, "record_at", return_value={"Run": "12"}),
+            mock.patch.object(controller, "finalized_tag", side_effect=[None, "tag-oid"]),
+            mock.patch.object(controller, "verify_published_image", return_value=digest) as verify,
+            mock.patch.object(controller, "publish_verified_images") as publish,
+            mock.patch.object(self.pipeline, "github_release", return_value={"id": 42}),
             mock.patch.object(self.pipeline, "docker_login") as login,
-            mock.patch.object(self.pipeline, "command") as command,
-            mock.patch.object(self.pipeline, "hook", return_value="notes") as hook,
-            mock.patch.object(self.pipeline, "output") as output,
+            mock.patch.object(self.pipeline, "hook") as hook,
+            mock.patch.object(self.pipeline, "output"),
         ):
-            self.pipeline.release(plan, is_prerelease=False)
-        login.assert_called_once()
-        hook.assert_any_call(
-            "publish", plan, "process", "mizucopo/prefect-worker:3.4.5-process-r2"
-        )
-        self.assertEqual(sum(call.args[0] == "publish"
-                             for call in hook.call_args_list), 1)
-        verify = command.call_args_list.index(
-            mock.call("bash", str(self.pipeline.OWNER), "verify", "3.4.5-base-r2")
-        )
-        record = command.call_args_list.index(
-            mock.call("bash", str(self.pipeline.OWNER), "record", "3.4.5-process-r2")
-        )
-        self.assertLess(verify, record)
-        self.assertFalse(any(call.args[:2] == ("git", "tag") for call in command.call_args_list))
-        output.assert_called_with("promote_latest", "false")
+            for _ in range(2):
+                self.pipeline.release(plan, controller, {"publication": publication})
+        self.assertEqual(login.call_count, 2)
+        self.assertEqual([call.args[-1] for call in hook.call_args_list], [
+            "mizucopo/prefect-worker:rt-candidate-12-3-0",
+            "mizucopo/prefect-worker:rt-candidate-12-3-1",
+        ])
+        self.assertTrue(all(call.args[1]["latest_image"] is None for call in hook.call_args_list))
+        self.assertEqual([call.args[0]["tag"] for call in verify.call_args_list], [
+            "rt-candidate-12-3-0", "rt-candidate-12-3-1",
+        ])
+        self.assertEqual(publish.call_args_list[0].args[-1], {"base": digest, "process": digest})
+        self.assertIsNone(publish.call_args_list[1].args[-1])
 
-    def test_long_builds_use_fresh_tokens_for_each_post_push_check(self) -> None:
-        controller = self.pipeline.release_controller()
-        for source in (SINGLE, MULTI):
-            for existing in range(len(source["images"]) + 1):
-                with self.subTest(images=len(source["images"]), existing=existing):
-                    plan = {**deepcopy(source), "image_repository": "mizucopo/example"}
-                    state = {
-                        "published": {image["tag"] for image in plan["images"][:existing]},
-                        "now": 0, "token_times": [],
-                    }
-
-                    def registry_json(url, *_args, _state=state, **_kwargs):
-                        if url == "https://hub.docker.com/v2/auth/token":
-                            return {"access_token": f"hub-{_state['now']}"}
-                        if url == "https://hub.docker.com/v2/repositories/mizucopo/example/":
-                            return {"name": "example"}
-                        if url.startswith("https://auth.docker.io/token?"):
-                            _state["token_times"].append(_state["now"])
-                            return {"token": str(_state["now"])}
-                        raise AssertionError(f"Unexpected registry request: {url}")
-
-                    def head_digest(url, headers, _state=state):
-                        token_time = int(headers["Authorization"].removeprefix("Bearer "))
-                        if _state["now"] - token_time >= 600:
-                            raise controller.PreparationError("Docker registry HTTP 401")
-                        return "sha256:" + "a" * 64 if url.rsplit("/", 1)[-1] in _state["published"] else None
-
-                    def hook(operation, _plan, *args, _state=state, **_kwargs):
-                        if operation == "publish":
-                            _state["now"] += 601
-                            _state["published"].add(args[1].split(":")[-1])
-                        return "notes"
-
-                    complete = existing == len(plan["images"])
-                    with (
-                        mock.patch.dict(os.environ, {
-                            "GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
-                            "DOCKERHUB_USERNAME": "publisher", "DOCKERHUB_TOKEN": "secret",
-                        }, clear=True),
-                        mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                        mock.patch.object(self.pipeline, "github_release",
-                                          return_value={"id": 42, "draft": False} if complete else None),
-                        mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                        mock.patch.object(controller, "registry_json", side_effect=registry_json),
-                        mock.patch.object(controller, "registry_head_digest", side_effect=head_digest),
-                        mock.patch.object(self.pipeline, "docker_login") as login,
-                        mock.patch.object(self.pipeline, "command") as command,
-                        mock.patch.object(self.pipeline, "hook", side_effect=hook) as project_hook,
-                        mock.patch.object(self.pipeline, "output"),
-                    ):
-                        self.pipeline.release(plan, is_prerelease=False)
-                    missing = len(plan["images"]) - existing
-                    self.assertEqual(state["token_times"], [0] * len(plan["images"])
-                                     + [601 * (index + 1) for index in range(missing)])
-                    self.assertEqual(login.call_count, int(missing > 0))
-                    self.assertEqual(sum(call.args[0] == "publish"
-                                         for call in project_hook.call_args_list), missing)
-                    self.assertEqual(sum(call.args == ("python3", "-I", ".github/scripts/release.py", "create")
-                                         for call in command.call_args_list), int(not complete))
+    def run_finalized_release(self, plan, prerelease, controller=None):
+        controller = controller or self.pipeline.release_controller()
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "12"}),
+            mock.patch.object(controller, "GitHub"),
+            mock.patch.object(controller, "record_at", return_value={"Run": "12"}),
+            mock.patch.object(controller, "finalized_tag", return_value="tag-oid"),
+            mock.patch.object(controller, "publish_verified_images"),
+            mock.patch.object(self.pipeline, "docker_login"),
+        ):
+            self.pipeline.release(plan, controller, {"publication": {"is_prerelease": prerelease}})
 
     def test_n8n_quality_example_runs_without_legacy_scripts_or_tests(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -331,42 +273,40 @@ class DockerProjectPipelineTest(unittest.TestCase):
         for tag, prerelease in [("1.2.3", False), ("v1.2.3", False),
                                 ("1.2.3-r1", False), ("1.2.3-rc.1", True),
                                 ("1.2.3+build-x", False), ("1.2.3-rc.1+build-x", True)]:
-            for tag_commit in (commit,):
-                with self.subTest(tag=tag, tag_exists=tag_commit is not None):
-                    plan = {
-                        **deepcopy(SINGLE),
-                        "release_tag": tag,
-                        "release_title": "Legacy custom title",
-                        "images": [{"name": "extended", "tag": tag.replace("+", "_")}],
-                        "image_repository": "mizucopo/example",
-                    }
-                    with (
-                        mock.patch.dict(os.environ, {
-                            "GITHUB_REF": "refs/heads/main",
-                            "GITHUB_EVENT_NAME": "workflow_dispatch",
-                            "RELEASE_SHA": commit,
-                            "GIT_USER_NAME": "release",
-                            "GIT_USER_EMAIL": "release@example.com",
-                        }),
-                        mock.patch.object(self.pipeline, "local_tag_commit",
-                                          return_value=tag_commit),
-                        mock.patch.object(self.pipeline, "github_release",
-                                          return_value=None),
-                        mock.patch.object(self.pipeline, "image_exists", return_value=True),
-                        mock.patch.object(self.pipeline, "command") as command,
-                        mock.patch.object(self.pipeline, "hook", return_value="notes"),
-                        mock.patch.object(self.pipeline, "output") as output,
-                    ):
-                        self.pipeline.release(plan, is_prerelease=prerelease)
-                    releases = [call.args for call in command.call_args_list
-                                if call.args == ("python3", "-I", ".github/scripts/release.py", "create")]
-                    self.assertEqual(len(releases), 1)
-                    self.assertEqual(releases[0], ("python3", "-I", ".github/scripts/release.py", "create"))
-                    creation = next(call for call in command.call_args_list if call.args == releases[0])
-                    self.assertIn("RELEASE_NOTES_PATH", creation.kwargs["env"])
-                    output.assert_called_with("promote_latest", str(not prerelease).lower())
-                    with mock.patch.object(self.pipeline, "repository", return_value="mizucopo/example"):
-                        self.pipeline.validate_plan({key: plan[key] for key in SINGLE})
+            with self.subTest(tag=tag):
+                plan = {
+                    **deepcopy(SINGLE),
+                    "release_tag": tag,
+                    "release_title": "Legacy custom title",
+                    "images": [{"name": "extended", "tag": tag.replace("+", "_")}],
+                    "image_repository": "mizucopo/example",
+                }
+                with (
+                    mock.patch.dict(os.environ, {
+                        "GITHUB_REF": "refs/heads/main",
+                        "GITHUB_EVENT_NAME": "workflow_dispatch",
+                        "RELEASE_SHA": commit,
+                        "GIT_USER_NAME": "release",
+                        "GIT_USER_EMAIL": "release@example.com",
+                    }),
+
+                    mock.patch.object(self.pipeline, "github_release",
+                                      return_value=None),
+
+                    mock.patch.object(self.pipeline, "command") as command,
+                    mock.patch.object(self.pipeline, "hook", return_value="notes"),
+                    mock.patch.object(self.pipeline, "output") as output,
+                ):
+                    self.run_finalized_release(plan, prerelease)
+                releases = [call.args for call in command.call_args_list
+                            if call.args == ("python3", "-I", ".github/scripts/release.py", "create")]
+                self.assertEqual(len(releases), 1)
+                self.assertEqual(releases[0], ("python3", "-I", ".github/scripts/release.py", "create"))
+                creation = next(call for call in command.call_args_list if call.args == releases[0])
+                self.assertIn("RELEASE_NOTES_PATH", creation.kwargs["env"])
+                output.assert_called_with("promote_latest", str(not prerelease).lower())
+                with mock.patch.object(self.pipeline, "repository", return_value="mizucopo/example"):
+                    self.pipeline.validate_plan({key: plan[key] for key in SINGLE})
 
     def test_complete_release_is_not_rebuilt(self) -> None:
         plan = {**deepcopy(SINGLE), "image_repository": "mizucopo/n8n-extended"}
@@ -376,18 +316,16 @@ class DockerProjectPipelineTest(unittest.TestCase):
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "RELEASE_SHA": "a" * 40,
             }),
-            mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
+
             mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
-            mock.patch.object(self.pipeline, "image_exists", return_value=True),
-            mock.patch.object(self.pipeline, "docker_login") as login,
+
             mock.patch.object(self.pipeline, "command") as command,
             mock.patch.object(self.pipeline, "hook") as hook,
             mock.patch.object(self.pipeline, "output") as output,
         ):
-            self.pipeline.release(plan, is_prerelease=False)
+            self.run_finalized_release(plan, False)
             output.assert_called_with("promote_latest", "true")
-            self.pipeline.release(plan, is_prerelease=True)
-        login.assert_not_called()
+            self.run_finalized_release(plan, True)
         hook.assert_not_called()
         self.assertFalse(any(call.args[:2] == ("git", "tag")
                              for call in command.call_args_list))
@@ -412,7 +350,6 @@ class DockerProjectPipelineTest(unittest.TestCase):
                                        for image in plan["images"]],
                         }
                         release = {}
-                        published = {plan["images"][0]["tag"]} if len(plan["images"]) > 1 else set()
                         visible = False
                         failing = True
                         creations = 0
@@ -439,11 +376,6 @@ class DockerProjectPipelineTest(unittest.TestCase):
                                 with mock.patch.dict(os.environ, kwargs["env"]):
                                     controller.output("release_id", controller.create_release(gh, publication))
 
-                        def hook(operation, _plan, *args, **kwargs):
-                            if operation == "publish":
-                                published.add(args[1].split(":")[-1])
-                            return "Project notes"
-
                         def digest(image):
                             if failing and failure == "registry-error":
                                 raise controller.PreparationError("Registry lookup failed")
@@ -460,17 +392,15 @@ class DockerProjectPipelineTest(unittest.TestCase):
                                 "GITHUB_OUTPUT": str(output_path), "RELEASE_DRAFT": "false",
                                 "RELEASE_ID": "", "BUILD_RUST_BINARY": "",
                             }),
-                            mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
+
                             mock.patch.object(self.pipeline, "github_read",
                                               side_effect=lambda _path: dict(release) if release else None),
-                            mock.patch.object(self.pipeline, "image_exists",
-                                              side_effect=lambda _plan, tag, **_kwargs: tag in published),
                             mock.patch.object(self.pipeline, "docker_login"),
                             mock.patch.object(self.pipeline, "command", side_effect=command),
-                            mock.patch.object(self.pipeline, "hook", side_effect=hook) as project_hook,
+                            mock.patch.object(self.pipeline, "hook", return_value="Project notes") as project_hook,
                             mock.patch.object(controller, "image_digest", side_effect=digest),
                         ):
-                            self.pipeline.release(plan, is_prerelease=prerelease)
+                            self.run_finalized_release(plan, prerelease, controller)
                             values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
                             self.assertEqual(values["release_id"], "42")
                             self.assertTrue(release["draft"])
@@ -485,7 +415,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                             # The tag endpoint can see the draft before the listing does.
                             failing = False
                             output_path.unlink()
-                            self.pipeline.release(plan, is_prerelease=prerelease)
+                            self.run_finalized_release(plan, prerelease, controller)
                             resumed = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
                             self.assertEqual(resumed["release_id"], values["release_id"])
                             self.assertEqual(creations, 1)
@@ -494,7 +424,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
                                 visible = True
                                 before = dict(release)
                                 gh.repo.reset_mock()
-                                self.pipeline.release(plan, is_prerelease=prerelease)
+                                self.run_finalized_release(plan, prerelease, controller)
                                 controller.distribution(controller.Git(self.destination), gh, publication)
                             self.assertEqual(release, before)
                             self.assertFalse(any(c.kwargs.get("method") for c in gh.repo.call_args_list))
@@ -505,166 +435,50 @@ class DockerProjectPipelineTest(unittest.TestCase):
                         self.assertIn("docker pull", release["body"])
                         self.assertTrue(release["body"].startswith("## What's Changed"))
                         self.assertEqual(release["body"].count("Project notes"), 1)
-                        self.assertEqual(sum(c.args[0] == "publish" for c in project_hook.call_args_list), 1)
+                        project_hook.assert_called_once_with("notes", plan, capture=True)
                         self.assertEqual(values["promote_latest"], str(not prerelease and source["latest_image"] is not None).lower())
 
-    def test_registry_image_is_retained_when_hub_tag_metadata_is_stale(self) -> None:
-        plan = {**deepcopy(SINGLE), "image_repository": "mizucopo/example"}
-        digest = "sha256:" + "a" * 64
-        requests = []
-
-        def remote(req, **_kwargs):
-            url = req.full_url
-            requests.append((req.get_method(), url))
-            if "/tags/" in url:
-                raise error.HTTPError(url, 404, "Not Found", {}, None)
-            if url == "https://hub.docker.com/v2/auth/token":
-                body = {"access_token": "hub-token"}
-            elif url == "https://hub.docker.com/v2/repositories/mizucopo/example/":
-                body = {"name": "example"}
-            elif url.startswith("https://auth.docker.io/token?"):
-                body = {"token": "registry-token"}
-            elif url == "https://registry-1.docker.io/v2/mizucopo/example/manifests/1.2.3-r1":
-                body = {}
-            else:
-                raise AssertionError(f"Unexpected request: {url}")
-            response = mock.MagicMock(status=200)
-            response.headers = {"Docker-Content-Digest": digest}
-            response.read.return_value = json.dumps(body).encode()
-            response.__enter__.return_value = response
-            return response
-
-        with (
-            mock.patch.dict(os.environ, {
-                "GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
-                "DOCKERHUB_USERNAME": "publisher", "DOCKERHUB_TOKEN": "secret",
-            }, clear=True),
-            mock.patch.object(request, "urlopen", side_effect=remote),
-            mock.patch.object(request, "build_opener") as opener,
-            mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release", return_value=None),
-            mock.patch.object(self.pipeline, "docker_login") as login,
-            mock.patch.object(self.pipeline, "command") as command,
-            mock.patch.object(self.pipeline, "hook", return_value="notes") as hook,
-            mock.patch.object(self.pipeline, "output"),
-        ):
-            opener.return_value.open.side_effect = remote
-            self.assertTrue(self.pipeline.image_exists(plan, "1.2.3-r1"))
-            self.pipeline.release(plan, is_prerelease=False)
-        login.assert_not_called()
-        self.assertFalse(any(call.args[0] == "publish" for call in hook.call_args_list))
-        command.assert_any_call("bash", str(self.pipeline.OWNER), "verify", "1.2.3-r1")
-        self.assertTrue(any(method == "HEAD" and "/manifests/" in url
-                            for method, url in requests))
-        self.assertFalse(any("/tags/" in url for _method, url in requests))
-
     def test_shared_verification_retries_only_after_publish(self) -> None:
-        plan = {**deepcopy(SINGLE), "image_repository": "mizucopo/example"}
         controller = self.pipeline.release_controller()
+        plan = {**deepcopy(SINGLE), "image_repository": "mizucopo/example"}
+        image = {**plan["images"][0], "repository": plan["image_repository"], "registry": "dockerhub"}
+        staged = {**image, "tag": "rt-candidate-12-1-0"}
         digest = "sha256:" + "a" * 64
-        image = {
-            "name": "1.2.3-r1", "registry": "dockerhub",
-            "repository": "mizucopo/example", "tag": "1.2.3-r1",
-        }
-        for visible in (True, False):
-            with self.subTest(visible=visible):
-                responses = [None, None, digest] if visible else [None] * 7
-                with (
-                    mock.patch.dict(os.environ, {
-                        "GITHUB_REF": "refs/heads/main", "RELEASE_SHA": "a" * 40,
-                    }),
-                    mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-                    mock.patch.object(self.pipeline, "github_release", return_value=None),
-                    mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                    mock.patch.object(controller, "image_digest", side_effect=responses) as lookup,
-                    mock.patch.object(controller.time, "sleep") as sleep,
-                    mock.patch.object(self.pipeline, "docker_login"),
-                    mock.patch.object(self.pipeline, "command") as command,
-                    mock.patch.object(self.pipeline, "hook", return_value="notes") as hook,
-                    mock.patch.object(self.pipeline, "output") as output,
-                ):
-                    if visible:
-                        self.pipeline.release(plan, is_prerelease=False)
-                    else:
-                        with self.assertRaisesRegex(self.pipeline.PipelineError, "after 6 attempts"):
-                            self.pipeline.release(plan, is_prerelease=False)
-                self.assertEqual(lookup.call_args_list, [mock.call(image)] * len(responses))
-                self.assertEqual(sleep.call_args_list, [mock.call(5)] * (1 if visible else 5))
-                self.assertEqual(sum(call.args[0] == "publish" for call in hook.call_args_list), 1)
-                if visible:
-                    output.assert_called_with("promote_latest", "true")
+        for responses in ([None, None, digest], [None] * 6):
+            with (
+                self.subTest(responses=responses),
+                mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1"}),
+                mock.patch.object(controller, "image_digest", side_effect=responses) as lookup,
+                mock.patch.object(controller.time, "sleep") as sleep,
+                mock.patch.object(self.pipeline, "docker_login"),
+                mock.patch.object(self.pipeline, "hook") as hook,
+            ):
+                if digest in responses:
+                    result = self.pipeline.stage_images(plan, controller, {"images": [image]})
+                    self.assertEqual(result, {"extended": digest})
                 else:
-                    output.assert_not_called()
-                    self.assertFalse(any(call.args[:3] == ("python3", "-I", ".github/scripts/release.py")
-                                         for call in command.call_args_list))
+                    with self.assertRaisesRegex(controller.PreparationError, "after 6 attempts"):
+                        self.pipeline.stage_images(plan, controller, {"images": [image]})
+            self.assertEqual(lookup.call_args_list, [mock.call(staged)] * len(responses))
+            self.assertEqual(sleep.call_args_list, [mock.call(5)] * (len(responses) - 1))
+            self.assertEqual(hook.call_args.args[-1], "mizucopo/example:rt-candidate-12-1-0")
 
     def test_missing_image_and_invalid_digest_fail_closed(self) -> None:
-        plan = {**deepcopy(MULTI), "image_repository": "mizucopo/prefect-worker"}
-        with (
-            mock.patch.dict(os.environ, {
-                "GITHUB_REF": "refs/heads/main",
-                "GITHUB_EVENT_NAME": "workflow_dispatch",
-                "RELEASE_SHA": "a" * 40,
-            }),
-            mock.patch.object(self.pipeline, "local_tag_commit", return_value="a" * 40),
-            mock.patch.object(self.pipeline, "github_release", return_value={"id": 42, "draft": False}),
-            mock.patch.object(self.pipeline, "image_exists", side_effect=[True, False]),
-        ):
-            with self.assertRaisesRegex(self.pipeline.PipelineError, "missing images"):
-                self.pipeline.release(plan, is_prerelease=False)
         controller = self.pipeline.release_controller()
-        for verify in (False, True):
-            with (
-                self.subTest(verify=verify),
-                mock.patch.dict(os.environ, {}, clear=True),
-                mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                mock.patch.object(controller, "registry_json", side_effect=[{}, {"token": "token"}]),
-                mock.patch.object(controller, "registry_head_digest", return_value="invalid"),
-                mock.patch.object(controller.time, "sleep") as sleep,
-            ):
-                with self.assertRaisesRegex(self.pipeline.PipelineError, "no verifiable digest"):
-                    self.pipeline.image_exists(plan, "3.4.5-base-r2", verify=verify)
-                sleep.assert_not_called()
+        self.assert_invalid_registry_digest(controller, controller.image_digest)
+        self.assert_invalid_registry_digest(controller, controller.verify_published_image)
 
-    def test_registry_errors_stop_preflight_and_post_publish_checks(self) -> None:
-        plan = {**deepcopy(SINGLE), "image_repository": "mizucopo/example"}
-        controller = self.pipeline.release_controller()
-        for verify in (False, True):
-            for status in (401, 403, 429, 500):
-                with (
-                    self.subTest(verify=verify, status=status),
-                    mock.patch.dict(os.environ, {}, clear=True),
-                    mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                    mock.patch.object(controller, "registry_json", side_effect=[{}, {"token": "token"}]),
-                    mock.patch.object(controller, "registry_open", side_effect=error.HTTPError(
-                        "https://registry-1.docker.io", status, "Failure", {}, None)),
-                    mock.patch.object(controller.time, "sleep") as sleep,
-                ):
-                    with self.assertRaisesRegex(self.pipeline.PipelineError, f"HTTP {status}"):
-                        self.pipeline.image_exists(plan, "1.2.3-r1", verify=verify)
-                    sleep.assert_not_called()
-            for failure in (error.HTTPError("https://hub.docker.com", 404, "Not Found", {}, None),
-                            error.URLError("offline")):
-                with (
-                    self.subTest(verify=verify, failure=failure),
-                    mock.patch.dict(os.environ, {}, clear=True),
-                    mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                    mock.patch.object(controller, "registry_open", side_effect=failure),
-                    mock.patch.object(controller.time, "sleep") as sleep,
-                ):
-                    with self.assertRaisesRegex(self.pipeline.PipelineError, "Registry lookup failed"):
-                        self.pipeline.image_exists(plan, "1.2.3-r1", verify=verify)
-                    sleep.assert_not_called()
-            with (
-                self.subTest(verify=verify, failure="invalid token"),
-                mock.patch.dict(os.environ, {}, clear=True),
-                mock.patch.object(self.pipeline, "release_controller", return_value=controller),
-                mock.patch.object(controller, "registry_json", side_effect=[{}, {}]),
-                mock.patch.object(controller.time, "sleep") as sleep,
-            ):
-                with self.assertRaisesRegex(self.pipeline.PipelineError, "did not return an access token"):
-                    self.pipeline.image_exists(plan, "1.2.3-r1", verify=verify)
-                sleep.assert_not_called()
+    def assert_invalid_registry_digest(self, controller, verify):
+        image = {**SINGLE["images"][0], "repository": "mizucopo/example"}
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(controller, "registry_json", side_effect=[{}, {"token": "token"}]),
+            mock.patch.object(controller, "registry_head_digest", return_value="invalid"),
+            mock.patch.object(controller.time, "sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(controller.PreparationError, "no verifiable digest"):
+                verify(image)
+            sleep.assert_not_called()
 
     def test_quality_gate_runs_project_hook(self) -> None:
         hook = self.destination / ".github/scripts/docker-image-project.sh"

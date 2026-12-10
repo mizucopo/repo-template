@@ -206,6 +206,14 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         path.write_bytes(self.contents[name])
         return path
 
+    def test_local_signatures_and_mac_bundle_are_checked_before_tagging(self):
+        manifest = self.updater.verify_local(self.build)
+        self.assertEqual(manifest["version"], VERSION)
+        (self.build / self.windows).write_bytes(b"changed after signing")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.updater.verify_local(self.build)
+        self.assertEqual(self.uploaded, [])
+
     def test_verified_draft_resumes_without_replacing_complete_assets(self):
         names = list(self.updater.packages.values())
         for name in names[0], names[0] + ".sig", names[1]:

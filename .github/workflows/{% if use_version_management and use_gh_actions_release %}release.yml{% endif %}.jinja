@@ -40,22 +40,6 @@ jobs:
 {% filter trim('\n') -%}
 {% include '_release_checkout.yml.jinja' %}
 {% endfilter %}
-{% if verified %}
-{{ packaging_python() }}
-      - name: Install Rust toolchain
-        run: rustup show
-{{ quality_steps('Validate Rust release', 30, linux_ffmpeg=true) }}
-{{ artifact_download() }}
-      - name: Verify complete asset set and provenance
-        run: python -I .github/scripts/rust-verified-distribution.py verify
-{% else %}{% filter trim('\n') -%}
-{% include '_release_validate.yml.jinja' %}
-{% endfilter %}
-{% endif %}      - name: Classify release version
-        id: metadata
-        run: |
-          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
-          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
       - name: Inspect release state
         id: release-state
         env:
@@ -66,6 +50,27 @@ jobs:
 {% filter trim | indent(width=10, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
+{% if verified %}
+{{ packaging_python() }}
+      - name: Install Rust toolchain
+        run: rustup show
+{{ quality_steps('Validate Rust release', 30, linux_ffmpeg=true, condition="steps.release-state.outputs.tag_exists != 'true'") }}
+{{ artifact_download() }}
+      - name: Verify complete asset set and provenance
+        run: python -I .github/scripts/rust-verified-distribution.py verify
+{% else %}{% filter trim('\n') -%}
+{% include '_release_validate.yml.jinja' %}
+{% endfilter %}
+{% if use_rust %}{% include '_release_rust_artifacts.yml.jinja' %}{% endif %}{% endif %}      - name: Finalize verified Git tag
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+{% if use_rust %}          RELEASE_VERIFIED_DIR: {{ '${{ runner.temp }}/rust-release' }}
+{% endif %}        run: python3 -I .github/scripts/release.py finalize
+      - name: Classify release version
+        id: metadata
+        run: |
+          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
+          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
       - name: Create GitHub Release
         id: create-release
         if: steps.release-state.outputs.release_exists != 'true'

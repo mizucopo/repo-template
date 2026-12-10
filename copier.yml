@@ -28,6 +28,7 @@ _exclude:
   - "_release_validate.yml"
   - "_release_distribution.yml"
   - "_release_latest.yml"
+  - "_release_rust_artifacts.yml"
   - "_release_rust_builds.yml"
   - "_release_registry.py"
   - "_release_publish.py"

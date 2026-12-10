@@ -141,14 +141,25 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                 ))
             plan = script.resolve_plan()
             build = script.read_build_spec(plan)
-            with mock.patch.object(script, "local_tag_commit", return_value="fixture-sha"), \
-                    mock.patch.object(script, "github_release", return_value=None), \
-                    mock.patch.object(script, "image_exists", side_effect=[False, True]), \
-                    mock.patch.object(script, "docker_login"), \
-                    mock.patch.object(script, "output") as output, \
-                    mock.patch.object(script, "command") as commands, \
-                    mock.patch.dict(os.environ, {"RELEASE_SHA": "fixture-sha",
-                                                 "GITHUB_REF": "refs/heads/main"}):
+            controller = script.release_controller()
+            directory = self.repo / ".github" / "release.json"
+            publication = controller.publication(
+                json.loads(directory.read_text()), "2.3.4", "r0",
+            )
+            digest = "sha256:" + "a" * 64
+            with (
+                mock.patch.object(controller, "GitHub"),
+                mock.patch.object(controller, "record_at", return_value={"Run": "42"}),
+                mock.patch.object(controller, "finalized_tag", return_value=None),
+                mock.patch.object(controller, "verify_published_image", return_value=digest),
+                mock.patch.object(controller, "publish_verified_images") as publish,
+                mock.patch.object(script, "github_release", return_value=None),
+                mock.patch.object(script, "docker_login"),
+                mock.patch.object(script, "output") as output,
+                mock.patch.object(script, "command") as commands,
+                mock.patch.dict(os.environ, {"RELEASE_SHA": "fixture-sha", "GITHUB_RUN_ID": "42",
+                                             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/heads/main"}),
+            ):
                 draft_notes = []
 
                 def capture_notes(*argv, env=None):
@@ -156,11 +167,14 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                         draft_notes.append(Path(env["RELEASE_NOTES_PATH"]).read_text())
 
                 commands.side_effect = capture_notes
-                script.release(plan, is_prerelease=False, spec=build, version="2.3.4")
+                script.release(plan, controller, {"publication": publication}, build)
             calls = [c.args for c in commands.call_args_list]
-            self.assertEqual(calls[0][-2:], ("record", "2.3.4"))
-            self.assertEqual(calls[2], ("docker", "push", "fixture/example-image:2.3.4"))
-            self.assertEqual(calls[3], ("python3", "-I", ".github/scripts/release.py", "create"))
+            self.assertEqual(calls[0], (
+                "docker", "tag", "repo-template-extended:pr", "fixture/example-image:rt-candidate-42-1-0",
+            ))
+            self.assertEqual(calls[1], ("docker", "push", "fixture/example-image:rt-candidate-42-1-0"))
+            self.assertEqual(calls[2], ("python3", "-I", ".github/scripts/release.py", "create"))
+            self.assertEqual(publish.call_args.args[-1], {"extended": digest})
             self.assertEqual(draft_notes, [""])
             output.assert_called_once_with("promote_latest", "true")
 
@@ -244,7 +258,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         )
         release = self.yaml("docker-release.yml")
         steps = {step.get("name"): step for step in release["jobs"]["release"]["steps"]}
-        native_build = steps["Build and validate native image"]
+        native_build = steps["Smoke test candidate image"]
         self.assertIn("docker run --rm --network none release-check example-image --version",
                       native_build["run"])
         self.assertIn("bash \"./$DOCKER_RELEASE_SMOKE_SCRIPT\" release-check", native_build["run"])

@@ -372,6 +372,19 @@ def rust_asset_checksum(git, gh, asset):
     return f"{digest.removeprefix('sha256:')}  {asset['name']}\n".encode()
 
 
+def verify_release_uploads(git, gh, files, assets):
+    require(files, "No verified files were recorded")
+    for path, digest in files.items():
+        name = Path(path).name
+        asset = completed_rust_asset(assets, name)
+        require(asset, f"Verified release asset is missing: {name}")
+        expected = f"{digest}  {name}\n".encode()
+        require(
+            rust_asset_checksum(git, gh, asset) == expected,
+            f"Uploaded asset differs from the verified artifact: {name}",
+        )
+
+
 def upload_rust_asset(git, gh, release, assets, path):
     complete = completed_rust_asset(assets, path.name)
     if complete:
@@ -412,7 +425,7 @@ def upload_rust_asset(git, gh, release, assets, path):
     return uploaded
 
 
-def rust_asset(git, gh, release, plan, assets):
+def rust_asset(git, gh, release, plan, assets, *, verified=False):
     archives = rust_deliverables(
         git, plan, git.text("rev-parse", "HEAD"), os.environ["RUST_RELEASE_DIR"]
     )
@@ -427,6 +440,11 @@ def rust_asset(git, gh, release, plan, assets):
     for archive in archives:
         uploaded = upload_rust_asset(git, gh, release, assets, archive)
         expected = rust_asset_checksum(git, gh, uploaded)
+        if verified:
+            require(
+                expected == archive.with_name(archive.name + ".sha256").read_bytes(),
+                f"Uploaded asset differs from the verified artifact: {archive.name}",
+            )
         with tempfile.TemporaryDirectory() as directory:
             checksum = Path(directory) / (archive.name + ".sha256")
             checksum.write_bytes(expected)
@@ -437,7 +455,7 @@ def rust_asset(git, gh, release, plan, assets):
         )
 
 
-def distribution(git, gh, plan):
+def distribution(git, gh, plan, *, verification=None):
     tag = plan["release_tag"]
     matches = [r for r in gh.pages("/releases") if r["tag_name"] == tag]
     retained_id = os.environ.get("RELEASE_ID")
@@ -461,12 +479,18 @@ def distribution(git, gh, plan):
     )
     if os.environ.get("BUILD_RUST_BINARY") == "true":
         assets = gh.pages(f"/releases/{release['id']}/assets")
-        rust_asset(git, gh, release, plan, assets)
+        rust_asset(git, gh, release, plan, assets, verified=verification is not None)
     for image in plan["images"]:
+        digest = image_digest(image)
         require(
-            image_digest(image) is not None,
+            digest is not None,
             f"Published image is missing: {image['name']}",
         )
+        if verification is not None:
+            require(
+                digest == verification["images"][image["name"]],
+                f"Published image differs from the verified digest: {image['name']}",
+            )
     release = gh.repo(f"/releases/{release['id']}")
     require(
         checked_release_id(release, plan) == release_id, "GitHub Release ID differs"

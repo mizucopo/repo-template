@@ -89,6 +89,10 @@ if sys.argv[1:4] == ["-I", ".github/scripts/release.py", "read-api"]:
     runpy.run_path(sys.argv[0], run_name="__main__")
     sys.exit()
 
+if sys.argv[1:4] == ["-I", ".github/scripts/release.py", "verify-uploads"]:
+    # This fixture models releases made before tags carried artifact digests.
+    sys.exit()
+
 if sys.argv[1:] != ["-I", ".github/scripts/release.py", "notes"]:
     raise SystemExit("Unexpected Python command")
 state = json.loads(path.read_text())
@@ -347,11 +351,11 @@ class TauriReleaseTest(TauriReleaseFixture):
         self.write_state(releases=[self.release(3)])
         outputs = self.inspect()
         decision = self.run_step(
-            "Decide whether to build", RELEASE_EXISTS=outputs["release_exists"],
+            "Decide whether to build", TAG_EXISTS=outputs["tag_exists"],
             RELEASE_ASSET_EXISTS=outputs["release_asset_exists"],
         )
         self.assertEqual(decision.returncode, 0, decision.stdout)
-        self.assertEqual(self.output.read_text(), "needs_build=false\n")
+        self.assertEqual(self.output.read_text(), "needs_build=false\nneeds_artifacts=false\n")
         for name in self.asset_names:
             (self.project.parent / "release-assets" / name).unlink()
         result = self.run_step("Create GitHub Release")
@@ -364,10 +368,11 @@ class TauriReleaseTest(TauriReleaseFixture):
         self.write_state(releases=[release])
         outputs = self.inspect()
         decision = self.run_step(
-            "Decide whether to build", RELEASE_ASSET_EXISTS=outputs["release_asset_exists"],
+            "Decide whether to build", TAG_EXISTS=outputs["tag_exists"],
+            RELEASE_ASSET_EXISTS=outputs["release_asset_exists"],
         )
         self.assertEqual(decision.returncode, 0, decision.stdout)
-        self.assertEqual(self.output.read_text(), "needs_build=false\n")
+        self.assertEqual(self.output.read_text(), "needs_build=false\nneeds_artifacts=false\n")
         for name in self.asset_names:
             (self.project.parent / "release-assets" / name).unlink()
         result = self.run_step("Create GitHub Release")

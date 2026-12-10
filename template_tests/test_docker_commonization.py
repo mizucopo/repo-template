@@ -248,6 +248,7 @@ class DockerCommonizationTest(unittest.TestCase):
                 )
                 with (
                     mock.patch.object(git, "fetch_main", return_value=quiet_head),
+                    mock.patch.object(controller, "saved_candidate", return_value=None),
                     mock.patch.object(controller, "remote_collisions") as collisions,
                     mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}),
                 ):
@@ -268,6 +269,7 @@ class DockerCommonizationTest(unittest.TestCase):
                 ]
                 with (
                     mock.patch.object(git, "fetch_main", return_value=later_head),
+                    mock.patch.object(controller, "saved_candidate", return_value=None),
                     mock.patch.object(controller, "verify_squash_merge"),
                     mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}),
                 ):
