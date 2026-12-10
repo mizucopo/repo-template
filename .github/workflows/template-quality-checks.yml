@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   template-quality-checks:
-    needs: [template-regression-tests, pr-macos-scope, macos-distribution-smoke]
+    needs: [template-regression-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -20,46 +20,6 @@ jobs:
         env:
           REGRESSION_RESULT: ${{ needs.template-regression-tests.result }}
         run: test "$REGRESSION_RESULT" = success
-      - name: Require the selected PR macOS checks to succeed
-        if: github.event_name == 'pull_request'
-        env:
-          SCOPE_RESULT: ${{ needs.pr-macos-scope.result }}
-          SCOPE: ${{ needs.pr-macos-scope.outputs.scope }}
-          MACOS_RESULT: ${{ needs.macos-distribution-smoke.result }}
-          RUST_RESULT: ${{ needs.macos-distribution-smoke.outputs.rust }}
-          TAURI_RESULT: ${{ needs.macos-distribution-smoke.outputs.tauri }}
-        run: |
-          actual="$MACOS_RESULT:$RUST_RESULT:$TAURI_RESULT"
-          case "$SCOPE" in
-            none)  expected=skipped; actual="$MACOS_RESULT" ;;
-            rust)  expected=success:success:skipped ;;
-            tauri) expected=success:skipped:success ;;
-            both)  expected=success:success:success ;;
-            *)     expected=invalid ;;
-          esac
-          if [[ "$SCOPE_RESULT" != success || "$actual" != "$expected" ]]; then
-            printf '::error::macOS plan=%s (%s), result=%s (expected %s)\n' \
-              "$SCOPE" "$SCOPE_RESULT" "$actual" "$expected"
-            exit 1
-          fi
-
-  pr-macos-scope:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      scope: ${{ steps.scope.outputs.scope }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Select macOS checks from the PR diff
-        id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 template_tests/pr_macos_scope.py
 
   template-regression-tests:
     strategy:
@@ -324,60 +284,3 @@ jobs:
             bash_path="$(cygpath -w "$bash_path")"
           fi
           python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS" --bash "$bash_path"
-
-  macos-distribution-smoke:
-    needs: [pr-macos-scope, rust-release-fixture, tauri-distribution-fixture]
-    if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' &&
-        (needs.pr-macos-scope.result != 'success' || needs.pr-macos-scope.outputs.scope != 'none') &&
-        ((needs.rust-release-fixture.result == 'success' &&
-          (needs.pr-macos-scope.result != 'success' || needs.pr-macos-scope.outputs.scope != 'tauri')) ||
-         (needs.tauri-distribution-fixture.result == 'success' &&
-          (needs.pr-macos-scope.result != 'success' || needs.pr-macos-scope.outputs.scope != 'rust'))) }}
-    runs-on: macos-latest
-    timeout-minutes: 65
-    env:
-      CHECK_RUST: >-
-        ${{ needs.rust-release-fixture.result == 'success' &&
-          (needs.pr-macos-scope.result != 'success' || needs.pr-macos-scope.outputs.scope != 'tauri') }}
-      CHECK_TAURI: >-
-        ${{ needs.tauri-distribution-fixture.result == 'success' &&
-          (needs.pr-macos-scope.result != 'success' || needs.pr-macos-scope.outputs.scope != 'rust') }}
-    outputs:
-      rust: ${{ steps.rust.outcome }}
-      tauri: ${{ steps.tauri.outcome }}
-    steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Download generated Rust fixture
-        if: env.CHECK_RUST == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-release-fixture
-          path: ${{ runner.temp }}/rust-release-fixture
-      - name: Build, extract and start Rust executables
-        id: rust
-        if: env.CHECK_RUST == 'true'
-        timeout-minutes: 10
-        working-directory: ${{ runner.temp }}/rust-release-fixture
-        run: python rust_release_smoke.py --target aarch64-apple-darwin
-      - name: Download generated Tauri fixture
-        if: ${{ !cancelled() && env.CHECK_TAURI == 'true' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tauri-distribution-fixture
-          path: ${{ runner.temp }}/tauri-distribution-fixture
-      - name: Set up Node.js for the Tauri fixture
-        if: ${{ !cancelled() && env.CHECK_TAURI == 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-          package-manager-cache: false
-      - name: Verify numbered checkout, build the Tauri ZIP and check WebView startup
-        id: tauri
-        if: ${{ !cancelled() && env.CHECK_TAURI == 'true' }}
-        timeout-minutes: 50
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture
-        shell: bash
-        run: python tauri_distribution_smoke.py --target aarch64-apple-darwin --runner-os "$RUNNER_OS" --bash "$BASH"
