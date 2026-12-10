@@ -45,17 +45,25 @@ docker_project_build:
       args:
         UPSTREAM_VERSION: { version: true }
       smoke: [[/bin/sh, -ec, "runtime --version"]]
-  notes:
-    labels: { extended: Extended image }
 ```
 
 The common pipeline checks and builds the image, runs the smoke argv entries,
-publishes and verifies the immutable tag, and renders release notes. A thin
-optional `verify_script` may assert product inputs that cannot be represented as
-a fixed Dockerfile line; it receives the exact version as its first argument and
-runs before quality builds without publication tokens. Declare it and the
-Dockerfile in `docker_project_release_paths`. It must not build or publish images.
+publishes and verifies the immutable tag. A thin optional `verify_script` may
+assert product inputs that cannot be represented as a fixed Dockerfile line; it
+receives the exact version as its first argument and runs before quality builds
+without publication tokens. Declare it and the Dockerfile in
+`docker_project_release_paths`. It must not build or publish images.
 Once migrated, remove the former full build/publish hook from the project.
+
+The GitHub Release includes a single generated Docker Images section with the
+Docker Hub link and a `docker pull` command for the immutable tag. Set
+`notes.introduction` to include project prose.
+
+Rerunning an older numbered run uses the scripts at its original numbering
+commit. If its unpublished draft contains the old generated image list, remove
+that heading, list and bare Docker Hub link from the draft before retrying. Keep
+the change list, project prose and other download links. The distribution step
+adds the immutable pull instructions when publishing.
 
 ## Project hook
 

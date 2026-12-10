@@ -148,9 +148,37 @@ def release_notes(git, gh, plan, releases, supplement=""):
     )
 
 
-def draft_release_notes(git, gh, plan, body):
-    if body.startswith(DRAFT_SUPPLEMENT):
-        supplement = body.removeprefix(DRAFT_SUPPLEMENT)
+{% if use_gh_actions_docker_project_pipeline and docker_project_build %}def remove_legacy_docker_summary(git, plan, supplement):
+    candidate = supplement.lstrip("\r\n")
+    if not candidate.startswith("## "):
+        return supplement
+    # Legacy declarative builds put this exact summary at the start of the
+    # supplement. Match the labels, immutable refs and link before removing it.
+    spec = Path(git.root, ".github/docker-project-build.json")
+    notes = json.loads(spec.read_text()).get("notes", {})
+    introduction = notes.get("introduction", "")
+    lines = [f"## {notes.get('heading', 'Docker images')}", ""]
+    if introduction:
+        lines.extend((introduction, ""))
+    for image in plan["images"]:
+        name = image["name"]
+        label = notes.get("labels", {}).get(name, name)
+        lines.append(f"- {label}: `{image['repository']}:{image['tag']}`")
+    repository = plan["images"][0]["repository"]
+    lines.extend(("", f"Docker Hub: https://hub.docker.com/r/{repository}"))
+    first_line = candidate.partition("\n")[0]
+    newline = "\r\n" if first_line.endswith("\r") else "\n"
+    summary = newline.join(lines)
+    tail = candidate.removeprefix(summary)
+    if tail == candidate or (tail and not tail.startswith(("\n", "\r\n"))):
+        return supplement
+    return introduction + tail if introduction else tail.lstrip("\r\n")
+
+
+{% endif %}def draft_release_notes(git, gh, plan, body):
+    marker, separator, after_marker = body.partition("\n")
+    if separator and marker.rstrip("\r") == DRAFT_SUPPLEMENT.rstrip("\n"):
+        supplement = after_marker
     else:
         # Older drafts stored the API-generated text directly. Keep any text
         # after GitHub's changelog and generate the comparison again.
@@ -171,8 +199,9 @@ def draft_release_notes(git, gh, plan, body):
         ):
             supplement = body[link.end() :]
         else:
-            supplement = body
-    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
+            return release_notes(git, gh, plan, gh.pages("/releases"), body)
+{% if use_gh_actions_docker_project_pipeline and docker_project_build %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
+{% endif %}    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 
 def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):

@@ -313,16 +313,15 @@ def release(plan: dict, *, is_prerelease: bool{% if docker_project_build %}, spe
         command("docker", "push", ref, env=project_env())
 
     publish_images(plan, states, publish)
-    if existing_release is None:
-        notes = build_notes(plan, spec)
 {% else %}    publish_images(
         plan, states, lambda name, ref, _refs: hook("publish", plan, name, ref)
     )
-    if existing_release is None:
-        notes = hook("notes", plan, capture=True)
-{% endif %}        if not notes.strip():
+{% endif %}    if existing_release is None:
+{% if docker_project_build %}        notes = spec.get("notes", {}).get("introduction", "")
+{% else %}        notes = hook("notes", plan, capture=True)
+        if not notes.strip():
             raise PipelineError("Project release notes must not be empty")
-        with tempfile.TemporaryDirectory() as directory:
+{% endif %}        with tempfile.TemporaryDirectory() as directory:
             notes_file = Path(directory) / "release-notes.md"
             notes_file.write_text(notes)
             command(
@@ -482,19 +481,6 @@ def build_quality(plan, version, spec):
             command("docker", "run", "--rm", *platform, "--entrypoint", program, "--",
                     image_ref, *args, env=project_env())
         refs[name] = image_ref
-
-
-def build_notes(plan, spec):
-    notes = spec.get("notes", {})
-    group = [f"## {notes.get('heading', 'Docker images')}", ""]
-    if notes.get("introduction"):
-        group.extend((notes["introduction"], ""))
-    for image in plan["images"]:
-        name = image["name"]
-        label = notes.get("labels", {}).get(name, name)
-        group.append(f"- {label}: `{plan['image_repository']}:{image['tag']}`")
-    group.extend(("", f"Docker Hub: https://hub.docker.com/r/{plan['image_repository']}", ""))
-    return "\n".join(group)
 
 
 {% endif %}def main() -> None:

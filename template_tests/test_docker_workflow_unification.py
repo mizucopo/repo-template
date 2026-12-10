@@ -58,8 +58,11 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                        capture_output=True, text=True)
 
     def import_pipeline(self):
+        return self.import_script("docker-image-pipeline")
+
+    def import_script(self, name):
         spec = importlib.util.spec_from_file_location(
-            "pipeline", self.repo / ".github/scripts/docker-image-pipeline.py"
+            name, self.repo / ".github/scripts" / f"{name}.py"
         )
         self.assertIsNotNone(spec.loader)
         module = importlib.util.module_from_spec(spec)
@@ -146,12 +149,80 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                     mock.patch.object(script, "command") as commands, \
                     mock.patch.dict(os.environ, {"RELEASE_SHA": "fixture-sha",
                                                  "GITHUB_REF": "refs/heads/main"}):
+                draft_notes = []
+
+                def capture_notes(*argv, env=None):
+                    if argv[-1] == "create":
+                        draft_notes.append(Path(env["RELEASE_NOTES_PATH"]).read_text())
+
+                commands.side_effect = capture_notes
                 script.release(plan, is_prerelease=False, spec=build, version="2.3.4")
             calls = [c.args for c in commands.call_args_list]
             self.assertEqual(calls[0][-2:], ("record", "2.3.4"))
             self.assertEqual(calls[2], ("docker", "push", "fixture/example-image:2.3.4"))
             self.assertEqual(calls[3], ("python3", "-I", ".github/scripts/release.py", "create"))
+            self.assertEqual(draft_notes, [""])
             output.assert_called_once_with("promote_latest", "true")
+
+    def test_numbered_single_image_draft_has_one_generated_distribution_section(self):
+        self.numbered()
+        controller = self.import_script("release")
+        build_path = self.repo / ".github/docker-project-build.json"
+        build = json.loads(build_path.read_text())
+        introduction = "Restart existing workers after upgrading."
+        build["notes"]["introduction"] = introduction
+        build_path.write_text(json.dumps(build))
+
+        tag = "3.9.6-python3.14-r1"
+        repository = "fixture/example-image"
+        plan = {"release_tag": f"v{tag}", "is_prerelease": False, "images": [
+            {"name": "extended", "tag": tag, "repository": repository},
+        ]}
+        generated = ("## What's Changed\n\n* Update worker by @example in https://github.com/team/app/pull/7"
+                     f"\n\n**Full Changelog**: https://github.com/team/app/commits/v{tag}")
+        manual = "## Docker images\n\nSee the upgrade guide.\n\n## Downloads\n\n- [Guide](guide.pdf)"
+        legacy = (f"## Docker images\n\n{introduction}\n\n- Extended image: `{repository}:{tag}`"
+                  f"\n\nDocker Hub: https://hub.docker.com/r/{repository}")
+
+        for draft_body, supplement in (
+            (controller.DRAFT_SUPPLEMENT + introduction + "\n\n" + manual, introduction + "\n\n" + manual),
+            (controller.DRAFT_SUPPLEMENT + legacy + "\n\n" + manual, introduction + "\n\n" + manual),
+            ((controller.DRAFT_SUPPLEMENT + legacy).replace("\n", "\r\n"), introduction),
+            (generated + "\n\n" + legacy, introduction),
+            (controller.DRAFT_SUPPLEMENT + manual, manual),
+        ):
+            with self.subTest(draft_body=draft_body):
+                release = {"id": 42, "tag_name": plan["release_tag"], "draft": True,
+                           "prerelease": False, "body": draft_body}
+                gh = mock.Mock(repository="team/app")
+                gh.pages.side_effect = lambda _path: [dict(release)]
+
+                def repo(path, *, method=None, payload=None):
+                    if path == "/releases/generate-notes":
+                        return {"body": generated}
+                    if method == "PATCH":
+                        release.update(payload)
+                    return dict(release)
+
+                gh.repo.side_effect = repo
+                git = controller.Git(self.repo)
+                with (
+                    mock.patch.dict(os.environ, {"RELEASE_ID": "42", "BUILD_RUST_BINARY": ""}),
+                    mock.patch.object(controller, "image_digest", return_value="sha256:test"),
+                ):
+                    controller.distribution(git, gh, plan)
+                    expected_notes = generated + "\n\n" + supplement
+                    self.assertFalse(release["draft"])
+                    self.assertTrue(release["body"].startswith(expected_notes + "\n\n"))
+                    self.assertEqual(release["body"].count("## Docker Images"), 1)
+                    self.assertEqual(release["body"].count(f"docker pull {repository}:{tag}\n"), 1)
+                    self.assertIn(f"[Docker Hub](https://hub.docker.com/r/{repository})", release["body"])
+                    self.assertNotIn("- Extended image:", release["body"])
+                    before = dict(release)
+                    gh.repo.reset_mock()
+                    controller.distribution(git, gh, plan)
+                self.assertEqual(release, before)
+                self.assertFalse(any(call.kwargs for call in gh.repo.call_args_list))
 
     def test_existing_docker_release_gates_render_without_local_workflow(self):
         self.render(
