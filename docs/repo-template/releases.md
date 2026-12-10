@@ -10,7 +10,7 @@
 | --- | --- |
 | `use_gh_actions_release` | Git タグと GitHub Release |
 | `use_gh_actions_docker_release` | Docker Hub または Amazon ECR のイメージと GitHub Release |
-| `use_gh_actions_docker_project_pipeline` | プロジェクトの宣言やフックに従う、一つ以上の Docker Hub イメージ |
+| `use_gh_actions_docker_project_pipeline` | プロジェクトの宣言やフックに従う単一の Docker Hub イメージと GitHub Release |
 | `use_gh_actions_chrome_extension_release` | Chrome 拡張の配布用 ZIP |
 | `use_gh_actions_tauri_build` | Tauri アプリの配布用 ZIP |
 
@@ -22,7 +22,7 @@ Rust CLI と Tauri を併用する構成で公開する場合は `use_gh_actions
 2. ワークフローが最新の `main` を読み、対象のマージ済み PR を選んで採番します。
 3. 採番コミットを指すタグを作成し、同じ Actions 実行内で成果物をビルド、検証、公開します。
 
-SemVer と Chrome 拡張は最後にマージされた対象 PR の分類を使います。upstream-revision の標準構成では、新しい squash merge があれば文書だけの変更でも現在の `main` 全体を分類ラベルなしで公開します。入力を限定する既存の互換構成や手動指定は、生成先の `docs/docker-project-pipeline.md` を参照してください。
+SemVer と Chrome 拡張は最後にマージされた対象 PR の分類を使います。upstream-revision の標準構成では、新しい squash merge があれば文書だけの変更でも現在の `main` 全体を分類ラベルなしで公開します。公開入力を限定する構成や手動実行は、生成先の `docs/docker-project-pipeline.md` を参照してください。
 
 Docker の自動採番の upstream-revision で、上流タグが `3.9.6-python3.14` のように Python バリアントを含む場合は `docker_project_upstream_version_format: semver-python` を指定します。公開タグにはバリアントを含めます。安定版かどうかはバリアントの前の SemVer で判定し、同じ SemVer 内で Python のバージョンが上がった場合も revision を初期化します。`3.9.6-rc.1-python3.14` はプレリリースとして扱います。
 

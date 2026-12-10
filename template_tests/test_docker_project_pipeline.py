@@ -77,9 +77,6 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertTrue(
             (self.destination / "docs/examples/docker-project-n8n.sh").is_file()
         )
-        self.assertTrue(
-            (self.destination / "docs/examples/docker-project-worker.sh").is_file()
-        )
         release = (workflows / "docker-project-release.yml").read_text()
         self.assertIn("group: release-main\n", release)
         self.assertIn("queue: max\n", release)
@@ -123,34 +120,23 @@ class DockerProjectPipelineTest(unittest.TestCase):
                     self.assertEqual(plan["images"], source["images"])
                     self.assertEqual(plan["latest_image"], source["latest_image"])
 
-    def test_example_hooks_use_fixed_plan_for_release_notes(self) -> None:
-        examples = {
-            "n8n": ("1.2.3", SINGLE),
-            "worker": ("3.4.5", MULTI),
-        }
+    def test_n8n_hook_uses_fixed_plan_for_release_notes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             workdir = Path(directory)
+            (workdir / "version").write_text("1.2.3\n")
             (workdir / "revision").write_text("r1\n")
-            for name, (version, expected) in examples.items():
-                with self.subTest(name=name):
-                    (workdir / "version").write_text(version + "\n")
-                    hook = (
-                        self.destination / "docs/examples" / f"docker-project-{name}.sh"
-                    )
-                    plan = deepcopy(expected)
-                    plan_path = workdir / "plan.json"
-                    plan_path.write_text(json.dumps(plan))
-                    notes = subprocess.run(
-                        ["bash", str(hook), "notes"], cwd=workdir,
-                        env={**os.environ, "IMAGE_REPOSITORY": "mizucopo/example",
-                             "DOCKER_RELEASE_PLAN": str(plan_path)},
-                        check=False, text=True, capture_output=True,
-                    )
-                    self.assertEqual(notes.returncode, 0, notes.stderr)
-                    for image in plan["images"]:
-                        self.assertIn(
-                            f"mizucopo/example:{image['tag']}", notes.stdout
-                        )
+            hook = self.destination / "docs/examples/docker-project-n8n.sh"
+            plan_path = workdir / "plan.json"
+            plan_path.write_text(json.dumps(SINGLE))
+            notes = subprocess.run(
+                ["bash", str(hook), "notes"], cwd=workdir,
+                env={**os.environ, "IMAGE_REPOSITORY": "mizucopo/example",
+                     "DOCKER_RELEASE_PLAN": str(plan_path)},
+                check=False, text=True, capture_output=True,
+            )
+            self.assertEqual(notes.returncode, 0, notes.stderr)
+            tag = SINGLE["images"][0]["tag"]
+            self.assertIn(f"mizucopo/example:{tag}", notes.stdout)
 
     def test_invalid_plans_fail(self) -> None:
         changes = [

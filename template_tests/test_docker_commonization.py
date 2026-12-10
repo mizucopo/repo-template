@@ -199,93 +199,12 @@ class DockerCommonizationTest(unittest.TestCase):
             self.assertFalse(plan["is_prerelease"])
         self.lint(workflow_path, queue=True)
 
-    def test_worker_compatible_authored_plan_and_push_scope(self):
-        project = self.render(
-            use_gh_actions_docker_project_pipeline=True,
-            docker_project_version_scheme="upstream-revision",
-            docker_project_release_layout="base-process",
-            docker_project_authored_revision=True,
-            docker_project_filter_release_push=True,
-            docker_project_release_paths=[
-                "images/base/Dockerfile", "images/process/Dockerfile",
-                ".github/scripts/docker-image-project.sh",
-            ],
-        )
-        controller, policy = self.release(project)
-        self.assertEqual(policy["version"]["revision_policy"], "authored")
-        workflow_path = self.workflows(project, "docker-project-release")
-        workflow = workflow_path.read_text()
-        self.lint(workflow_path, queue=True)
-        self.assertIn('      - "version"', workflow)
-        self.assertIn('      - "revision"', workflow)
-        self.assertIn('      - "images/base/Dockerfile"', workflow)
-        self.assertIn("  workflow_dispatch:", workflow)
-        version = "3.9.5-python3.14"
-        for revision, suffix in (("r0", ""), ("r1", "-r1")):
-            plan = controller.publication(policy, version, revision)
-            self.assertEqual(plan["release_tag"], version + suffix)
-            self.assertEqual([image["tag"] for image in plan["images"]],
-                             [version + "-base" + suffix, version + "-process" + suffix])
-            self.assertFalse(plan["is_prerelease"])
-            self.assertIsNone(plan["latest_image"])
-        git = mock.Mock()
-        git.blob.return_value = b"r1\n"
-        git.text.return_value = "tree-object"
-        git.commit.return_value = "numbering-commit"
-        git.tag_object.return_value = "tag-object"
-        gh = mock.Mock()
-        reserved = {"release_sha": "numbering-commit"}
-        with (
-            mock.patch.object(controller, "preparation_input",
-                              return_value={"main": "main-sha", "authored": True}),
-            mock.patch.object(controller, "policy_at", return_value=policy),
-            mock.patch.object(controller, "read_version", return_value=version),
-            mock.patch.object(controller, "remote_collisions", return_value=[]),
-            mock.patch.object(controller, "record_at"),
-            mock.patch.object(controller, "prepared", return_value=reserved),
-            mock.patch.object(controller, "choose") as auto_number,
-            mock.patch.object(controller, "update_versions") as edit_source,
-        ):
-            self.assertEqual(controller.prepare(git, gh, "123"), reserved)
-        auto_number.assert_not_called()
-        edit_source.assert_not_called()
-        git.text.assert_called_once_with("rev-parse", "main-sha^{tree}")
-        self.assertEqual(git.commit.call_args.args[:2], ("tree-object", "main-sha"))
-        git.tag_object.assert_called_once_with("numbering-commit", version + "-r1")
-        git.command.assert_called_once_with(
-            "push", "--atomic", "origin", "numbering-commit:refs/heads/main",
-            f"tag-object:refs/tags/{version}-r1",
-        )
-        git.command.reset_mock()
-        with (
-            mock.patch.object(controller, "preparation_input",
-                              return_value={"main": "main-sha", "authored": True}),
-            mock.patch.object(controller, "policy_at", return_value=policy),
-            mock.patch.object(controller, "read_version", return_value=version),
-            mock.patch.object(controller, "remote_collisions", return_value=["base"]),
-            self.assertRaisesRegex(controller.PreparationError, "already exists"),
-        ):
-            controller.prepare(git, gh, "123")
-        git.command.assert_not_called()
-
-        current = {"Run": "123", "commit": "recorded-commit"}
-        git.fetch_main.return_value = current["commit"]
-        gh.repo.return_value = {"default_branch": "main"}
-        with (
-            mock.patch.object(controller, "records", return_value=[current]),
-            mock.patch.object(controller, "policy_at", return_value=policy),
-            mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}),
-        ):
-            self.assertEqual(controller.preparation_input(git, gh, "456"), {"record": current})
-
     def test_filtered_release_recovers_pending_inputs_after_control_only_push(self):
-        for authored in (True, False):
-            with self.subTest(authored=authored):
+        for scheme in ("upstream-revision", "semver"):
+            with self.subTest(scheme=scheme):
                 project = self.render(
                     use_gh_actions_docker_project_pipeline=True,
-                    docker_project_version_scheme="upstream-revision" if authored else "semver",
-                    docker_project_release_layout="base-process" if authored else "single",
-                    docker_project_authored_revision=authored,
+                    docker_project_version_scheme=scheme,
                     docker_project_filter_release_push=True,
                     docker_project_release_paths=[
                         "Dockerfile", ".github/release.json", ".github/scripts/release.py",
@@ -357,12 +276,8 @@ class DockerCommonizationTest(unittest.TestCase):
                     )
                     candidate = controller.preparation_input(git, gh, "3", later_head)
                     self.assertEqual(candidate["main"], later_head)
-                    if authored:
-                        self.assertTrue(candidate["authored"])
-                        gh.commit_associations.assert_not_called()
-                    else:
-                        self.assertEqual(candidate["pr"]["number"], 7)
-                        gh.commit_associations.assert_called_once_with([input_head])
+                    self.assertEqual(candidate["pr"]["number"], 7)
+                    gh.commit_associations.assert_called_once_with([input_head])
 
                     # The same control-only change cannot republish a frozen input.
                     with (
