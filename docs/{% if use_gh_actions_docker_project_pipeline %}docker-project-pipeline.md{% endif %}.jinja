@@ -4,9 +4,9 @@ Select use_docker, use_version_management and use_gh_actions_docker_project_pipe
 
 ## Declaration
 
-`.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. release_paths describes inputs; by default it does not filter publication. With automatically numbered upstream-revision, current main is published whenever a new squash-merged PR is available, including documentation-only changes, without classification labels. SemVer and Chrome retain their classification policy in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
+`.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. Publication requires the latest eligible squash-merged PR to meet the classification rules in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
 
-The generated release_paths contains the selected runtime's version sources. Declare project-owned Dockerfiles and hooks as exact paths with the Copier answer docker_project_release_paths. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
+The generated `release_paths` lists release plan inputs, including the selected runtime's version sources. Declare project-owned Dockerfiles and hooks as exact paths with the Copier answer `docker_project_release_paths`. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
 
 For an upstream version, select `docker_project_version_scheme=upstream-revision`.
 The default revision path is `revision`. A missing revision or `r0` emits no
@@ -16,11 +16,6 @@ upstream version and any revision suffix. The pipeline also promotes a stable
 publication to `latest`. The optional `docker_release_tag_prefix=v` applies to
 the Git tag only.
 
-Set `docker_project_filter_release_push=true` to publish automatically when
-a merged PR changes the declared release inputs. Changes to the release
-configuration, workflows, or scripts can wake the workflow to process pending
-input changes. Explicit dispatch from main remains available.
-
 For a Docker Hub migration only, `use_dockerhub_legacy_token=true` accepts the old repository credential name when the canonical one is unset. Keep this off by default and revert after separately provisioning the canonical secret. PR quality hooks receive neither credential.
 
 ## Declarative build with automatic numbering
@@ -29,7 +24,6 @@ For an existing single-image project with automatic upstream-revision numbering,
 use `docker_project_build` with the `extended` image. The same builder uses the
 numbered checkout and frozen plan, without changing numbering, main push,
 manual dispatch, immutable tags, recovery, or the stable Latest promotion.
-Keep the existing release-input filtering setting when migrating build logic.
 
 ```yaml
 docker_release_classification_job: check # Optional: preserve a legacy check name.

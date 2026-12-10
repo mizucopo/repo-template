@@ -1055,16 +1055,6 @@ docker_release_classification_job:
   when: "{{ use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline }}"
   help: "分類workflowの既存チェック名を維持する"
 
-docker_skip_classify:
-  type: bool
-  default: false
-  when: "{{ (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and docker_project_version_scheme == 'upstream-revision' }}"
-  help: "分類が不要なupstream-revisionで、既存どおり分類workflowを生成しない"
-  validator: >-
-    {% if docker_skip_classify and (not (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) or docker_project_version_scheme != 'upstream-revision') %}
-    分類workflowを省略できるのは、Dockerのupstream-revision方式だけです。
-    {% endif %}
-
 docker_project_revision_path:
   type: str
   default: revision
@@ -1119,12 +1109,6 @@ docker_project_release_paths:
     {% endif %}
     {% endfor %}
     {% endif %}
-
-docker_project_filter_release_push:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_project_pipeline }}"
-  help: "main push時はrelease計画に含む入力pathが変更された場合だけ起動する（手動起動は保持）"
 
 docker_project_login_username:
   type: str

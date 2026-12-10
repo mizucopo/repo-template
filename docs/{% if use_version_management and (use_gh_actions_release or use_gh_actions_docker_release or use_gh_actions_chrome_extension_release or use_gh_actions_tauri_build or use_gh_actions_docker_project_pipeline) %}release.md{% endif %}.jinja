@@ -22,7 +22,7 @@ Tauri の配布ジョブは起動時の main コミットから検証スクリ�
 
 PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を固定 → 同じ Actions run でビルド・検証 → 競合を再確認 → {% if tag_numbering %}検証済み commit を指す正式タグを push{% else %}検証済み commit と正式タグを atomic push{% endif %} → 検証済み成果物を公開。
 
-公開 workflow 全体は release-main の concurrency group に入り、queue:max、cancel-in-progress:false で直列化する。実行定義・script・設定が待機中に変わった場合は、その変更の新しい run に任せる。開始時点の最新 main の履歴を新しい順に確認し、前回採番以後で最後にマージされた PR 一つを選ぶ。SemVer・Chrome はその PR の分類だけを使い、upstream-revision は分類ラベルを参照せず公開する。main 上の commit と PR のマージイベントの対応で選び、作成日時・PR 番号・run の待機順をマージ順の代用にしない。未マージ PR、別 branch へのマージ、採番 commit は新しい公開の対象 PR にしない。
+公開 workflow 全体は release-main の concurrency group に入り、queue:max、cancel-in-progress:false で直列化する。実行定義・script・設定が待機中に変わった場合は、その変更の新しい run に任せる。開始時点の最新 main の履歴を新しい順に確認し、前回採番以後で最後にマージされた PR 一つを選ぶ。どの方式でも、その PR の分類で公開の可否を判断する。main 上の commit と PR のマージイベントの対応で選び、作成日時・PR 番号・run の待機順をマージ順の代用にしない。未マージ PR、別 branch へのマージ、採番 commit は新しい公開の対象 PR にしない。
 
 公開の可否は [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類) の方針に従う。マージイベントの証拠が取得できない場合は、古い PR の分類へ戻らず停止する。公開対象は現在の main 全体とする。
 
@@ -32,7 +32,7 @@ PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を�
 
 記録された base は、別 PR や直接 push による main 更新より古いことがあるため、base 以後の総 commit 数だけでは判定しない。base 以前の関連 commit と過去 PR の取り込み方を再検証したり、過去 PR の分類を集計したりしない。一つの commit だけを取り込む rebase と squash はこの証拠では区別できず、一つの main commit として受け入れる。GitHub のマージ方法は squash を選ぶ。
 
-初回は新公開設定を導入した commit の親以後を対象とする。新規 repository の root commit だけでは公開しない。SemVer・Chrome は最初のラベル付き PR のマージ後、設定した初期 version とその分類を使って採番する。upstream-revision は最初の新しい squash-merged PR からラベルなしで採番する。設定導入前の過去 PR を再分類しない。main への通常変更は squash-merged PR で行う。
+初回は新公開設定を導入した commit の親以後を対象とする。最初のラベル付き PR のマージ後、設定した初期 version を基準に方式ごとの規則で採番する。設定導入前の過去 PR や新規 repository の root commit は公開の対象にしない。main への通常変更は squash-merged PR で行う。
 
 旧テンプレートの plain `version` が `v1.2.5` のような値の場合、Copier update の PR で現在の値を厳格な SemVer（`1.2.5`）に直す。SemVer 方式の初回採番だけ、設定導入 commit の親にある text 形式の `version` の先頭の小文字 `v` を一つ除き、残りを厳格に検証して基準にする。ラベルなし導入後の最初の公開でも同じ基準を使う。JSON/TOML、他の path・番号方式、設定導入後の値と採番済み履歴には適用せず、不正値や複数 source の不整合は停止する。過去の version・tag・image・Release は変更しない。
 
@@ -85,13 +85,11 @@ Docker Hub の共通 image 照会は、repository-level の権限・可視性確
 
 標準の `Docker Release` を既存運用と同じ main push のみに限定するには `docker_release_push_only: true` を指定します。公開前に標準ライブラリのテストを実行する既存プロジェクトは `docker_release_unittest: true` を指定できます。この設定は CI 内で `python3 -B -m unittest discover -s tests -v` を実行し、アプリケーションの Python 設定を有効にしません。
 
-既定の upstream-revision は、文書やテストだけの変更でも、新しい squash-merged PR があれば現在の main 全体を分類ラベルなしで公開する。既存の `release_paths` は公開入力の宣言として保持できる。上流 version の採番規則、同じ上流 version の revision 更新、衝突検査、squash 確認と Latest 保護は変わらない。{% if use_gh_actions_docker_project_pipeline %}
-
-公開入力に変更があった場合だけ自動公開する設定は [Docker project pipeline](docker-project-pipeline.md) を参照する。{% endif %}
+upstream-revision でも公開する PR には [分類ラベルと理由](../CONTRIBUTING.md#リリース分類) が必要です。`release_paths` は公開計画の入力を宣言します。{% if use_gh_actions_docker_project_pipeline %} プロジェクトのビルド入力は [Docker project pipeline](docker-project-pipeline.md) を参照してください。{% endif %}
 
 既存の upstream-revision 利用先は、repo-template の変更が main に取り込まれた後、clean な非 main branch で `copier update --trust --defaults --vcs-ref HEAD` を行う。共通 `release.py`、分類 workflow、CONTRIBUTING.md、PR テンプレート、公開手順の差分・競合を確認し、製品の品質 gate を実行する。version.scheme、version source、revision、公開先と tag 形式は製品の既存設定を保持する。共通 script の独自改変や入力一覧の拡張は、この公開方針の移行条件ではない。
 
-n8n-extended のようにラベルなしで未公開の上流更新が main に残っていても、version や revision を元に戻さない。更新 PR の squash merge 後は最新 main 全体を採番するため、その未公開変更を含む。旧 run の再実行は旧 workflow を使うため、この移行の代わりにはならない。採番済みの同一 run の再実行は差分や新しい PR に関係なく元の commit/tag を再利用し、部分公開の不足工程だけを復旧する。
+ラベルなしで取り込んだ上流更新を次のラベル付き PR で公開するときは、version や revision を元に戻さない。既に採番した run の再実行では、元の workflow と commit/tag を使って不足工程を復旧する。
 
 更新 PR の作成と検証、マージ、実公開、既存 run の再実行はそれぞれの作業範囲に従う。テンプレートの未マージ変更を利用先 main へ直接適用しない。
 

@@ -51,12 +51,12 @@ SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `rel
 ```mermaid
 flowchart TD
     merge["PR の変更内容を確認し、CI 成功後に main へ squash merge"]
-    merge --> trigger{"main への push が起動条件を満たす？"}
-    trigger -->|いいえ| idle["ワークフローは起動しない"]
-    trigger -->|はい| start["Docker の公開ワークフローが起動"]
-    start --> eligible{"対象 PR があり、方式ごとの採番条件を満たす？"}
+    merge --> start["main への push で Docker の公開ワークフローが起動"]
+    start --> eligible{"対象 PR に分類ラベルがある？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
-    eligible -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
+    eligible -->|はい| classification{"ラベルと分類理由の検証に成功？"}
+    classification -->|いいえ| invalid["分類エラーで停止"]
+    classification -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
     number --> build["同じ候補 SHA でイメージをビルド・検証"]
     build -->|失敗・中断| stop["正式 Git タグと配布用イメージタグを発行せず停止"]
     build -->|全件成功| confirm["main と版の競合を再確認"]
@@ -66,10 +66,9 @@ flowchart TD
     image --> release["GitHub Release を公開し、イメージの取得方法を掲載"]
 ```
 
-Docker の起動・採番条件は、各プロジェクトのワークフローと `.github/release.json` の設定で決まります。
+生成されるプロジェクト Docker パイプラインは、変更したパスにかかわらず main への push で起動し、main を指定した手動実行にも対応します。起動後に対象 PR と方式ごとの採番条件を確認します。`docker_project_release_paths` は公開計画に含める追加ファイルを指定します。
 
-- [n8n-extended](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json) は `version` の上流版を維持し、`revision` を自動採番します。分類ラベルは不要です。標準設定では、新しい squash merge があれば文書だけの変更も公開対象です。
-- [prefect-worker](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json) も上流版と自動改訂を使い、`filter_release_push: true` で自動公開を公開入力の変更に絞ります。起動パスと手動実行の設定は、[prefect-worker の公開ワークフロー](https://github.com/mizucopo/prefect-worker/blob/main/.github/workflows/docker-project-release.yml)と [Copier 設定リファレンス](copier-options.md#プロジェクト-docker-パイプライン)を参照してください。
+- n8n-extended と prefect-worker のような upstream-revision 構成でも、最新の対象 PR に分類ラベルがあれば、`version` の上流版を維持して `revision` を自動採番します。[n8n-extended の公開設定](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json)・[prefect-worker の公開設定](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json)
 - 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
 
 Docker の `:latest` は、設定で有効にした場合に安定版のイメージを指すよう更新する可変タグです。GitHub の Releases 一覧の **Latest** は GitHub Release に付く表示です。稼働環境へのデプロイが必要な場合は別工程です。
