@@ -29,16 +29,86 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 | 構成 | 設定と使い方 |
 | --- | --- |
 | Python | 既定では依存関係だけをインストールし、`src/` 直下のモジュールを直接実行します。既存プロジェクトで editable install を使う場合は `python_application_editable=true` を設定します。Docker でもプロジェクトのインストール方針に合わせます。 |
-| Rust | 基本の品質チェックは rustfmt、Clippy、Cargo test です。生成先の `.codex/languages/rust.md` で実行コマンドを確認できます。 |
-| Chrome 拡張・Tauri | ローカルの品質チェックは `npm run check` です。両方が `package.json` と `src/` を使うため、どちらか一方を選びます。 |
+| Rust | 生成先の `.codex/languages/rust.md` に品質チェックの実行手順があります。 |
+| Chrome 拡張・Tauri | 両方が `package.json` と `src/` を使うため、どちらか一方を選びます。 |
 | Rust CLI と Tauri | `use_rust=true` と `use_tauri=true` で併用できます。ルートの CLI と `src-tauri/` のアプリに、それぞれ品質チェックと Dependabot の設定を生成します。公開は [Tauri ZIP](releases.md#公開方式を選ぶ)に対応します。 |
 | Docker | ルートと、Docker 品質チェックで指定したビルドコンテキストの直下に `.dockerignore` を生成します。Rust・Python の通常のビルド入力を許可し、追加のテストデータやビルドスクリプトは使用するコンテキストの設定で明示します。Dockerfile はプロジェクトで用意します。 |
 
-Python の品質チェックは `uv run task check` です。mypy の探索範囲、uv の editable install、pytest のカバレッジ下限・マーカー・収集方法、テスト限定の Ruff 除外は Copier の回答で設定します。不要になった旧 dev stub 依存は `python_include_legacy_stub_dependencies=false` で外せます。実行時の依存、公開版、ビルドバックエンド、ロックファイルはプロジェクトで管理します。
+mypy の探索範囲、uv の editable install、pytest のカバレッジ下限・マーカー・収集方法、テスト限定の Ruff 除外は Copier の回答で設定します。不要になった旧 dev stub 依存は `python_include_legacy_stub_dependencies=false` で外せます。実行時の依存、公開版、ビルドバックエンド、ロックファイルはプロジェクトで管理します。
 
 Tauri の表示名は `tauri_product_name`、パッケージ名は `tauri_package_name` で設定します。パッケージ名の既定値は `project_name` です。アイコンは初回生成後にプロジェクトが管理し、変更・削除は Copier 更新時にも保持されます。
 
 永続認証情報を扱う Tauri アプリでは、`tauri_credential_contract=true` を選ぶと、偽ストアを使った OS 別の検証を PR CI に追加できます。旧形式の移行や廃止済み項目の整理は、必要なアプリで個別に有効にします。
+
+## 使用ツールと実行コマンド
+
+各構成を有効にすると、次のツール設定やスクリプトが標準で生成されます。コマンドは生成先のプロジェクトルートで実行します。
+
+### Python
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | uv | `uv sync` |
+| リンター | Ruff | `uv run ruff check src tests stubs` |
+| コード整形 | Ruff | `uv run ruff format --check src tests stubs` |
+| 型チェック | mypy | `uv run mypy` |
+| テスト | pytest | `uv run python tests/run_pytest.py` |
+| 品質チェックをまとめて実行 | Taskipy | `uv run task check` |
+
+任意で `python_pytest_coverage_minimum` に 1〜100 の値を指定すると、テストに pytest-cov によるカバレッジ計測を追加できます。
+
+### Rust
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| ツールチェーン | rustup | `rustup show active-toolchain` |
+| 依存関係管理 | Cargo | `cargo generate-lockfile` |
+| リンター | Clippy | `cargo clippy --all-targets --all-features -- -D warnings` |
+| コード整形 | rustfmt | `cargo fmt --all --check` |
+| テスト | Cargo | `cargo test --all-targets --all-features` |
+| ビルド | Cargo | `cargo build --release` |
+
+任意で `rust_quality_build_release=true` を設定すると、Linux の品質チェックに `cargo build --release --locked` を追加できます。通常の Rust Release で配布アーカイブを作成するには `use_gh_actions_release=true` を選びます。対象 OS は [Rust・Tauri の配布対象](releases.md#rusttauri-の配布対象)を参照してください。
+
+### Chrome 拡張
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | npm | `npm install` |
+| リンター | Oxlint | `npm run lint` |
+| コード整形 | Prettier | `npm run format:check` |
+| 型チェック | TypeScript | `npm run typecheck` |
+| テスト | Vitest | `npm run test:run` |
+| 配布用ビルド | TypeScript、Node.js | `npm run build` |
+| 品質チェックをまとめて実行 | npm | `npm run check` |
+
+任意で `vitest_coverage=true` を設定すると、`npm run test:coverage` を追加できます。
+
+### Tauri
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| 依存関係管理 | 画面側は npm、Rust 側は Cargo | `npm install`、`cargo generate-lockfile --manifest-path src-tauri/Cargo.toml` |
+| リンター | 画面側は Oxlint、Rust 側は Clippy | `npm run lint`、`npm run cargo:clippy` |
+| コード整形 | 画面側は Prettier、Rust 側は rustfmt | `npm run format:check`、`npm run cargo:fmt` |
+| 型チェック（画面側） | TypeScript | `npm run typecheck` |
+| テスト | 画面側は Vitest、Rust 側は Cargo | `npm run test:run`、`npm run cargo:test` |
+| ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
+| 品質チェックをまとめて実行 | npm | `npm run check` |
+
+任意で `vitest_coverage=true` を設定すると、画面側の `npm run test:coverage` を追加できます。PR で配布用 ZIP の作成と起動まで検証する設定は [CI と依存更新](#ci-と依存更新) を参照してください。
+
+### Docker
+
+標準で生成される `.dockerignore` は、ビルドコンテキストから除外するファイルを Docker に伝えます。Dockerfile はプロジェクトで用意します。
+
+PR のビルド検証は `use_gh_actions_docker_quality=true` で追加できます。起動検証も行う場合は `docker_smoke_command` を設定します。次は、リポジトリ直下の Dockerfile と、`my-app --help` を実行できるイメージを使ったローカルでの実行例です。
+
+| 役割 | ツール | 代表コマンド |
+| --- | --- | --- |
+| ビルド設定の検証 | Docker Buildx | `docker buildx build --check --file Dockerfile .` |
+| イメージのビルド | Docker Buildx | `docker buildx build --load --tag my-app --file Dockerfile .` |
+| 起動検証 | Docker | `docker run --rm --entrypoint sh my-app -eu -c 'my-app --help'` |
 
 ## CI と依存更新
 
