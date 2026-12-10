@@ -21,7 +21,7 @@ Apply automatic Ruff fixes separately with `uv run task fix`, then rerun the non
 
 | Copier answer                                                        | Effect                                                                                                                |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `python_mypy_import_root`                                            | Use `src` (default) for flat modules or `repository` for qualified `src.*` imports.                                    |
+| `python_mypy_import_root`                                            | Use `src` (default) for flat modules or `repository` for qualified `src.*` imports.                                   |
 | `python_mypy_explicit_package_bases=false`                           | Preserve normal mypy package discovery for an existing `__init__.py` layout that requires it.                         |
 | `python_application_editable=true`                                   | Set `tool.uv.package` for an existing editable application without changing the build backend.                        |
 | `python_pytest_coverage_minimum`                                     | An integer floor of 1–100 adds pytest-cov and terminal/HTML reports for `src`. Omit or set 0 for no coverage options. |
