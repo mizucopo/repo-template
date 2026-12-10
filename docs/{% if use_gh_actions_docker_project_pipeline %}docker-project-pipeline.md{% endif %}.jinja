@@ -59,12 +59,6 @@ The GitHub Release includes a single generated Docker Images section with the
 Docker Hub link and a `docker pull` command for the immutable tag. Set
 `notes.introduction` to include project prose.
 
-Rerunning an older numbered run uses the scripts at its original numbering
-commit. If its unpublished draft contains the old generated image list, remove
-that heading, list and bare Docker Hub link from the draft before retrying. Keep
-the change list, project prose and other download links. The distribution step
-adds the immutable pull instructions when publishing.
-
 ## Project hook
 
 Add .github/scripts/docker-image-project.sh. It remains project-owned. The current PR hook is used by read-only PR CI; the exact numbering commit's hook is used for release.
