@@ -55,7 +55,7 @@ Tauri の表示名は `tauri_product_name`、パッケージ名は `tauri_packag
 | テスト | pytest | `uv run python tests/run_pytest.py` |
 | 品質チェックをまとめて実行 | Taskipy | `uv run task check` |
 
-任意で `python_pytest_coverage_minimum` を設定すると、テストに pytest-cov によるカバレッジ計測を追加できます。
+任意で `python_pytest_coverage_minimum` に 1〜100 の値を指定すると、テストに pytest-cov によるカバレッジ計測を追加できます。
 
 ### Rust
 
