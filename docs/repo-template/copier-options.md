@@ -63,7 +63,7 @@ python_pytest_markers: ["integration: Integration tests"]
 | `rust_cli_release_profile` | `default` | `use_rust=true` で表示。`default` は Cargo 標準の release profile、`thin-lto-strip` は薄い LTO と strip を追加します。 |
 | `rust_quality_ffmpeg` | `false` | `use_rust=true` で表示。`true` で Linux の Rust 品質チェックに FFmpeg と ffprobe を用意します。 |
 | `rust_quality_unittest` | `false` | `use_rust=true` で表示。`true` で `tests/` の Python 標準 `unittest` を追加します。アプリ向け Python 設定は不要です。 |
-| `rust_quality_locked` | `false` | `use_rust=true` で表示。`true` で共通 Clippy と Cargo test に `--locked` を付けます。コミット済みの `Cargo.lock` が必要です。 |
+| `rust_quality_locked` | `false` | `use_rust=true` で表示。`true` で `rust_quality_gate=cargo` の Clippy と Cargo test に `--locked` を付けます。コミット済みの `Cargo.lock` が必要です。 |
 | `rust_quality_build_release` | `false` | `use_rust=true` で表示。`true` で Linux の共通品質チェックに `cargo build --release --locked` を追加します。 |
 | `rust_quality_gate` | `cargo` | `use_rust=true` で表示。`cargo` は共通の fmt・Clippy・test、`project` は製品側の `sh tests/check.sh` を使います。 |
 | `rust_release_targets` | `[x86_64-unknown-linux-gnu]` | 通常 Release・Docker Release・Rust CLI のネイティブ PR で使う [配布ターゲット](#配布ターゲット)。`use_rust=true` に加え、通常 Release、Docker Release、または Tauri を併用しないネイティブ PR が有効なときに表示。1 件以上を重複なしで選びます。 |
@@ -80,7 +80,7 @@ rust_verified_distribution:
   compatibility: standard
 ```
 
-`compatibility` は `standard` または `linux-glibc-2.35-macos-14-static-msvc` です。`license_check`、`setup_posix`、`stage`、`smoke_archive` は `scripts/` 配下の `.sh`、`setup_windows` は `.ps1`、`verify_artifacts` は `.py` を指定します。`windows_test` は Cargo のテストターゲット名、`windows_arm_repeat` は `target` と `name` を持つマッピングです。引数や証跡の検査手順は生成先の `docs/native-distribution-configuration.md` の「証跡付き Rust CLI 配布」を参照してください。共通の公開手順は [リリースガイド](releases.md) にあります。
+`compatibility` は `standard` または `linux-glibc-2.35-macos-14-static-msvc` です。`license_check`、`setup_posix`、`stage`、`smoke_archive` は `scripts/` 配下の `.sh`、`setup_windows` は `.ps1`、`verify_artifacts` は `.py` を指定します。`windows_test` は Cargo のテストターゲット名、`windows_arm_repeat` は `target` と `name` を持つマッピングです。引数や証跡の検査手順は生成先の `docs/native-distribution-configuration.md` にあります。 [Rust・Tauri の共通品質・配布設定のテンプレート](../%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
 
 ## Chrome 拡張と Tauri
 
@@ -125,7 +125,7 @@ rust_verified_distribution:
 | `tauri_credential_allow_legacy_race` | `false` | 認証情報の検証と旧資格情報の移行が有効なときに表示。旧版との同時更新で値が失われる挙動を明示承認済みの場合に限り `true` を選びます。 |
 | `tauri_credential_retired_cleanup` | `false` | `tauri_credential_contract=true` で表示。`true` で完全に廃止した資格情報を猶予期間後に整理するテストを必須にします。 |
 
-認証情報のテスト手順は生成先の `docs/tauri-credentials.md` にあります。アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。
+アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。認証情報のテスト手順は生成先の `docs/tauri-credentials.md` にあります。 [Tauri 認証情報の検証ガイドのテンプレート](../%7B%25%20if%20use_tauri%20and%20tauri_credential_contract%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
 
 ## CI・セキュリティ・依存更新
 
@@ -207,7 +207,7 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 | `tauri_updater_targets` | `[]` | Tauri と Tauri 公開が有効なときに表示。署名付き安定版を配布する OS を `x86_64-pc-windows-msvc` と `aarch64-apple-darwin` から選びます。重複不可で、対象は `tauri_release_targets` にも必要です。空なら無効です。 |
 | `tauri_updater_repository` | `""` | Tauri 公開で Updater 対象を選ぶと表示。安定版を公開する GitHub リポジトリを `owner/repository` 形式で指定します。 |
 | `tauri_updater_public_key` | `""` | Tauri 公開で Updater 対象を選ぶと表示。Tauri の signer が生成した Base64 の公開鍵（`.pub` の内容）を指定します。 |
-| `use_gh_actions_tauri_homebrew_notify` | `false` | Tauri と Tauri 公開が有効なときに表示。`true` で安定版公開後に別リポジトリの Tap を通知します。macOS ARM64 が `tauri_release_targets` に必要です。 |
+| `use_gh_actions_tauri_homebrew_notify` | `false` | Tauri と Tauri 公開が有効なときに表示。`true` で安定版公開後に別リポジトリの Tap を通知するジョブを追加します。`tauri_release_targets` に macOS ARM64 が必要で、通知の実行には GitHub の変数 `HOMEBREW_TAP_NOTIFY_ENABLED=true` も必要です。 |
 | `homebrew_tap_repository` | `""` | Tauri で公開と Homebrew 通知が有効なときに表示。通知先を前後に空白のない `owner/repository` 形式で指定します。 |
 | `homebrew_tap_workflow` | `update-casks.yml` | Tauri で公開と Homebrew 通知が有効なときに表示。通知先の main にあるワークフローを、ディレクトリを含まない `.yml` / `.yaml` ファイル名で指定します。 |
 
@@ -220,11 +220,11 @@ tauri_distribution_smoke: true
 tauri_distribution_licenses: ["licenses/NOTICE.txt"]
 ```
 
-ZIP の検証と製品フックは生成先の `docs/native-distribution-configuration.md` を、Updater の署名と Tap の通知は [リリースガイドの生成先文書一覧](releases.md#生成先で読む文書) を参照してください。
+ZIP の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
 
 ## Docker
 
-Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。
+Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
 
 ### 基本設定と依存更新
 
@@ -289,9 +289,9 @@ docker_build_context_rules: ["!build.rs"]
 | `docker_release_classification_job` | `release-classification` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。分類ワークフローの既存チェック名に合わせて `release-classification` または `check` を選びます。 |
 | `docker_project_version_scheme` | `semver` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。`semver` はプロジェクトの SemVer を採番し、`upstream-revision` は上流版を保って revision を管理します。`upstream-revision` は Chrome 拡張や Tauri と併用できません。 |
 | `docker_skip_classify` | `false` | 両 Docker 公開方式の `upstream-revision` で表示。`true` で分類ワークフロー自体の生成を省きます。 |
-| `docker_project_revision_path` | `revision` | 両 Docker 公開方式の `upstream-revision` で表示。リポジトリ相対の `revision` ファイル。サブディレクトリ名には英数字・`_`・`-` を使え、ファイルがなければ `r0` として扱います。 |
+| `docker_project_revision_path` | `revision` | 両 Docker 公開方式の `upstream-revision` で表示。リポジトリ相対の `revision` ファイルで、サブディレクトリ名には英数字・`_`・`-` を使えます。通常はファイルがなければ `r0` として扱います。`docker_project_authored_revision=true` で `docker_project_build` を指定する構成では、ファイルがなければサフィックスなし、明示した `r0` はサフィックスに残ります。 |
 | `docker_project_upstream_version_format` | `semver` | 両 Docker 公開方式の、自動採番する `upstream-revision` で表示。`semver` は通常の上流 SemVer、`semver-python` は `3.9.6-python3.14` のような Python バリアント付き上流タグを扱います。 |
-| `docker_project_initial_revision_zero` | `false` | 両 Docker 公開方式の、自動採番する `upstream-revision` で表示。`true` で自動採番済みの履歴がなければ初回を `r0`（無サフィックス）にします。 |
+| `docker_project_initial_revision_zero` | `false` | 両 Docker 公開方式の、自動採番する `upstream-revision` で表示。`true` で自動採番済みの履歴や明示的な後続 revision がなければ、初回の候補を `r0`（無サフィックス）にします。タグが使用済みなら次の未使用 revision を選びます。 |
 
 Python バリアント付きの上流タグを保つ標準 Docker Release の例です。公開先と上流版の設定は [リリースガイド](releases.md#採番から公開まで) を参照してください。
 
@@ -312,7 +312,7 @@ docker_project_upstream_version_format: semver-python
 | `docker_project_authored_revision` | `false` | プロジェクト Docker パイプラインの `upstream-revision` で `base-process` を選んだときに表示。`true` で `version` と `revision` を製品側で編集し、自動増分を止めます。`docker_project_filter_release_push=true` が必要です。 |
 | `docker_project_build` | `{}` | プロジェクト Docker パイプラインの `upstream-revision` で `single` または製品側で revision を編集する構成に表示。イメージごとの Dockerfile・ビルド引数・スモークなどをマッピングで宣言します。空でない設定には、Python・Rust CLI・Chrome 拡張・Tauri を有効にせず、`version` ファイルを使う構成が必要です。 |
 | `docker_project_release_paths` | `[]` | プロジェクト Docker パイプラインが有効なときに表示。公開計画に含める追加ファイルのリポジトリ相対パスのリスト。glob、`.`・`..`・`.git` のパス要素は使えません。 |
-| `docker_project_filter_release_push` | `false` | プロジェクト Docker パイプラインが有効なときに表示。`true` で main への push による起動を公開計画の入力パスが変わった場合に絞ります。手動起動は利用できます。 |
+| `docker_project_filter_release_push` | `false` | プロジェクト Docker パイプラインが有効なときに表示。`true` で main への push による起動を公開計画の入力パスに絞ります。`docker_project_authored_revision=true` で `docker_project_build` を指定する構成以外では、`.github/release.json`、`.github/workflows/**`、`.github/scripts/**` の変更も起動対象になります。手動起動は利用できます。 |
 
 単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../%7B%25%20if%20use_gh_actions_docker_project_pipeline%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
 
