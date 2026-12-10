@@ -71,6 +71,9 @@ REPRESENTATIVE_CASES = {
     "test_python_project_options.PythonProjectOptionsTest": (
         "test_render_existing_coverage_and_compatibility_settings",
     ),
+    "test_python_pyproject_profiles.PythonPyprojectProfileTest": (
+        "test_existing_python_applications_keep_local_values_on_update",
+    ),
     "test_release_templates.ReleaseTemplateTest": (
         "test_actionlint_enforces_queue_contract",
         "test_all_publication_jobs_checkout_numbered_commit",
