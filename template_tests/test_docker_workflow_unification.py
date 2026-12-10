@@ -183,10 +183,16 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         manual = "## Docker images\n\nSee the upgrade guide.\n\n## Downloads\n\n- [Guide](guide.pdf)"
         legacy = (f"## Docker images\n\n{introduction}\n\n- Extended image: `{repository}:{tag}`"
                   f"\n\nDocker Hub: https://hub.docker.com/r/{repository}")
+        example = f"## Example\n\n```markdown\n{legacy}\n```"
 
         for draft_body, supplement in (
             (controller.DRAFT_SUPPLEMENT + introduction + "\n\n" + manual, introduction + "\n\n" + manual),
             (controller.DRAFT_SUPPLEMENT + legacy + "\n\n" + manual, introduction + "\n\n" + manual),
+            (
+                controller.DRAFT_SUPPLEMENT + "\n\n".join((example, legacy, manual)),
+                "\n\n".join((example, introduction, manual)),
+            ),
+            (controller.DRAFT_SUPPLEMENT + example, example),
             ((controller.DRAFT_SUPPLEMENT + legacy).replace("\n", "\r\n"), introduction),
             (generated + "\n\n" + legacy, introduction),
             (controller.DRAFT_SUPPLEMENT + manual, manual),
@@ -213,11 +219,10 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                     controller.distribution(git, gh, plan)
                     expected_notes = generated + "\n\n" + supplement
                     self.assertFalse(release["draft"])
-                    self.assertTrue(release["body"].startswith(expected_notes + "\n\n"))
+                    self.assertEqual(release["body"], controller.distribution_body(expected_notes, plan["images"]))
                     self.assertEqual(release["body"].count("## Docker Images"), 1)
                     self.assertEqual(release["body"].count(f"docker pull {repository}:{tag}\n"), 1)
                     self.assertIn(f"[Docker Hub](https://hub.docker.com/r/{repository})", release["body"])
-                    self.assertNotIn("- Extended image:", release["body"])
                     before = dict(release)
                     gh.repo.reset_mock()
                     controller.distribution(git, gh, plan)
