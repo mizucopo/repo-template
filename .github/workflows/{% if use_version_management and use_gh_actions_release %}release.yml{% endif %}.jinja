@@ -1,3 +1,4 @@
+{% from '_release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
 {% from "_action_pins.yml.jinja" import action %}{% set verified = use_rust and (rust_verified_distribution | default({})) %}{% if verified %}{% from '_rust_verified_jobs.yml.jinja' import release_job with context %}{% from '_rust_verified_steps.yml.jinja' import artifact_directory, artifact_download, packaging_python, license_check with context %}{% from '_rust_quality_steps.yml.jinja' import quality_steps with context %}{% endif %}name: Release
 
 on:
@@ -110,14 +111,5 @@ jobs:
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python -I .github/scripts/rust-verified-distribution.py published-check
 
-{% endif %}      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{% endif %}{{ read_latest_state() }}
+{{ mark_github_release_latest() }}

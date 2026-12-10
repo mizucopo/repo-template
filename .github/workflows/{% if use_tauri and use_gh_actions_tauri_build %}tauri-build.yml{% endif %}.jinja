@@ -1,5 +1,6 @@
 {% from "_action_pins.yml.jinja" import action -%}
 {% from "_native_targets.yml.jinja" import native_targets -%}
+{% from '_release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
 {% from "_tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_zip_output, tauri_updater_platforms -%}
 {% set release_updater_targets = tauri_updater_targets | default([]) -%}
 {% set updater_matrix = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'" -%}
@@ -456,11 +457,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}
-      - name: Read latest release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
+{{ read_latest_state('Read latest release') }}
 
 {% if release_updater_targets %}      - name: Install Minisign for updater verification
         if: steps.latest-state.outputs.promote_latest == 'true'
@@ -476,12 +473,7 @@ jobs:
         run: |
           set -euo pipefail
           python -I .github/scripts/tauri-updater.py promote "$TAG" >> "$GITHUB_OUTPUT"
-{%- else %}      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{%- else %}{{ mark_github_release_latest('${{ secrets.GITHUB_TOKEN }}') }}
 {%- endif %}
 {%- if use_gh_actions_tauri_homebrew_notify %}
 

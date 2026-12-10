@@ -1,3 +1,4 @@
+{% from '_release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
 {% from "_action_pins.yml.jinja" import action %}name: Chrome Extension Distribution Release
 
 on:
@@ -160,14 +161,5 @@ jobs:
           fetch-depth: 0
 
 {% include '_release_checkout.yml.jinja' %}
-      - name: Check newest completed release
-        id: latest-state
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python3 -I .github/scripts/release.py latest
-      - name: Mark GitHub Release as latest
-        if: steps.latest-state.outputs.promote_latest == 'true'
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
-        run: gh release edit "$TAG" --latest
+{{ read_latest_state() }}
+{{ mark_github_release_latest() }}

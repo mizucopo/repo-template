@@ -346,7 +346,7 @@ class DockerImageOwnerTest(unittest.TestCase):
         helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(helper.doCleanups)
         template = helper.copy_template_repository()
-        source_path = next(template.glob(".github/*/release.py.jinja"))
+        source_path = template / "_release_image_ownership.py.jinja"
         source = source_path.read_text()
         check = '''            expected = rust_asset_checksum(git, gh, uploaded)
             require(
