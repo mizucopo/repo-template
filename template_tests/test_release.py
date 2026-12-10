@@ -370,6 +370,58 @@ class NumberingRepository(unittest.TestCase):
 
 
 class UpstreamDockerNumberingTest(NumberingRepository):
+    def test_historical_manual_numbering_still_informs_single_image_publication(self):
+        version = "3.9.6-python3.14"
+        answers = (
+            "use_docker=true",
+            "use_gh_actions_docker_project_pipeline=true",
+            "docker_project_version_scheme=upstream-revision",
+        )
+        release = self.install_rendered_numbering(version, *answers)
+        policy_file = self.root / m.POLICY
+        policy = json.loads(policy_file.read_text())
+        policy["version"]["revision_policy"] = "authored"
+        publication = policy["publication"]
+        image = publication["images"][0]
+        publication.update(
+            github_release_prerelease=False,
+            latest_image=None,
+            images=[
+                {**image, "name": name, "tag": "{version}-" + name + "{revision_suffix}",
+                 "aliases": []}
+                for name in ("base", "process")
+            ],
+        )
+        policy_file.write_text(json.dumps(policy))
+        (self.root / "revision").write_text("r1\n")
+        source = self.commit("manually selected release inputs")
+        tag = version + "-r1"
+        numbered = self.commit(
+            f"chore(release): {tag}\n\nRepo-Template-Release: 1\n"
+            f"Release-Source: {source}\nRelease-Run: 1\n"
+            f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs:"
+        )
+        command(self.remote, "tag", tag, numbered)
+
+        with self.assertRaisesRegex(release.PreparationError, "Legacy Docker publication"):
+            release.prepare(self.git, self.gh, "2")
+        plan = release.publication_at(self.git, numbered)
+        self.assertFalse(plan["is_prerelease"])
+        self.assertEqual(
+            [image["tag"] for image in plan["images"]],
+            [version + "-base-r1", version + "-process-r1"],
+        )
+        self.assertEqual(release.prepare(self.git, self.gh, "1")["release_sha"], numbered)
+
+        self.install_rendered_numbering(
+            version, *answers, "docker_project_upstream_version_format=semver-python"
+        )
+        self.merge_pr(2)
+        with mock.patch.object(release, "image_digest", return_value=None):
+            result = release.prepare(self.git, self.gh, "2")
+        self.assertEqual(result["release_tag"], version + "-r2")
+        self.assertEqual(command(self.remote, "rev-parse", tag), numbered)
+
     def test_python_variant_migrates_to_immutable_numbered_stable_images(self):
         version = "3.9.6-python3.14"
         answers = (
@@ -377,14 +429,8 @@ class UpstreamDockerNumberingTest(NumberingRepository):
             "use_gh_actions_docker_project_pipeline=true",
             "docker_project_version_scheme=upstream-revision",
         )
-        self.install_rendered_numbering(
-            version, *answers,
-            "docker_project_release_layout=base-process",
-            "docker_project_authored_revision=true",
-            "docker_project_filter_release_push=true",
-        )
-        (self.root / "revision").write_text("")
-        legacy = self.commit("authored image pair")
+        (self.root / "version").write_text(version + "\n")
+        legacy = self.commit("source of the existing image pair")
         command(self.remote, "tag", version, legacy)
         self.gh.releases.append({"tag_name": version, "draft": False})
 
@@ -393,7 +439,6 @@ class UpstreamDockerNumberingTest(NumberingRepository):
             "docker_project_initial_revision_zero=true",
             "docker_project_upstream_version_format=semver-python",
         )
-        (self.root / "revision").unlink()
 
         with mock.patch.object(release, "image_digest", return_value=None):
             self.merge_pr(1)

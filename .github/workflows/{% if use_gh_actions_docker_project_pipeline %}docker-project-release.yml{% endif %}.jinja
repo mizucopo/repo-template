@@ -1,4 +1,3 @@
-{% set source_build = docker_project_build and docker_project_authored_revision | default(false) -%}
 {% from "_action_pins.yml.jinja" import action %}{% from '_dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
 {% from '_release_latest.yml.jinja' import read_latest_state, publish_latest_image, mark_github_release_latest with context -%}
 name: Docker Project Release
@@ -8,7 +7,7 @@ on:
     branches:
       - main
 {% if docker_project_filter_release_push %}{% from '_release_config_paths.yml.jinja' import release_paths with context %}    paths:
-{% set wake_paths = (release_paths if source_build else release_paths + ['.github/release.json', '.github/workflows/**', '.github/scripts/**']) | unique | list -%}
+{% set wake_paths = (release_paths + ['.github/release.json', '.github/workflows/**', '.github/scripts/**']) | unique | list -%}
 {% for path in wake_paths %}      - {{ path | tojson }}
 {% endfor %}{% endif %}  workflow_dispatch:
 
@@ -21,7 +20,7 @@ concurrency:
   queue: max
 
 jobs:
-{% if source_build %}{% include '_docker_project_source_release.yml.jinja' %}{% else %}{% include '_release_prepare.yml.jinja' %}
+{% include '_release_prepare.yml.jinja' %}
   release:
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
@@ -84,4 +83,3 @@ jobs:
 {% filter trim('\n') -%}
 {% include '_docker_image_owner_cleanup.yml.jinja' %}
 {% endfilter %}
-{% endif -%}

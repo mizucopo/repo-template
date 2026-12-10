@@ -181,12 +181,11 @@ jobs:
         with:
           python-version: "3.14"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Verify the generated dependent Docker images and smoke tests
+      - name: Verify the generated Docker image and smoke tests
         env:
           REPO_TEMPLATE_DOCKER_ENGINE: "1"
         run: |
           python -m pip install copier==9.17.1
-          python -m unittest discover -s template_tests -p 'test_docker_declarative_source.py'
           python -m unittest discover -s template_tests -p 'test_docker_workflow_unification.py' -k test_numbered_pipeline_real_docker_quality
 
   rust-release-smoke:

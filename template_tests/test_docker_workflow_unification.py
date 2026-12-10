@@ -70,7 +70,6 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.render(
             use_gh_actions_docker_project_pipeline=True,
             docker_project_version_scheme="upstream-revision",
-            docker_project_release_layout="single",
             docker_project_release_paths=["Dockerfile", "scripts/verify-version.sh"],
             docker_release_classification_job="check",
             docker_project_build={
