@@ -78,7 +78,9 @@ def policy_version_key(policy, version):
     if config.get("upstream_format") != "semver-python":
         return version_key(version, "semver")
     match = (
-        re.fullmatch(r"([0-9][0-9A-Za-z.-]*)-python([1-9][0-9]*)\.(0|[1-9][0-9]*)", version)
+        re.fullmatch(
+            r"([0-9][0-9A-Za-z.-]*)-python([1-9][0-9]*)\.(0|[1-9][0-9]*)", version
+        )
         if isinstance(version, str)
         else None
     )
@@ -822,7 +824,7 @@ def policy_at(git, commit):
             version["scheme"] == "upstream-revision"
             and version.get("revision_policy") != "authored"
             and version["upstream_format"] in ("semver", "semver-python"),
-            "upstream_format requires automatic upstream-revision and a supported format",
+            "Invalid upstream_format for automatic upstream-revision",
         )
     if "revision_policy" in version:
         require(
