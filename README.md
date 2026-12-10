@@ -45,4 +45,5 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 - 回答の意味、既定値、組み合わせの条件は [Copier 設定リファレンス](docs/repo-template/copier-options.md)
 - バージョン管理、配布先、公開条件は [リリースガイド](docs/repo-template/releases.md)
 - 共通設定の検査と構成の移行は [共通ポリシーの導入手順](docs/repo-template-policy-trust.md)
+- 公開リポジトリ向けの [GitHub App パイロット](policy_app/README.md) では、PRの Webhook を受け、テスト用マージコミットに検査結果を記録します。
 - テンプレートを変更する際のテストと CI は [テンプレートの検証](docs/repo-template/testing.md)

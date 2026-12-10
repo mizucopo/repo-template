@@ -10,6 +10,8 @@ _exclude:
   - "docs/repo-template"
   - "docs/repo-template/**"
   - "repo-template.code-workspace"
+  - "policy_app"
+  - "policy_app/**"
   - "template_tests"
   - "template_tests/**"
   - ".github/workflows/template-quality-checks.yml"
