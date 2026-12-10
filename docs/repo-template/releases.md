@@ -28,7 +28,7 @@ flowchart TD
     fix --> ci
     merge --> start["main への push で Release ワークフローが起動"]
     start --> history["対象 PR と前回の採番記録を確認"]
-    history --> eligible{"対象 PR があり、必要な分類ラベルが付いている？"}
+    history --> eligible{"対象 PR と release:* ラベルがある？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
     eligible -->|はい| number["採番し、バージョンファイルと該当するロックファイルを同期"]
     number --> tag["採番済みコミットに Git タグを作成"]
@@ -38,7 +38,7 @@ flowchart TD
     release --> pages["Releases 一覧と個別の Release ページに掲載"]
 ```
 
-SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布用 ZIP を検証します。
+SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。未定義の `release:*` ラベル、複数の分類ラベル、PR 本文の分類理由の欠落はエラーになります。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布用 ZIP を検証します。
 
 たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。採番済みコミットに `1.2.4` タグを作り、検証が通ると GitHub Release ページに掲載します。
 
@@ -64,7 +64,7 @@ flowchart TD
 Docker の起動・採番条件は、各プロジェクトのワークフローと `.github/release.json` の設定で決まります。
 
 - [n8n-extended](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json) は `version` の上流版を維持し、`revision` を自動採番します。分類ラベルは不要です。標準設定では、新しい squash merge があれば文書だけの変更も公開対象です。
-- [prefect-worker](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json) も上流版と自動改訂を使い、`filter_release_push: true` で自動公開を公開入力の変更に絞ります。起動パスの詳細と手動実行は、生成先の [`docs/docker-project-pipeline.md` の例](https://github.com/mizucopo/prefect-worker/blob/main/docs/docker-project-pipeline.md)を参照してください。
+- [prefect-worker](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json) も上流版と自動改訂を使い、`filter_release_push: true` で自動公開を公開入力の変更に絞ります。起動パスと手動実行の設定は、[prefect-worker の公開ワークフロー](https://github.com/mizucopo/prefect-worker/blob/main/.github/workflows/docker-project-release.yml)と [Copier 設定リファレンス](copier-options.md#プロジェクト-docker-パイプライン)を参照してください。
 - 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
 
 Docker の `:latest` は、設定で有効にした場合に安定版のイメージを指すよう更新する可変タグです。GitHub の Releases 一覧の **Latest** は GitHub Release に付く表示です。稼働環境へのデプロイが必要な場合は別工程です。
