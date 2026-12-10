@@ -40,7 +40,7 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 | タイミング | 主な検証 |
 | --- | --- |
 | PR | Ubuntu の 4 ジョブで回帰テストを分担し、各ジョブで 2 プロセスを使用。Actions 用 CodeQL、Docker の実ビルド、Linux x64・Windows x64・Windows ARM64 での Rust・Tauri 配布物の起動を検証。 |
-| main への push・手動実行 | macOS で回帰テスト全件を実行。公開構成の整形、Chrome 拡張から Tauri への移行の拒否ケース、Homebrew・Docker・各言語の Copier 更新などを検証。 |
+| main への push・手動実行 | macOS で回帰テスト全件を実行。公開構成の整形、共通ポリシーによる管理対象の削除拒否、Homebrew・Docker・各言語の Copier 更新などを検証。 |
 
 PR の回帰テストで使うモジュールと代表ケースは [pr_suite.py](../../template_tests/pr_suite.py) にあります。セキュリティ検査の回帰テストは公開 fixture を使い、サービスや認証情報は用意不要です。
 
