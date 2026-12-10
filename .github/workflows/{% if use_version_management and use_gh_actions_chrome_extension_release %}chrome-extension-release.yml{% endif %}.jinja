@@ -147,7 +147,24 @@ jobs:
             gh api --method POST "$upload_url?name=$asset_query" \
               -H 'Content-Type: application/zip' --input "$ZIP_PATH"
           fi
+      - name: Verify previously published distribution
+        if: steps.release-state.outputs.release_exists == 'true' && steps.release-state.outputs.release_is_draft != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_ID: {{ '${{ steps.release-state.outputs.release_id }}' }}
+          RELEASE_ASSET_NAME: {{ '${{ steps.release-metadata.outputs.zip_name }}' }}
+          INSPECT_DRAFT_RELEASES: "true"
+        run: |
+{% filter trim | indent(width=10, first=True) -%}
+{% include '_release_state_reader.sh.jinja' %}
+{% endfilter %}
+          test "$release_exists" = true
+          test "$release_is_draft" = false
+          test "$release_asset_exists" = true
+          python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
       - name: Publish complete draft
+        if: steps.release-state.outputs.release_is_draft == 'true' || steps.release-state.outputs.release_exists != 'true'
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
@@ -158,11 +175,9 @@ jobs:
 {% filter trim | indent(width=10, first=True) -%}
 {% include '_release_state_reader.sh.jinja' %}
 {% endfilter %}
+          test "$release_is_draft" = true
           test "$release_asset_exists" = true
           python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
-          if [ "$release_is_draft" != "true" ]; then
-            exit 0
-          fi
           is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
           notes_file="$RUNNER_TEMP/chrome-release-notes.md"
           python3 -I .github/scripts/release.py notes --draft-response "$RELEASE_RESPONSE" > "$notes_file"

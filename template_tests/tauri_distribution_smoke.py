@@ -99,7 +99,7 @@ fn fixture_ready() {
 
 
 def number_fixture(root, run_id):
-    """Seed the event checkout with a locally reserved Tauri release tag."""
+    """Seed a numbered candidate without a formal release tag."""
     spec = importlib.util.spec_from_file_location("release", root / ".github/scripts/release.py")
     release = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release)
@@ -120,11 +120,11 @@ def number_fixture(root, run_id):
         tree, source,
         f"chore(release): {tag}\n\nRepo-Template-Release: 1\n"
         f"Release-Source: {source}\nRelease-Run: {run_id}\n"
-        f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs: 1\n",
+        f"Release-Tag: {tag}\nRelease-Version: {version}\nRelease-PRs: 1\nRelease-Base: -\n",
     )
-    git.command(
-        "update-ref", f"refs/tags/{tag}", git.tag_object(commit, tag, marker=release.TAURI_NUMBERING_TAG)
-    )
+    candidate = release.candidate_ref(run_id).removeprefix("refs/heads/")
+    git.command("update-ref", f"refs/remotes/origin/{candidate}", commit)
+    assert not git.text("tag"), "The build must start before the formal tag exists"
     git.command("checkout", "--detach", source)
     return git, commit
 

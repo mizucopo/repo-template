@@ -236,6 +236,8 @@ raise SystemExit(subprocess.call([os.environ["REAL_GH"], *args]))
             self.succeeded("Upload missing distribution")
         if state["release_is_draft"] == "true" or state["release_exists"] != "true":
             self.succeeded("Publish complete draft")
+        else:
+            self.succeeded("Verify previously published distribution")
 
     def test_hidden_created_release_completes_and_published_rerun_preserves_assets(self):
         self.complete()

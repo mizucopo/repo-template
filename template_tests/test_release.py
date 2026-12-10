@@ -78,7 +78,6 @@ def number_release(controller, git, gh, run_id, control_commit=None):
         images = controller.publication_at(git, sha)["images"]
         verified = {"images": {image["name"]: "sha256:" + "a" * 64 for image in images}} if images else {}
         controller.finalize(git, gh, sha, run_id, verification=verified)
-        git.fetch_main()
     return candidate
 
 
@@ -2334,6 +2333,21 @@ class NumberMainTest(NumberingRepository):
         self.assertEqual(m.finalize(self.git, self.gh, first["release_sha"], "4"), oid)
         self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), first["release_sha"])
         self.assertEqual(command(self.remote, "rev-parse", "main"), first["release_sha"])
+
+    def test_finalize_installs_the_local_tag_for_release_notes(self):
+        self.merge_pr(1)
+        first = number_release(m, self.git, self.gh, "4")
+        self.sync()
+        self.merge_pr(2)
+        candidate = m.prepare(self.git, self.gh, "5")
+        tag = candidate["release_tag"]
+        self.assertNotIn(tag, command(self.root, "tag").splitlines())
+        m.finalize(self.git, self.gh, candidate["release_sha"], "5")
+        release = {
+            "tag_name": first["release_tag"], "draft": False, "prerelease": False,
+            "published_at": "2026-12-10T00:00:00Z",
+        }
+        self.assertEqual(m.previous_release_tag(self.git, tag, False, [release]), first["release_tag"])
 
     def test_concurrent_merge_keeps_the_original_candidate_without_tagging(self):
         for mode in ("main", "tag"):

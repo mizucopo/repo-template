@@ -905,9 +905,7 @@ def record_at(git, commit):
             require(sep and key[8:] not in fields, "Invalid release commit trailers")
             fields[key[8:]] = value.strip()
     required_fields = {"Source", "Run", "Tag", "Version", "PRs"}
-    require(
-        set(fields) - {"Base"} == required_fields, "Invalid release commit record"
-    )
+    require(set(fields) - {"Base"} == required_fields, "Invalid release commit record")
     require(
         SHA.fullmatch(fields["Source"]) and fields["Run"].isdigit(),
         "Invalid release source/run",
@@ -1203,7 +1201,10 @@ def preparation_input(git, gh, run_id, control_commit=None):
     prior = next((r for r in history if r["Run"] == str(run_id)), None)
     saved = saved_candidate(git, run_id)
     if saved:
-        require(not prior or saved == prior, "Release candidate differs from finalized history")
+        require(
+            not prior or saved == prior,
+            "Release candidate differs from finalized history",
+        )
         return {"record": saved}
     if prior:
         return {"record": prior}
@@ -1445,9 +1446,9 @@ def finalized_tag(git, record):
     oid = remote_ref(git, ref)
     if oid is None:
         return None
-    git.command("fetch", "--no-tags", "origin", ref)
+    git.command("fetch", "--no-tags", "origin", f"{ref}:{ref}")
     require(
-        git.text("rev-parse", "FETCH_HEAD") == oid
+        git.text("rev-parse", ref) == oid
         and git.text("rev-parse", oid + "^{commit}") == record["commit"],
         f"Release tag collision: {record['Tag']}",
     )
@@ -1531,7 +1532,8 @@ def finalize(git, gh, commit, run_id, *, verification=None, tag_trailers=None):
     )
     tag = record["Tag"]
     trailers = tag_trailers(plan, record["Version"]) if tag_trailers else ""
-    trailers = f"{trailers.rstrip()}\nRelease-Verification: {canonical(verification).decode().strip()}\n"
+    receipt = canonical(verification).decode().strip()
+    trailers = f"{trailers.rstrip()}\nRelease-Verification: {receipt}\n"
     marker = record.get("tag_marker")
     oid = git.tag_object(commit, tag, marker=marker, trailers=trailers)
     refs = [f"{oid}:refs/tags/{tag}"]
@@ -1549,7 +1551,7 @@ def finalize(git, gh, commit, run_id, *, verification=None, tag_trailers=None):
     except PreparationError:
         if remote_ref(git, f"refs/tags/{tag}") != oid:
             raise
-    verify_remote_tag(git, tag, oid)
+    require(finalized_tag(git, record) == oid, "Could not confirm the finalized tag")
     return oid
 
 
@@ -1721,16 +1723,23 @@ def latest(git, gh, commit):
             if args.action == "publish-images":
                 images = None
                 if digest := os.environ.get("VERIFIED_IMAGE_DIGEST"):
-                    image, = plan["publication"]["images"]
+                    (image,) = plan["publication"]["images"]
                     images = {image["name"]: digest}
                 publish_verified_images(git, gh, commit, run_id, images)
             else:
                 directory = os.environ.get("RELEASE_VERIFIED_DIR")
                 verification = {"files": verified_files(directory)} if directory else {}
 {% if use_tauri and use_gh_actions_tauri_build %}                finalize(
-                    git, gh, commit, run_id, verification=verification,
+                    git,
+                    gh,
+                    commit,
+                    run_id,
+                    verification=verification,
                     tag_trailers=lambda publication, version: tauri_tag_trailers(
-                        publication, version, run_id, os.environ["GITHUB_SHA"],
+                        publication,
+                        version,
+                        run_id,
+                        os.environ["GITHUB_SHA"],
                         Path(os.environ["GITHUB_EVENT_PATH"]),
                     ),
                 )
@@ -1738,7 +1747,9 @@ def latest(git, gh, commit):
 {% endif %}            values = {}
         elif args.action == "verify-rust-artifacts":
             rust_deliverables(
-                git, plan["publication"], os.environ["RELEASE_SHA"],
+                git,
+                plan["publication"],
+                os.environ["RELEASE_SHA"],
                 os.environ["RUST_RELEASE_DIR"],
             )
             values = {}
@@ -1747,7 +1758,9 @@ def latest(git, gh, commit):
             tag_oid = plan.get("numbering_tag_oid")
             if "Base" in record:
                 tag_oid = finalized_tag(git, record)
-                require(tag_oid, "Verified Git tag must exist before creating a release")
+                require(
+                    tag_oid, "Verified Git tag must exist before creating a release"
+                )
                 tag_verification(git, tag_oid)
             values = {
                 "release_id": create_release(
@@ -1767,7 +1780,10 @@ def latest(git, gh, commit):
                 require(oid, "Verified Git tag must exist")
                 receipts = tag_verification(git, oid)["files"]
                 release = json.loads(args.draft_response.read_text())
-                require(release["tag_name"] == record["Tag"], "Release tag differs from receipt")
+                require(
+                    release["tag_name"] == record["Tag"],
+                    "Release tag differs from receipt",
+                )
                 verify_release_uploads(git, gh, receipts, release["assets"])
             values = {}
         elif args.action == "notes":
@@ -1824,7 +1840,7 @@ def latest(git, gh, commit):
             record = record_at(git, os.environ["RELEASE_SHA"])
             values = {"tag_exists": str(finalized_tag(git, record) is not None).lower()}
         elif args.action in {"image-stage-plan", "image-stage-verify"}:
-            image, = plan["publication"]["images"]
+            (image,) = plan["publication"]["images"]
             stage = staged_image_tag(
                 os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], 0
             )
