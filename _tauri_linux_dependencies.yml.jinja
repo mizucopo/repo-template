@@ -1,5 +1,6 @@
       - name: Install Tauri Linux dependencies
-{% if tauri_matrix | default(false) %}        if: runner.os == 'Linux'
+{% if tauri_linux_condition | default('') %}        if: {{ tauri_linux_condition }}
+{% elif tauri_matrix | default(false) %}        if: runner.os == 'Linux'
 {% endif %}        shell: bash
         run: |
           sudo apt-get update

@@ -48,7 +48,7 @@ docker_project_build:
 ```
 
 The common pipeline checks and builds the image, runs the smoke argv entries,
-publishes and verifies the immutable tag. A thin optional `verify_script` may
+and stages the tested image. After validation it issues the Git tag, promotes the verified digest to the immutable image tag, and verifies that tag. A thin optional `verify_script` may
 assert product inputs that cannot be represented as a fixed Dockerfile line; it
 receives the exact version as its first argument and runs before quality builds
 without publication tokens. Declare it and the Dockerfile in
@@ -66,12 +66,12 @@ Add .github/scripts/docker-image-project.sh. It remains project-owned. The curre
 | Operation              | Behavior                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | quality                | Build checks, local build and smoke tests; nonzero on failure. No publication secrets in PR CI. |
-| publish NAME IMAGE_REF | Build and push the named image to the supplied reference.                                       |
+| publish NAME IMAGE_REF | Verify the named image and push it to the supplied candidate reference.                                       |
 | notes                  | Write nonempty release notes to stdout.                                                         |
 
 IMAGE_REPOSITORY is namespace/repository. DOCKER_RELEASE_PLAN points to the resolved JSON containing release_tag, images, latest_image and release_paths. Hooks do not number versions. The n8n example in docs/examples shows how to pass build arguments.
 
-The numbering tag exists before building. Same-commit image ownership markers and registry digests permit partial publication to resume; unknown ownership stops publication. Markers remain while publication is incomplete or partially fails. After publication and any required Latest promotion succeed, cleanup saves verified ownership evidence in the Release body and reads it back before deleting the `refs/heads/automation/docker-images/<image-tag>` refs.
+The build uses a numbered candidate SHA. The common workflow records the staged digests in the official Git tag after checks pass, then assigns those digests to the delivery tags. Same-commit image ownership markers and the recorded digests permit partial publication to resume. Markers remain while publication is incomplete or partially fails. After publication and any required Latest promotion succeed, cleanup saves verified ownership evidence in the Release body and reads it back before deleting the `refs/heads/automation/docker-images/<image-tag>` refs.
 
 Rerunning the original run after cleanup validates the numbering commit/tag and publication plan. Markers are recreated only when the completed Release's evidence exactly matches the release SHA and every image's destination and current registry digest. Missing, invalid or mismatched evidence, missing images, or registry/API lookup failures stop recovery. Existing images are reused without rebuilding or pushing them again. Recovery details follow [release.md](release.md).
 

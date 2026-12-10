@@ -8,11 +8,11 @@ import re
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from urllib import parse
 
 HOOK = Path(".github/scripts/docker-image-project.sh")
-OWNER = Path(".github/scripts/manage-docker-image-owner.sh")
 TAG_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
 NAME_PATTERN = re.compile(r"[a-z][a-z0-9_-]*\Z")
 REPOSITORY_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*\Z")
@@ -79,6 +79,7 @@ def resolve_plan() -> dict:
     return validate_plan(plan)
 
 
+@cache
 def release_controller():
     module_path = Path(__file__).with_name("release.py")
     spec = importlib.util.spec_from_file_location("numbering", module_path)
@@ -239,84 +240,47 @@ def docker_login() -> None:
         raise PipelineError("Could not log in to Docker Hub")
 
 
-def image_exists(plan: dict, tag: str, *, verify: bool = False) -> bool:
-    controller = release_controller()
-    image = {
-        "name": tag,
-        "registry": "dockerhub",
-        "repository": plan["image_repository"],
-        "tag": tag,
+def stage_images(plan, numbering, publication):
+    staged = [
+        {
+            **image,
+            "tag": numbering.staged_image_tag(
+                required_env("GITHUB_RUN_ID"), required_env("GITHUB_RUN_ATTEMPT"), index
+            ),
+        }
+        for index, image in enumerate(publication["images"])
+    ]
+{% if not docker_project_build %}    stage_plan = {
+        **plan, "images": [{"name": image["name"], "tag": image["tag"]} for image in staged],
+        "latest_image": None,
     }
-    try:
-        digest = (
-            controller.verify_published_image(image)
-            if verify
-            else controller.image_digest(image)
-        )
-    except controller.PreparationError as exc:
-        raise PipelineError(str(exc)) from exc
-    return digest is not None
+{% endif %}    digests = {}
+    for image in staged:
+        name = image["name"]
+        ref = f"{plan['image_repository']}:{image['tag']}"
+{% if docker_project_build %}        command("docker", "tag", f"repo-template-{name}:pr", ref, env=project_env())
+        command("docker", "push", ref, env=project_env())
+{% else %}        hook("publish", stage_plan, name, ref)
+{% endif %}        digests[name] = numbering.verify_published_image(image)
+    return digests
 
 
-def local_tag_commit(tag: str) -> str | None:
-    command("git", "fetch", "--force", "--tags")
-    result = subprocess.run(
-        ["git", "show-ref", "--tags", "--verify", "--quiet", f"refs/tags/{tag}"],
-        check=False,
-    )
-    if result.returncode == 1:
-        return None
-    if result.returncode != 0:
-        raise PipelineError(f"Could not inspect Git tag {tag}")
-    return command(
-        "git", "rev-list", "-n", "1", f"refs/tags/{tag}", capture=True
-    ).strip()
-
-
-def publish_images(plan, states, publish):
-    """Verify existing images and publish missing ones in declaration order."""
-    for image in plan["images"]:
-        if states[image["name"]]:
-            command("bash", str(OWNER), "verify", image["tag"])
-    if not all(states.values()):
-        docker_login()
-    refs = {}
-    for image in plan["images"]:
-        name, image_tag = image["name"], image["tag"]
-        ref = f"{plan['image_repository']}:{image_tag}"
-        if not states[name]:
-            command("bash", str(OWNER), "record", image_tag)
-            publish(name, ref, refs)
-            if not image_exists(plan, image_tag, verify=True):
-                raise PipelineError(f"Image was not published: {ref}")
-        refs[name] = ref
-
-
-def release(plan: dict, *, is_prerelease: bool{% if docker_project_build %}, spec, version{% endif %}) -> None:
+def release(plan, numbering, recorded{% if docker_project_build %}, spec{% endif %}):
     if required_env("GITHUB_REF") != "refs/heads/main":
         raise PipelineError("Docker project releases must run from main")
-    tag = plan["release_tag"]
+    git, gh = numbering.Git(), numbering.GitHub()
     commit = required_env("RELEASE_SHA")
-    tag_commit = local_tag_commit(tag)
-    if tag_commit != commit:
-        raise PipelineError(f"Git tag {tag} points to {tag_commit}, not {commit}")
-    existing_release = github_release(tag)
-    states = {
-        image["name"]: image_exists(plan, image["tag"])
-        for image in plan["images"]
-    }
-    if existing_release is not None and not all(states.values()):
-        state = "Draft" if existing_release["draft"] else "Published"
-        raise PipelineError(f"{state} release is missing images; refusing to change it")
-{% if docker_project_build %}    def publish(name, ref, refs):
-        docker_build(spec["images"][name], version, refs, ref, publish=True)
-        command("docker", "push", ref, env=project_env())
-
-    publish_images(plan, states, publish)
-{% else %}    publish_images(
-        plan, states, lambda name, ref, _refs: hook("publish", plan, name, ref)
-    )
-{% endif %}    if existing_release is None:
+    run_id = required_env("GITHUB_RUN_ID")
+    record = numbering.record_at(git, commit)
+    publication = recorded["publication"]
+    tagged = numbering.finalized_tag(git, record)
+    # A retry starts in a fresh runner and can still need to push a missing tag.
+    docker_login()
+    images = None if tagged else stage_images(plan, numbering, publication)
+    numbering.publish_verified_images(git, gh, commit, run_id, images)
+    existing_release = github_release(plan["release_tag"])
+    is_prerelease = publication["is_prerelease"]
+    if existing_release is None:
 {% if docker_project_build %}        notes = spec.get("notes", {}).get("introduction", "")
 {% else %}        notes = hook("notes", plan, capture=True)
         if not notes.strip():
@@ -439,7 +403,7 @@ def read_build_spec(plan):
     return spec
 
 
-def docker_build(entry, version, refs, image_ref, *, publish=False):
+def docker_build(entry, version, refs, image_ref):
     args = []
     if "platform" in entry:
         args.extend(("--platform", entry["platform"]))
@@ -450,7 +414,7 @@ def docker_build(entry, version, refs, image_ref, *, publish=False):
     args.extend(("--file", entry["dockerfile"], "--", entry.get("context", ".")))
     env = project_env()
     build = ("docker", "buildx", "build", "--builder", "default")
-    if not publish and entry.get("check", False):
+    if entry.get("check", False):
         command(*build, "--check", *args, env=env)
     command(*build, "--load", "--tag", image_ref, *args, env=env)
 
@@ -511,18 +475,17 @@ def build_quality(plan, version, spec):
             version = numbering.read_version(git, tree, numbering.policy_at(git, tree))
         build_quality(plan, version, spec)
     else:
-        release(plan, is_prerelease=recorded["publication"]["is_prerelease"],
-                spec=spec, version=recorded["generated_version"])
+        release(plan, numbering, recorded, spec)
 {% else %}    if action == "quality":
         hook("quality", plan)
     else:
-        release(plan, is_prerelease=recorded["publication"]["is_prerelease"])
+        release(plan, numbering, recorded)
 {% endif %}
 
 
 if __name__ == "__main__":
     try:
         main()
-    except {% if docker_project_build %}(PipelineError, OSError, ValueError){% else %}PipelineError{% endif %} as exc:
+    except (PipelineError, release_controller().PreparationError, OSError, ValueError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         raise SystemExit(1) from exc

@@ -89,14 +89,16 @@
           esac
 
 {% endif %}      - name: Build, archive and smoke Rust distribution
-        timeout-minutes: 40
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        timeout-minutes: 40
 {% if pr %}        run: python -I .github/scripts/rust-verified-distribution.py build
 {% else %}        env:
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python -I .github/scripts/release.py rust-build
 {% endif %}
 {% if rust_verified_distribution.smoke_archive is defined %}      - name: Run clean runtime smoke on the final archive
-        timeout-minutes: 25
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        timeout-minutes: 25
         env:
           RUST_ARCHIVE_SMOKE: {{ rust_verified_distribution.smoke_archive | tojson }}
         run: |
@@ -105,7 +107,8 @@
           sh "$RUST_ARCHIVE_SMOKE" "$RUST_RELEASE_TARGET" "$archive"
 
 {% endif %}      - name: Retain verified Rust distribution
-        uses: {{ action('actions/upload-artifact') }}
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        uses: {{ action('actions/upload-artifact') }}
         with:
           name: {{ "${{ format('rust-release-{0}', matrix.target) }}" }}
           path: {{ '${{ runner.temp }}/rust-release/${{ matrix.target }}' }}

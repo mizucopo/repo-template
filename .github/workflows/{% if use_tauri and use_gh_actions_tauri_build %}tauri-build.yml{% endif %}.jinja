@@ -79,6 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_sha: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+      needs_artifacts: {{ '${{ steps.decision.outputs.needs_artifacts }}' }}
       needs_build: {{ '${{ steps.decision.outputs.needs_build }}' }}
       zip_prefix: {{ '${{ steps.metadata.outputs.zip_prefix }}' }}
       is_prerelease: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
@@ -140,11 +141,17 @@ jobs:
         id: decision
         env:
           RELEASE_ASSET_EXISTS: {{ '${{ steps.release-state.outputs.release_asset_exists }}' }}
+          TAG_EXISTS: {{ '${{ steps.release-state.outputs.tag_exists }}' }}
         run: |
-          if [ "$RELEASE_ASSET_EXISTS" = "true" ]; then
+          if [ "$TAG_EXISTS" = "true" ]; then
             echo "needs_build=false" >> "$GITHUB_OUTPUT"
           else
             echo "needs_build=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$RELEASE_ASSET_EXISTS" = "true" ]; then
+            echo "needs_artifacts=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_artifacts=true" >> "$GITHUB_OUTPUT"
           fi
 
   quality:
@@ -271,8 +278,8 @@ jobs:
 {% if release_updater_targets %}          name: {{ '${{ env.ZIP_PREFIX }}-${{ matrix.platform }}.zip' }}
 {% endif %}          path: {{ tauri_zip_output(distribution_targets) }}
           archive: false
-{% if release_updater_targets %}          overwrite: true
-{% endif %}          if-no-files-found: error
+          overwrite: true
+          if-no-files-found: error
 
   publish:
     env:
@@ -280,7 +287,7 @@ jobs:
     permissions:
       contents: write
     needs: [preflight, quality, build]
-    if: {{ "${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
+    if: {{ "${{ !cancelled() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}" }}
     runs-on: ubuntu-latest
     steps:{{ checkout_numbered_release() }}
 {% include '_release_checkout.yml.jinja' %}{% if release_updater_targets %}
@@ -289,7 +296,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y minisign
 {% endif %}
       - name: Download distribution ZIPs
-        if: needs.preflight.outputs.needs_build == 'true'
+        if: needs.preflight.outputs.needs_artifacts == 'true'
         uses: {{ action('actions/download-artifact') }}
         with:
           pattern: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}-{{ '*' if release_updater_targets else '*.zip' }}
@@ -298,7 +305,7 @@ jobs:
           skip-decompress: true
 
       - name: Verify distribution ZIPs
-        if: needs.preflight.outputs.needs_build == 'true'
+        if: needs.preflight.outputs.needs_artifacts == 'true'
         env:
           ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
         run: |
@@ -316,6 +323,17 @@ jobs:
             fi
             unzip -tq "$zip_path"
           done
+
+{% if release_updater_targets %}      - name: Verify signed updater artifacts
+        if: needs.preflight.outputs.needs_artifacts == 'true' && needs.preflight.outputs.is_prerelease == 'false'
+        env:
+          ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
+        run: python -I .github/scripts/tauri-updater.py verify-local "$RUNNER_TEMP/release-assets"
+{% endif %}      - name: Finalize verified Git tag
+        env:
+          GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
+          RELEASE_VERIFIED_DIR: {{ "${{ needs.preflight.outputs.needs_artifacts == 'true' && format('{0}/release-assets', runner.temp) || '' }}" }}
+        run: python -I .github/scripts/release.py finalize
 
       - name: Create GitHub Release
         env:
@@ -430,6 +448,7 @@ jobs:
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
           fi
+          python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
           notes_file="$RUNNER_TEMP/tauri-release-notes.md"
           python3 -I .github/scripts/release.py notes > "$notes_file"
           gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$release_id" \

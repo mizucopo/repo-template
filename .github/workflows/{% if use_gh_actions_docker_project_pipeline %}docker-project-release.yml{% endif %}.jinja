@@ -45,11 +45,12 @@ jobs:
           python-version: "3.14"
 
       - name: Validate project images
+        if: needs.prepare.outputs.finalized != 'true'
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality
 
-      - name: Publish missing images and GitHub Release
+      - name: Finalize tag and publish verified images and GitHub Release
         id: publish
         env:
           IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}

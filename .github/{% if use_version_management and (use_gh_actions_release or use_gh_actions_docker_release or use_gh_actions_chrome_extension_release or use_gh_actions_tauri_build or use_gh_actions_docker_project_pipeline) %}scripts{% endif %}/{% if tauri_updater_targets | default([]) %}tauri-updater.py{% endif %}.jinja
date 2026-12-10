@@ -123,6 +123,15 @@ def verify_signature(package, signature, key, version):
     require(package.is_file() and package.stat().st_size > 0, f"Missing updater package: {package.name}")
     encoded = signature.read_text(encoding="ascii")
     decoded = base64.b64decode(encoded, validate=True)
+    if args.action == "verify-local":
+        directory = Path(args.input)
+        updater.manifest(directory)
+        if updater.mac_zip:
+            require(
+                same_mac_bundle(directory / updater.mac_package, directory / updater.mac_zip),
+                "macOS ZIP and updater archive contain different application bundles",
+            )
+        return
     with tempfile.TemporaryDirectory() as scratch:
         public = Path(scratch) / "updater.pub"
         signed = Path(scratch) / "updater.minisig"
@@ -370,7 +379,7 @@ def read_release_api(path, *, missing=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("config", "stage", "draft", "verify-draft", "promote"))
+    parser.add_argument("action", choices=("config", "stage", "verify-local", "draft", "verify-draft", "promote"))
     parser.add_argument("input")
     args = parser.parse_args()
     require(
@@ -396,6 +405,15 @@ def main():
                 )
         return
     updater = ReleaseUpdater(load(Path(os.environ["RELEASE_PLAN_OUTPUT"])), prefix)
+    if args.action == "verify-local":
+        directory = Path(args.input)
+        updater.manifest(directory)
+        if updater.mac_zip:
+            require(
+                same_mac_bundle(directory / updater.mac_package, directory / updater.mac_zip),
+                "macOS ZIP and updater archive contain different application bundles",
+            )
+        return
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         if args.action == "promote":

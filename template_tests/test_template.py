@@ -2167,10 +2167,10 @@ except m.PreparationError as exc:
                     workflow = (
                         destination / ".github/workflows/docker-release.yml"
                     ).read_text()
-                    build_step = workflow.split("      - name: Build and push immutable image\n", 1)[1]
+                    build_step = workflow.split("      - name: Build candidate image\n", 1)[1]
                     build_step = build_step.split("      - name:", 1)[0]
                     self.assertIn(
-                        "if: steps.image-state.outputs.version_exists != 'true'",
+                        "if: steps.release-state.outputs.tag_exists != 'true'",
                         build_step,
                     )
                     if expected_platforms is None:
@@ -2181,7 +2181,7 @@ except m.PreparationError as exc:
                     if needs_qemu:
                         self.assertIn(
                             "      - name: Set up QEMU\n"
-                            "        if: steps.image-state.outputs.version_exists != 'true'",
+                            "        if: steps.release-state.outputs.tag_exists != 'true'",
                             workflow,
                         )
                         self.assertLess(
@@ -3296,11 +3296,14 @@ except m.PreparationError as exc:
                 output.unlink()
                 decision = self.run_process(
                     ["bash", "-e"], project, script=decision_script,
-                    env={**env, "RELEASE_ASSET_EXISTS": values["release_asset_exists"]},
+                    env={**env, "RELEASE_ASSET_EXISTS": values["release_asset_exists"],
+                         "TAG_EXISTS": values["tag_exists"]},
                 )
                 self.assertEqual(decision.returncode, 0, decision.stdout)
                 self.assertEqual(
-                    output.read_text(), f"needs_build={str(expected == 'build').lower()}\n"
+                    output.read_text(),
+                    f"needs_build={str(tag_ref is None).lower()}\n"
+                    f"needs_artifacts={str(expected == 'build').lower()}\n",
                 )
 
     def test_tauri_release_rejects_unverifiable_push_repository(self) -> None:
