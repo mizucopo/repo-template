@@ -28,7 +28,7 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 
 | 構成 | 設定と使い方 |
 | --- | --- |
-| Python | `python_project_kind=application` では、既定でプロジェクト自体のインストールを省き、`src/` 直下のモジュールを直接実行します。`package` と `library` は import パッケージとビルド設定を生成します。Docker も同じ構成とインストール方針を使います。 |
+| Python | 既定では依存関係だけをインストールし、`src/` 直下のモジュールを直接実行します。既存プロジェクトで editable install を使う場合は `python_application_editable=true` を設定します。Docker でもプロジェクトのインストール方針に合わせます。 |
 | Rust | 基本の品質チェックは rustfmt、Clippy、Cargo test です。生成先の `.codex/languages/rust.md` で実行コマンドを確認できます。 |
 | Chrome 拡張・Tauri | ローカルの品質チェックは `npm run check` です。両方が `package.json` と `src/` を使うため、どちらか一方を選びます。 |
 | Rust CLI と Tauri | `use_rust=true` と `use_tauri=true` で併用できます。ルートの CLI と `src-tauri/` のアプリに、それぞれ品質チェックと Dependabot の設定を生成します。公開は [Tauri ZIP](releases.md#公開方式を選ぶ)に対応します。 |

@@ -295,13 +295,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_release_paths_follow_runtime_sources_and_publication(self):
         runtimes = [
             ((), ["version"]),
-            *[
-                (
-                    ("use_python=true", f"python_project_kind={kind}"),
-                    ["pyproject.toml"],
-                )
-                for kind in ("application", "package", "library")
-            ],
+            (("use_python=true",), ["pyproject.toml"]),
             (("use_rust=true",), ["Cargo.toml"]),
             (
                 ("use_chrome_extension=true",),

@@ -87,20 +87,10 @@ python_version:
   when: "{{ use_python }}"
   help: "Python バージョン"
 
-python_project_kind:
-  type: str
-  default: "application"
-  when: "{{ use_python }}"
-  choices:
-    - application
-    - package
-    - library
-  help: "Python projectの種類（applicationはsrc直下、package/libraryはimport packageを生成）"
-
 python_mypy_import_root:
   type: str
   default: "src"
-  when: "{{ use_python and python_project_kind == 'application' }}"
+  when: "{{ use_python }}"
   choices:
     - src
     - repository
@@ -109,13 +99,13 @@ python_mypy_import_root:
 python_mypy_explicit_package_bases:
   type: bool
   default: true
-  when: "{{ use_python and python_project_kind == 'application' }}"
+  when: "{{ use_python }}"
   help: "mypyで明示的package basesを使う。既存のsrc packageの通常探索にはfalse"
 
 python_application_editable:
   type: bool
   default: false
-  when: "{{ use_python and python_project_kind == 'application' }}"
+  when: "{{ use_python }}"
   help: "uvで既存application自体をeditable installする（build方式は変えない）"
 
 python_pytest_coverage_minimum:
@@ -184,24 +174,6 @@ python_include_legacy_stub_dependencies:
   default: true
   when: "{{ use_python }}"
   help: "既存の decouple/requests stubs をdev依存に含める（不要ならfalse）"
-
-python_package_name:
-  type: str
-  default: "{{ project_name | replace('-', '_') }}"
-  when: "{{ use_python and python_project_kind != 'application' }}"
-  help: "Python import package名（snake_case）"
-  validator: >-
-    {% set python_keywords = [
-      'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue',
-      'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from',
-      'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not',
-      'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield'
-    ] %}
-    {% if not (python_package_name | regex_search('^[a-z][a-z0-9_]*$')) %}
-    Python import package名は小文字の英字から始まるsnake_caseで入力してください。
-    {% elif python_package_name in python_keywords %}
-    Python import package名にはPython予約語を使用できません。
-    {% endif %}
 
 use_rust:
   type: bool
