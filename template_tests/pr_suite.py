@@ -54,6 +54,7 @@ REPRESENTATIVE_CASES = {
     ),
     "test_docker_workflow_unification.DockerWorkflowUnificationTest": (
         "test_existing_docker_release_gates_render_without_local_workflow",
+        "test_numbered_single_image_draft_has_one_generated_distribution_section",
         "test_numbered_single_image_keeps_existing_jobs_and_auto_publication",
         "test_unsafe_script_or_context_is_rejected",
     ),

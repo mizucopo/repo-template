@@ -148,9 +148,57 @@ def release_notes(git, gh, plan, releases, supplement=""):
     )
 
 
-def draft_release_notes(git, gh, plan, body):
-    if body.startswith(DRAFT_SUPPLEMENT):
-        supplement = body.removeprefix(DRAFT_SUPPLEMENT)
+{% if use_gh_actions_docker_project_pipeline and docker_project_build %}def remove_legacy_docker_summary(git, plan, supplement):
+    if "## " not in supplement:
+        return supplement
+    # Match the entire summary emitted by the legacy declarative builder,
+    # including the configured labels, immutable refs and registry link.
+    spec = Path(git.root, ".github/docker-project-build.json")
+    notes = json.loads(spec.read_text()).get("notes", {})
+    introduction = notes.get("introduction", "")
+    lines = [f"## {notes.get('heading', 'Docker images')}", ""]
+    if introduction:
+        lines.extend((introduction, ""))
+    for image in plan["images"]:
+        name = image["name"]
+        label = notes.get("labels", {}).get(name, name)
+        lines.append(f"- {label}: `{image['repository']}:{image['tag']}`")
+    repository = plan["images"][0]["repository"]
+    lines.extend(("", f"Docker Hub: https://hub.docker.com/r/{repository}"))
+    summary = r"\r?\n".join(map(re.escape, lines))
+    # A release note may quote the exact summary as a Markdown code example.
+    pattern = re.compile(
+        r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>[^\r\n]*)"
+        r"|^" + summary + r"(?=\r?$)",
+        re.MULTILINE,
+    )
+    fence = ""
+    generated = None
+    for match in pattern.finditer(supplement):
+        if delimiter := match["fence"]:
+            info = match["info"]
+            if fence:
+                if delimiter.startswith(fence) and not info.strip():
+                    fence = ""
+            elif delimiter.startswith("~") or "`" not in info:
+                fence = delimiter
+        elif not fence:
+            if generated is not None:
+                return supplement
+            generated = match
+    if generated is None:
+        return supplement
+    prefix = supplement[: generated.start()]
+    suffix = supplement[generated.end() :]
+    if introduction:
+        return prefix + introduction + suffix
+    return prefix + suffix.lstrip("\r\n")
+
+
+{% endif %}def draft_release_notes(git, gh, plan, body):
+    marker, separator, after_marker = body.partition("\n")
+    if separator and marker.rstrip("\r") == DRAFT_SUPPLEMENT.rstrip("\n"):
+        supplement = after_marker
     else:
         # Older drafts stored the API-generated text directly. Keep any text
         # after GitHub's changelog and generate the comparison again.
@@ -171,8 +219,9 @@ def draft_release_notes(git, gh, plan, body):
         ):
             supplement = body[link.end() :]
         else:
-            supplement = body
-    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
+            return release_notes(git, gh, plan, gh.pages("/releases"), body)
+{% if use_gh_actions_docker_project_pipeline and docker_project_build %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
+{% endif %}    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 
 def create_release(gh, plan, *, git=None, target_sha=None, tag_oid=None):
