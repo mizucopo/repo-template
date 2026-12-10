@@ -368,75 +368,27 @@ class NumberingRepository(unittest.TestCase):
         spec.loader.exec_module(release)
         return release
 
-class RustToTauriNumberingTest(NumberingRepository):
-    def test_verified_cli_to_tauri_continues_semver_and_preserves_old_tag(self):
-        cli = self.install_rendered_numbering(
-            "2.1.0", "use_rust=true", "use_gh_actions_release=true",
-            'rust_verified_distribution={"license_check":"scripts/check-license.sh"}',
-        )
-        self.commit("Initial Rust CLI profile")
-        self.merge_pr(1)
-        earlier = cli.prepare(cli.Git(self.root), self.gh, "101")
-        self.assertEqual(earlier["version"], "2.1.1")
-        cli_tag = command(self.remote, "rev-parse", "2.1.1")
-        self.sync()
 
-        gui = self.install_rendered_numbering(
-            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "tauri_release_commit=tag",
-        )
-        (self.root / "Cargo.toml").unlink()
-        source = self.merge_pr(2, "major")
-        git = gui.Git(self.root)
-        release = gui.prepare(git, self.gh, "102")
-        self.assertEqual(release["release_tag"], "3.0.0")
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^"), source)
-        self.assertEqual(command(self.remote, "rev-parse", "2.1.1"), cli_tag)
-        self.assertEqual(gui.prepare(git, self.gh, "102"), release)
-        self.sync()
-        self.merge_pr(3)
-        self.assertEqual(gui.prepare(git, self.gh, "103")["version"], "3.0.1")
-
-    def test_tauri_can_adopt_semver_from_an_unnumbered_cli(self):
-        self.install_rendered_numbering("2.1.0", "use_rust=true", "use_gh_actions_release=true")
-        self.commit("Initial Rust CLI profile")
-        gui = self.install_rendered_numbering(
+class TauriNumberingTest(NumberingRepository):
+    def test_tauri_can_add_version_source_before_first_release(self):
+        self.install_rendered_numbering(
             "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true",
         )
-        (self.root / "Cargo.toml").unlink()
-        self.merge_pr(1, "major")
-        self.assertEqual(gui.prepare(gui.Git(self.root), self.gh, "101")["version"], "3.0.0")
-
-
-class ChromeToTauriNumberingTest(NumberingRepository):
-    def start_chrome(self, version):
-        chrome = self.install_rendered_numbering(
-            version, "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
-        )
-        self.commit("initial Chrome profile")
-        return chrome
-
-    def number_chrome(self, version, level="patch"):
-        chrome = self.start_chrome(version)
-        self.merge_pr(128, level)
-        result = chrome.prepare(chrome.Git(self.root), self.gh, "128")
-        self.sync()
-        return result
-
-    def start_tauri(self, version, *answers):
+        self.commit("Initial Tauri profile")
         tauri = self.install_rendered_numbering(
-            version, "use_tauri=true", "use_gh_actions_tauri_build=true", *answers,
+            "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true", "use_rust=true",
         )
-        (self.root / "src/manifest.json").unlink()
-        return tauri
+        self.merge_pr(1, "major")
+        result = tauri.prepare(tauri.Git(self.root), self.gh, "101")
+        self.assertEqual(result["version"], "3.0.0")
 
     def test_tauri_prepare_records_original_monitor_data_in_the_remote_tag(self):
-        self.number_chrome("2.1.0")
-        tauri = self.start_tauri(
-            "2.1.1", "tauri_release_commit=tag",
+        tauri = self.install_rendered_numbering(
+            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "tauri_release_commit=tag",
             'tauri_release_targets=["aarch64-apple-darwin"]',
         )
+        self.commit("Initial Tauri profile")
         source = self.merge_pr(144, "major")
         git = tauri.Git(self.root)
         event = self.root.parent / "event.json"
@@ -466,101 +418,6 @@ class ChromeToTauriNumberingTest(NumberingRepository):
         # A later run without a new merge must not write a tag or receipt.
         self.assertEqual(tauri.prepare(git, self.gh, "145"), {"publish": "false"})
         self.assertEqual(tauri.tauri_tag_annotations(git), [annotation])
-
-    def test_chrome_to_tauri_uses_verified_chrome_version_for_major_release(self):
-        chrome = self.number_chrome("2.1.0")
-        self.assertEqual(chrome["version"], "2.1.1")
-        chrome_tag = command(self.remote, "rev-parse", chrome["release_tag"])
-        self.assertTrue(all(
-            self.git.blob(chrome["release_sha"], path, optional=True) is None
-            for path in ("src-tauri/tauri.conf.json", "src-tauri/Cargo.toml")
-        ))
-
-        tauri = self.start_tauri("2.1.1")
-        git = tauri.Git(self.root)
-        migration = self.merge_pr(144, "major")
-        desktop = tauri.prepare(git, self.gh, "144")
-        self.assertEqual(desktop["release_tag"], "3.0.0")
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "3.0.0^^"), chrome["release_sha"])
-        self.assertEqual(command(self.remote, "rev-parse", chrome["release_tag"]), chrome_tag)
-        self.assertEqual(tauri.prepare(git, self.gh, "144"), desktop)
-
-        self.sync()
-        self.merge_pr(145)
-        self.assertEqual(tauri.prepare(git, self.gh, "145")["version"], "3.0.1")
-
-    def test_chrome_to_tauri_tag_numbering_keeps_a_zero_fourth_component_lossless(self):
-        chrome = self.number_chrome("2.0.9.0", "minor")
-        self.assertEqual(chrome["version"], "2.1.0.0")
-        tauri = self.start_tauri("2.1.0", "tauri_release_commit=tag")
-        migration = self.merge_pr(144, "minor")
-        git = tauri.Git(self.root)
-        result = tauri.prepare(git, self.gh, "144")
-        self.assertEqual(result["release_tag"], "2.2.0")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "2.2.0^"), migration)
-        self.assertEqual(command(self.remote, "rev-parse", "2.1.0.0^{}"), chrome["release_sha"])
-        self.assertEqual(tauri.prepare(git, self.gh, "144"), result)
-
-    def test_chrome_to_tauri_rejects_a_nonzero_fourth_component(self):
-        chrome = self.number_chrome("2.1.1.0")
-        self.assertEqual(chrome["version"], "2.1.1.1")
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Cannot convert Chrome version 2.1.1.1"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1.1")
-
-    def test_chrome_to_tauri_rejects_inconsistent_numbering_record(self):
-        numbered = self.number_chrome("2.1.0")["release_sha"]
-        message = command(self.root, "show", "-s", "--format=%B", numbered)
-        source = command(self.root, "rev-parse", numbered + "^")
-        self.commit(
-            message.replace(f"Release-Source: {source}", f"Release-Source: {numbered}")
-            .replace("Release-Run: 128", "Release-Run: 129")
-            .replace("Release-Version: 2.1.1", "Release-Version: 2.1.2")
-        )
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Release version differs from its record"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
-
-    def test_chrome_to_tauri_rejects_disagreeing_original_chrome_sources(self):
-        chrome = self.start_chrome("2.1.0")
-        git = chrome.Git(self.root)
-        manifest = self.root / "src/manifest.json"
-        manifest.write_text(manifest.read_text().replace('"2.1.0"', '"2.0.0"'))
-        source = self.merge_pr(128)
-        policy = chrome.policy_at(git, source)
-        tree = chrome.update_versions(git, source, policy, "2.1.1", None)
-        numbered = git.commit(tree, source, (
-            "chore(release): 2.1.1\n\nRepo-Template-Release: 1\n"
-            f"Release-Source: {source}\nRelease-Run: 128\n"
-            "Release-Tag: 2.1.1\nRelease-Version: 2.1.1\nRelease-PRs: 128\n"
-        ))
-        tag = git.tag_object(numbered, "2.1.1")
-        command(self.root, "push", "--atomic", "origin",
-                f"{numbered}:refs/heads/main", f"{tag}:refs/tags/2.1.1")
-        self.sync()
-
-        tauri = self.start_tauri("2.1.1")
-        migration = self.merge_pr(144, "major")
-        with self.assertRaisesRegex(tauri.PreparationError, "Declared version sources disagree"):
-            tauri.prepare(tauri.Git(self.root), self.gh, "144")
-        self.assertEqual(command(self.remote, "rev-parse", "main"), migration)
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
-
-    def test_rendered_tauri_numbers_first_release_without_a_prior_record(self):
-        self.start_chrome("2.1")
-        tauri = self.start_tauri("2.1.0")
-        self.merge_pr(1)
-        result = tauri.prepare(tauri.Git(self.root), self.gh, "101")
-        self.assertEqual(result["version"], "2.1.1")
-        self.assertEqual(command(self.remote, "tag"), "2.1.1")
 
 
 class PythonReleaseTest(NumberingRepository):

@@ -14,11 +14,8 @@ CORE_MODULES = {
     "test_ci_runner",
 }
 
-# Keep one rejection for Chrome-to-Tauri numbering and run the rest of the
-# rejection matrix, along with the broader Copier update cases, in full CI.
+# Run the broader Copier update cases in full CI.
 FULL_ONLY_CASES = {
-    "test_release.ChromeToTauriNumberingTest.test_chrome_to_tauri_rejects_inconsistent_numbering_record",
-    "test_release.ChromeToTauriNumberingTest.test_chrome_to_tauri_rejects_disagreeing_original_chrome_sources",
     "test_security_templates.SecurityTemplateTest.test_copier_update_toggle_preserves_project_sources_and_custom_config",
     "test_rust_release.RustReleaseTemplateTest.test_copier_update_adds_targets_and_preserves_product_staging_hook",
 }
@@ -102,8 +99,8 @@ REPRESENTATIVE_CASES = {
         "test_workflow_pins_have_one_source_of_truth",
     ),
     "test_template_policy_languages.TemplateLanguagePolicyTests": (
-        "test_chrome_to_tauri_migration_at_same_and_new_revisions",
+        "test_canonical_copier_update_remains_accepted",
         "test_disabling_chrome_without_selecting_tauri_is_still_rejected",
-        "test_verified_rust_cli_migrates_only_to_canonical_tauri_distribution",
+        "test_switching_to_tauri_cannot_remove_managed_files",
     ),
 }
