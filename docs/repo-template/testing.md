@@ -1,0 +1,69 @@
+# テンプレートの検証
+
+## ローカルテスト
+
+リポジトリのルートで実行します。CI が使う Python、Copier、各種ツールのバージョンは [template-quality-checks.yml](../../.github/workflows/template-quality-checks.yml) に定義しています。
+
+```sh
+python3 -m unittest discover -s template_tests -p 'test_*.py'
+```
+
+CI と同じ分割で実行する場合は、一覧を表示して対象ジョブを選びます。`--jobs` では全件を指定したプロセス数で実行します。
+
+```sh
+python3 -m template_tests.run_template_tests --list-pr-shards
+python3 -m template_tests.run_template_tests --pr-shard 1
+python3 -m template_tests.run_template_tests --jobs 3
+```
+
+### ワークフローの構文検査
+
+`concurrency.queue` と `cache-mode` に対応した actionlint を、固定した上流コミットからビルドします。Git と Go 1.25 以降を用意します。[actionlint PR #654](https://github.com/rhysd/actionlint/pull/654)・[actionlint PR #745](https://github.com/rhysd/actionlint/pull/745)
+
+```sh
+bash .github/scripts/install-actionlint.sh
+export PATH="$PWD/.tools/bin:$PATH"
+```
+
+ダウンロードとビルドが成功すると、リポジトリ内の `.tools/bin` にバイナリを配置します。生成先でワークフローを検証する場合も、同じスクリプトを使えます。
+
+### Docker のビルド入力を検証する
+
+ローカルの Docker ビルダーで、ルートとサブディレクトリのビルド入力の除外を確認します。公開テスト文字列からなる fixture を使います。ビルダーを切り替える場合は `DOCKER_CONTEXT` を指定します。
+
+```sh
+REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p 'test_template.py' -k filters_real_build_inputs
+```
+
+## CI の検証範囲
+
+| タイミング | 主な検証 |
+| --- | --- |
+| PR | Ubuntu の 4 ジョブで回帰テストを分担し、各ジョブで 2 プロセスを使用。Actions 用 CodeQL、Docker の実ビルド、Linux x64・Windows x64・Windows ARM64 での Rust・Tauri 配布物の起動を検証。 |
+| main への push・手動実行 | macOS で回帰テスト全件を実行。公開構成の整形、Chrome 拡張から Tauri への移行の拒否ケース、Homebrew・Docker・各言語の Copier 更新などを検証。 |
+
+PR の回帰テストで使うモジュールと代表ケースは [pr_suite.py](../../template_tests/pr_suite.py) にあります。セキュリティ検査の回帰テストは公開 fixture を使い、サービスや認証情報は用意不要です。
+
+PR の macOS ARM64 配布確認は、Linux ジョブがマージ差分を調べ、Rust・Tauri のどちらを実行するか決めます。文書だけの差分では省略し、共通の入力が変わった場合や差分を判定できない場合は両方を実行します。判定理由は実行サマリーに出ます。`template-quality-checks` は回帰テスト、または必要な macOS 検査が失敗・キャンセル・欠落した場合に失敗します。
+
+CI では、Rust CLI を併用し、タグへの採番と起動検証を有効にした Tauri 配布ワークフローを生成し、Actions 用 CodeQL で解析します。
+
+## 実行時間を比較する
+
+PR のログはケース別の時間、実行サマリーはワーカー別の結果と時間、Copier などのコマンド時間を表示します。分割に偏りが出た場合は、時間のかかるケースの実測値を [pr_test_timings.json](../../template_tests/pr_test_timings.json) に反映します。
+
+GitHub CLI が使える環境では、実行 ID と試行番号を指定して比較できます。
+
+```sh
+python3 template_tests/actions_timing.py 46374741783/1 46374741783/2
+```
+
+レポートは、試行開始から最終ジョブ完了までの時間、各ジョブの待機時間、依存ジョブ完了から Rust 起動検証開始までの時間、各ステップの実行時間を表示します。起点は初回が `created_at`、再実行がその試行の `run_started_at` です。ワークフロー全体を再実行すれば同じ範囲を比較でき、キャッシュヒットは実行サマリーに出ます。
+
+## 共通 Action の参照を更新する
+
+生成ワークフローでは [`_action_pins.yml.jinja`](../../_action_pins.yml.jinja) から、公式タグに対応する完全なコミット SHA とバージョン注記を出力します。採用先の Dependabot などで先に更新された場合は、公式タグと互換性を確認してから上流の固定値を更新します。テンプレート自身の CI は SHA を直接指定し、共通の固定値と一致することをテストします。
+
+## GitHub API の読み取り再試行
+
+共有の GitHub REST クライアントは、HTTP 502・503・504 や通信タイムアウト時に、1 回につき最大 30 秒、合計 3 回まで試行します。待機時間は 1 秒、2 秒です。一覧では失敗したページだけを再取得し、最初の失敗した試行の開始から 93 秒、または一時障害 12 回で打ち切ります。コミットと PR の GraphQL 照会には、別途バッチ縮小と全体の上限があります。公開や Issue 作成などの書き込みは、処理ごとの照合・再開手順に従います。
