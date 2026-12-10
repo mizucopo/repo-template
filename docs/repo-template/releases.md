@@ -52,9 +52,11 @@ SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `rel
 flowchart TD
     merge["PR の変更内容を確認し、CI 成功後に main へ squash merge"]
     merge --> start["main への push で Docker の公開ワークフローが起動"]
-    start --> eligible{"対象 PR に有効な分類ラベルがある？"}
+    start --> eligible{"対象 PR に分類ラベルがある？"}
     eligible -->|いいえ| skip["採番・公開をスキップ"]
-    eligible -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
+    eligible -->|はい| classification{"ラベルと分類理由の検証に成功？"}
+    classification -->|いいえ| invalid["分類エラーで停止"]
+    classification -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
     number --> build["同じ候補 SHA でイメージをビルド・検証"]
     build -->|失敗・中断| stop["正式 Git タグと配布用イメージタグを発行せず停止"]
     build -->|全件成功| confirm["main と版の競合を再確認"]
