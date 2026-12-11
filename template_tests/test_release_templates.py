@@ -88,6 +88,11 @@ class ReleaseTemplateTest(unittest.TestCase):
                 build = steps[names.index("Build candidate image")]
                 verified = steps[names.index("Verify candidate image digest")]
                 finalize = steps[names.index("Finalize Git tag and publish verified image")]
+                # publish-images reserves new tags and checks ownership of tags found on rerun.
+                self.assertEqual(finalize["run"], "python3 -I .github/scripts/release.py publish-images")
+                self.assertEqual(finalize["env"]["GH_TOKEN"], "${{ github.token }}")
+                self.assertNotIn("if", finalize)
+                self.assertNotIn("continue-on-error", finalize)
                 self.assertIn("steps.staging.outputs.stage_tag", build["with"]["tags"])
                 self.assertIn("steps.build-image.outputs.digest", verified["env"]["BUILT_IMAGE_DIGEST"])
                 self.assertIn("steps.verified-image.outputs.digest", finalize["env"]["VERIFIED_IMAGE_DIGEST"])
@@ -111,9 +116,13 @@ class ReleaseTemplateTest(unittest.TestCase):
                 workflow = yaml.safe_load((root / ".github/workflows" / name).read_text())
                 cleanup = workflow["jobs"]["cleanup-image-owners"]
                 self.assertEqual(cleanup["needs"], ["prepare", "release", "promote-latest"])
-                self.assertIn("!cancelled()", cleanup["if"])
-                self.assertIn("needs.release.result == 'success'", cleanup["if"])
-                self.assertIn("needs.promote-latest.result == 'success'", cleanup["if"])
+                self.assertEqual(
+                    cleanup["if"],
+                    "${{ !cancelled() && needs.prepare.outputs.publish == 'true' "
+                    "&& needs.release.result == 'success' "
+                    "&& (needs.promote-latest.result == 'success' "
+                    "|| needs.promote-latest.result == 'skipped') }}",
+                )
                 self.assertEqual(cleanup["permissions"]["actions"], "read")
                 self.assertNotIn("actions", workflow["permissions"])
                 self.assertEqual(workflow["concurrency"]["group"], "release-main")
@@ -121,9 +130,6 @@ class ReleaseTemplateTest(unittest.TestCase):
                 steps = cleanup["steps"]
                 self.assertEqual(steps[-1]["run"], "python3 -I .github/scripts/release.py image-owner-complete")
                 self.assertNotIn("continue-on-error", steps[-1])
-                if name == "docker-release.yml":
-                    verify = next(s for s in workflow["jobs"]["release"]["steps"] if s["name"] == "Verify existing image ownership")
-                    self.assertIn("GH_TOKEN", verify["env"])
                 self.assertFalse((root / "_docker_image_owner_cleanup.yml").exists())
 
     def test_standard_docker_without_latest_skips_promotion_and_allows_cleanup(self):
