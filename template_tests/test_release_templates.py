@@ -99,6 +99,10 @@ class ReleaseTemplateTest(unittest.TestCase):
                 self.assertLess(names.index("Build candidate image"), names.index("Smoke test candidate image"))
                 self.assertLess(names.index("Smoke test candidate image"), names.index(finalize["name"]))
                 self.assertLess(names.index(finalize["name"]), names.index("Create GitHub Release"))
+                self.assertLess(
+                    names.index("Create GitHub Release"),
+                    names.index("Complete GitHub Release distribution"),
+                )
                 self.assertNotIn("continue-on-error", verified)
                 self.assertIn("release", workflow["jobs"]["promote-latest"]["needs"])
                 self.assertEqual(build["if"], "steps.release-state.outputs.tag_exists != 'true'")
