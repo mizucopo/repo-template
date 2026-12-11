@@ -2404,12 +2404,17 @@ class NumberMainTest(NumberingRepository):
         interrupted = False
         registry = {}
         original_run = m.run
+        ownership = mock.Mock()
 
         def publish(*args, **kwargs):
             nonlocal interrupted
             if args[0] == "git":
                 return original_run(*args, **kwargs)
+            if args[0] == "bash":
+                self.assertEqual(Path(args[1]).name, "manage-docker-image-owner.sh")
+                ownership(*args[2:])
             if args[:4] == ("docker", "buildx", "imagetools", "create"):
+                ownership.assert_called_once_with("record", "0.1.1")
                 self.assertEqual(args[-1], f"owner/app@{digest}")
                 if not interrupted:
                     interrupted = True
@@ -2433,10 +2438,18 @@ class NumberMainTest(NumberingRepository):
                 m.publish_verified_images(self.git, self.gh, sha, "20", {"app": digest})
             oid = command(self.remote, "rev-parse", "refs/tags/0.1.1")
             self.assertNotIn("0.1.1", registry)
+            ownership.reset_mock()
             m.publish_verified_images(self.git, self.gh, sha, "20")
             self.assertEqual(registry["0.1.1"], digest)
             self.assertEqual(command(self.remote, "rev-parse", "refs/tags/0.1.1"), oid)
             self.assertEqual(command(self.remote, "rev-parse", "0.1.1^{}"), sha)
+
+            ownership.reset_mock()
+            ownership.side_effect = m.PreparationError("unowned fixed tag")
+            with self.assertRaisesRegex(m.PreparationError, "unowned fixed tag"):
+                m.publish_verified_images(self.git, self.gh, sha, "20")
+            ownership.assert_called_once_with("verify", "0.1.1")
+
             registry["0.1.1"] = "sha256:" + "b" * 64
             with self.assertRaisesRegex(m.PreparationError, "Image digest collision"):
                 m.publish_verified_images(self.git, self.gh, sha, "20")

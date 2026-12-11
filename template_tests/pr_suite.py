@@ -80,6 +80,7 @@ REPRESENTATIVE_CASES = {
         "test_all_publication_jobs_checkout_numbered_commit",
         "test_all_publication_workflows_reject_non_main_before_preparation",
         "test_chrome_uses_original_event_identity_and_validates_dist",
+        "test_docker_owner_cleanup_waits_for_publication_and_latest",
         "test_docker_release_verifies_after_push_before_publication",
         "test_pr_ci_uses_local_quality_commands_and_read_only_permissions",
         "test_release_classifies_version_and_skips_prerelease_latest",
