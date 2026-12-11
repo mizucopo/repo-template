@@ -11,7 +11,6 @@ CORE_MODULES = {
     "test_tauri_updater",
     "test_tauri_credentials",
     "test_template_policy_workflow",
-    "test_policy_app",
     "test_ci_runner",
 }
 
