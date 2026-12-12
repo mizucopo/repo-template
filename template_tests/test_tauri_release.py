@@ -212,7 +212,7 @@ class TauriReleaseFixture(unittest.TestCase):
         self.harness = test_template.TemplateTest()
         self.addCleanup(self.harness.doCleanups)
         copied, self.project = self.harness.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true", *self.answers,
+            "use_tauri=true", "release_type=tauri", *self.answers,
         )
         self.assertEqual(copied.returncode, 0, copied.stdout)
         workflow_path = self.project / ".github/workflows/tauri-build.yml"
@@ -711,7 +711,7 @@ class TauriReleaseTest(TauriReleaseFixture):
 
 
 class TauriMacosOnlyReleaseTest(TauriReleaseFixture):
-    answers = ('tauri_release_targets=["aarch64-apple-darwin"]', "tauri_distribution_smoke=true")
+    answers = ('tauri_release_targets=["aarch64-apple-darwin"]',)
     platforms = ("macos-arm64",)
 
     def test_release_builds_and_publishes_only_the_selected_target(self) -> None:

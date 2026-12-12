@@ -144,14 +144,14 @@ echo create >> "$TEST_CALLS"
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
         updater_key = base64.b64encode(b"untrusted comment: minisign public key: test").decode()
         cases = (
-            (["use_gh_actions_release=true"], 3),
-            (["use_docker=true", "use_gh_actions_docker_release=true"], 3),
-            (["use_docker=true", "use_gh_actions_docker_release=true", "use_aws_ecr=true"], 3),
-            (["use_docker=true", "use_gh_actions_docker_project_pipeline=true"], 4),
-            (["use_rust=true", "use_gh_actions_release=true"], 5),
+            (["release_type=standard"], 3),
+            (["use_docker=true", "release_type=docker"], 3),
+            (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 3),
+            (["use_docker=true", "release_type=docker-project"], 4),
+            (["use_rust=true", "release_type=standard"], 5),
             (["use_rust=true", "use_tauri=true"], 4),
             ([
-                "use_tauri=true", "use_gh_actions_tauri_build=true",
+                "use_tauri=true", "release_type=tauri",
                 'tauri_updater_targets=["aarch64-apple-darwin"]',
                 "tauri_updater_repository=owner/project", f"tauri_updater_public_key={updater_key}",
             ], 6),
@@ -197,7 +197,7 @@ echo create >> "$TEST_CALLS"
         self.assertIn("2 Python files scanned", scan.stdout)
 
     def test_release_api_rejects_non_https_or_credential_urls_before_request(self):
-        root = self.render("use_gh_actions_release=true")
+        root = self.render("release_type=standard")
         spec = importlib.util.spec_from_file_location(
             "security_release", root / ".github/scripts/release.py"
         )

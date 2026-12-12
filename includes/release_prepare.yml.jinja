@@ -9,7 +9,7 @@
       publish: {{ "${{ steps.prepare.outputs.publish || 'false' }}" }}
       release_sha: {{ '${{ steps.prepare.outputs.release_sha }}' }}
       release_tag: {{ '${{ steps.prepare.outputs.release_tag }}' }}
-{% if use_rust and (use_gh_actions_release or use_gh_actions_docker_release) %}      rust_matrix: {{ '${{ steps.rust-matrix.outputs.rust_matrix }}' }}
+{% if use_rust and release_type in ['standard', 'docker'] %}      rust_matrix: {{ '${{ steps.rust-matrix.outputs.rust_matrix }}' }}
 {% endif %}      finalized: {{ '${{ steps.tag-state.outputs.tag_exists }}' }}
       version: {{ '${{ steps.prepare.outputs.version }}' }}
     steps:
@@ -45,7 +45,7 @@
           GIT_AUTHOR_EMAIL: {{ author_email | tojson }}
           GIT_COMMITTER_NAME: {{ author_name | tojson }}
           GIT_COMMITTER_EMAIL: {{ author_email | tojson }}
-{% if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and not use_aws_ecr %}
+{% if release_type in ['docker', 'docker-project'] and not use_aws_ecr %}
           DOCKERHUB_USERNAME: {{ docker_registry | tojson }}
           DOCKERHUB_TOKEN: {{ dockerhub_token() }}
 {% endif %}        run: python3 -I .github/scripts/release.py prepare
@@ -58,7 +58,7 @@
         run: |
           python3 -I .github/scripts/release.py checkout-numbered
           python3 -I .github/scripts/release.py release-tag-state
-{% if use_rust and (use_gh_actions_release or use_gh_actions_docker_release) %}
+{% if use_rust and release_type in ['standard', 'docker'] %}
       - name: Checkout numbering commit for Rust targets
         if: steps.prepare.outputs.publish == 'true'
         uses: {{ action('actions/checkout') }}

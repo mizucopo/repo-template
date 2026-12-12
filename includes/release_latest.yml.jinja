@@ -7,7 +7,7 @@
         run: python3 -I .github/scripts/release.py latest
 {%- endmacro %}
 
-{% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline -%}
+{% if release_type in ['docker', 'docker-project'] -%}
 {% set image_registry = (aws_account_id ~ '.dkr.ecr.' ~ aws_region ~ '.amazonaws.com') if use_aws_ecr else docker_registry -%}
 {% set image_repository = image_registry ~ '/' ~ project_name -%}
 {% endif -%}

@@ -15,7 +15,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         harness = test_template.TemplateTest()
         cls.addClassCleanup(harness.doCleanups)
         result, cls.project = harness.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
         )
         if result.returncode:
             raise AssertionError(result.stdout)

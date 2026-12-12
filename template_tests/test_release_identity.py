@@ -25,7 +25,7 @@ class ReleaseIdentityTest(unittest.TestCase):
         self.addCleanup(self.harness.doCleanups)
         copied, self.project = self.harness.copy_template(
             "use_python=false", "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
         )
         self.assertEqual(copied.returncode, 0, copied.stdout)
         self.harness.commit_repository(self.project, "Source")

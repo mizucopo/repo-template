@@ -1579,7 +1579,7 @@ def latest(git, gh, commit):
     raise PreparationError("No completed release exists on main")
 
 
-{% if use_tauri and use_gh_actions_tauri_build %}{% include 'includes/tauri_release_monitor.py.jinja' %}
+{% if release_type == 'tauri' %}{% include 'includes/tauri_release_monitor.py.jinja' %}
 {% endif %}def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1608,7 +1608,7 @@ def latest(git, gh, commit):
             "create",
             "notes",
             "read-api",
-{% if use_tauri and use_gh_actions_tauri_build %}            "tauri-monitor",
+{% if release_type == 'tauri' %}            "tauri-monitor",
 {% endif %}        ],
     )
     parser.add_argument("--root", default=".")
@@ -1648,7 +1648,7 @@ def latest(git, gh, commit):
             classification(pr)
         return
     require(os.environ.get("GITHUB_REF") == "refs/heads/main", "Release requires main")
-{% if use_tauri and use_gh_actions_tauri_build %}    if args.action == "tauri-monitor":
+{% if release_type == 'tauri' %}    if args.action == "tauri-monitor":
         monitor_tauri_releases(git, gh, time.time())
         return
 {% endif %}    if args.action == "intent":
@@ -1672,7 +1672,7 @@ def latest(git, gh, commit):
             else:
                 directory = os.environ.get("RELEASE_VERIFIED_DIR")
                 verification = {"files": verified_files(directory)} if directory else {}
-{% if use_tauri and use_gh_actions_tauri_build %}                finalize(
+{% if release_type == 'tauri' %}                finalize(
                     git,
                     gh,
                     commit,

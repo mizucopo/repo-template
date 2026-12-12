@@ -4,3 +4,7 @@ repo_template_tauri_branding_assets_created: {{ ((repo_template_tauri_branding_a
 {% if use_repo_template_policy is sameas true and use_dependabot_github_actions is defined -%}
 use_repo_template_policy: true
 {% endif -%}
+{% from "compose.jinja" import has_compose with context -%}
+{% if has_compose -%}
+repo_template_compose_detected: true
+{% endif -%}

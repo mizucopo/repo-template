@@ -264,11 +264,11 @@ rust_release_verify_existing_script: tests/release_smoke.py
 """)
         self.commit_repository(template, "Legacy split settings")
         project = self.create_versioned_project(
-            template, "use_rust=true", "use_docker=true", "use_gh_actions_docker_release=true",
+            template, "use_rust=true", "use_docker=true", "release_type=docker",
             "docker_smoke_command=app --help", "use_native_pr_hook=true",
         )
         old_path = self.create_versioned_project(
-            template, "use_rust=true", "use_gh_actions_release=true",
+            template, "use_rust=true", "release_type=standard",
             "rust_release_verify_existing_script=.github/scripts/release_smoke.py",
         )
         config.write_text(current)
@@ -282,7 +282,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
             result = self.update_versioned_project(project)
             self.assertEqual(result.returncode, 0, result.stdout)
             answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-            self.assertTrue(answers["docker_smoke_offline"])
+            self.assertNotIn("docker_smoke_offline", answers)
             self.assertNotIn("rust_packaged_smoke_script", answers)
             self.assertNotIn("docker_release_smoke_offline", answers)
             self.assertNotIn("rust_release_verify_existing_script", answers)
@@ -305,8 +305,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         options = (
             "use_python=false",
             "use_docker=true",
-            "use_version_management=true",
-            "use_gh_actions_docker_project_pipeline=true",
+            "release_type=docker-project",
             "docker_project_version_scheme=upstream-revision",
             "docker_project_release_paths=[Dockerfile]",
         )
@@ -473,7 +472,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 True,
             ),
@@ -653,7 +652,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
 
     def test_python_application_keeps_only_the_version_answer(self) -> None:
         result, destination = self.copy_template(
-            "use_python=true", "use_gh_actions_release=true", "python_version=3.13"
+            "use_python=true", "release_type=standard", "python_version=3.13"
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -665,13 +664,84 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertTrue((destination / "src/.gitkeep").is_file())
         self.assertFalse((destination / "src/__init__.py").exists())
 
+    def test_release_selection_carries_legacy_answers_once(self):
+        legacy = (
+            ("use_gh_actions_release", "standard", []),
+            ("use_gh_actions_docker_release", "docker", ["use_docker=true"]),
+            ("use_gh_actions_docker_project_pipeline", "docker-project", ["use_docker=true"]),
+            ("use_gh_actions_tauri_build", "tauri", ["use_tauri=true"]),
+            ("use_gh_actions_chrome_extension_release", "chrome-extension", ["use_chrome_extension=true"]),
+        )
+        for flag, mode, options in legacy:
+            with self.subTest(mode=mode):
+                result, root = self.copy_template(*options, flag + "=true")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                saved = yaml.safe_load((root / ".copier-answers.yml").read_text())
+                self.assertEqual(saved["release_type"], mode)
+                self.assertNotIn(flag, saved)
+                self.assertEqual(len(list((root / ".github/workflows").glob("release-classification.yml"))), 1)
+
+    def test_legacy_conflicting_modes_do_not_select_a_publisher(self):
+        result, _ = self.copy_template(
+            "use_docker=true", "use_gh_actions_release=true", "use_gh_actions_docker_release=true"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release_type", result.stdout)
+
+    def test_legacy_versionless_project_stays_versionless(self):
+        result, root = self.copy_template("use_version_management=false")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        saved = yaml.safe_load((root / ".copier-answers.yml").read_text())
+        self.assertEqual(saved["project_version"], "")
+        self.assertNotIn("use_version_management", saved)
+        self.assertFalse((root / "version").exists())
+
+    def test_legacy_smoke_requires_the_migrated_script_on_update(self):
+        template = self.copy_template_repository()
+        self.commit_repository(template, "initial")
+        project = self.create_versioned_project(template, "use_docker=true", "release_type=docker")
+        with (project / ".copier-answers.yml").open("a") as answers:
+            answers.write("docker_release_smoke_script: scripts/custom.sh\n")
+        self.commit_repository(project, "old script location")
+        result = self.update_versioned_project(project)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tests/docker_smoke.sh", result.stdout)
+        script = project / "tests/docker_smoke.sh"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text("exit 0\n")
+        self.commit_repository(project, "move smoke script")
+        result = self.update_versioned_project(project)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("docker_release_smoke_script", (project / ".copier-answers.yml").read_text())
+
+    def test_automatic_compose_monitoring_tracks_files(self):
+        template = self.copy_template_repository()
+        self.commit_repository(template, "initial")
+        project = self.create_versioned_project(template, "use_docker=true")
+        config = project / ".github/dependabot.yml"
+        self.assertNotIn('"docker-compose"', config.read_text())
+        compose = project / "docker-compose.yml"
+        compose.write_text("services: {}\n")
+        self.commit_repository(project, "add compose")
+        for expected in (True, False):
+            if not expected:
+                compose.unlink()
+                self.commit_repository(project, "remove compose")
+            result = self.update_versioned_project(project)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual('"docker-compose"' in config.read_text(), expected)
+            saved = yaml.safe_load((project / ".copier-answers.yml").read_text())
+            self.assertNotIn("use_dependabot_docker_compose", saved)
+            self.assertEqual(saved.get("repo_template_compose_detected", False), expected)
+            self.commit_repository(project, "sync compose")
+
     def test_version_management_defaults_to_enabled(self) -> None:
         result, destination = self.copy_template("use_python=false")
 
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((destination / "version").read_text(), "0.1.0\n")
         answers = (destination / ".copier-answers.yml").read_text()
-        self.assertIn("use_version_management: true", answers)
+        self.assertNotIn("use_version_management:", answers)
         self.assertIn("project_version: 0.1.0", answers)
 
     def test_version_management_can_be_disabled_for_versionless_project(
@@ -679,7 +749,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
     ) -> None:
         result, destination = self.copy_template(
             "use_python=false",
-            "use_version_management=false",
+            "project_version=",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -692,9 +762,9 @@ rust_release_verify_existing_script: tests/release_smoke.py
             (destination / ".github/workflows/release-classification.yml").exists()
         )
         answers = (destination / ".copier-answers.yml").read_text()
-        self.assertIn("use_version_management: false", answers)
+        self.assertEqual(yaml.safe_load(answers)["project_version"], "")
         for inactive_answer in (
-            "project_version",
+            "use_version_management",
             "use_gh_actions_release",
             "use_gh_actions_docker_release",
             "use_gh_actions_chrome_extension_release",
@@ -706,7 +776,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
     def test_version_management_can_be_disabled_with_docker_quality(self) -> None:
         result, destination = self.copy_template(
             "use_python=false",
-            "use_version_management=false",
+            "project_version=",
             "use_docker=true",
         )
 
@@ -728,49 +798,19 @@ rust_release_verify_existing_script: tests/release_smoke.py
         ):
             with self.subTest(runtime=runtime_answer):
                 result, _ = self.copy_template(
-                    "use_version_management=false",
+                    "project_version=",
                     f"{runtime_answer}=true",
                 )
 
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(
-                    f"{runtime_answer}=true の場合は "
-                    "use_version_management=true が必要です。",
-                    result.stdout,
-                )
+                self.assertIn("project_version が必要", result.stdout)
 
-    def test_version_management_rejects_explicit_version_features(self) -> None:
-        configurations = {
-            "project_version": (
-                "project_version=1.2.3",
-                "project_versionを指定する場合",
-            ),
-            "release": (
-                "use_gh_actions_release=true",
-                "use_gh_actions_release=true の場合",
-            ),
-            "docker_release": (
-                "use_docker=true",
-                "use_gh_actions_docker_release=true",
-                "use_gh_actions_docker_release=true の場合",
-            ),
-            "chrome_extension_release": (
-                "use_gh_actions_chrome_extension_release=true",
-                "use_gh_actions_chrome_extension_release=true の場合",
-            ),
-        }
-
-        for name, values in configurations.items():
-            *answers, expected_error = values
-            with self.subTest(name=name):
-                result, _ = self.copy_template(
-                    "use_python=false",
-                    "use_version_management=false",
-                    *answers,
-                )
-
+    def test_versionless_projects_cannot_publish(self):
+        for mode in ("standard", "docker", "docker-project"):
+            with self.subTest(mode=mode):
+                result, _ = self.copy_template("project_version=", "use_docker=true", f"release_type={mode}")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(expected_error, result.stdout)
+                self.assertIn("project_version が必要", result.stdout)
 
     def test_disabling_version_management_removes_generated_files_and_answers(
         self,
@@ -779,7 +819,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
             "release": (
                 (
                     "use_python=false",
-                    "use_gh_actions_release=true",
+                    "release_type=standard",
                 ),
                 (
                     "version",
@@ -792,7 +832,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 (
                     "version",
@@ -818,7 +858,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
 
                 updated = self.update_versioned_project(
                     project,
-                    "use_version_management=false",
+                    "project_version=", "release_type=none",
                 )
 
                 self.assertEqual(updated.returncode, 0, updated.stdout)
@@ -829,9 +869,9 @@ rust_release_verify_existing_script: tests/release_smoke.py
                     )
 
                 project_answers = (project / ".copier-answers.yml").read_text()
-                self.assertIn("use_version_management: false", project_answers)
+                self.assertEqual(yaml.safe_load(project_answers)["project_version"], "")
                 for inactive_answer in (
-                    "project_version",
+                    "use_version_management",
                     "use_gh_actions_release",
                     "use_gh_actions_docker_release",
                     "use_gh_actions_chrome_extension_release",
@@ -880,8 +920,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 result, destination = self.copy_template(
                     "use_python=true",
                     f"python_version={python_version}",
-                    "use_version_management=true",
-                    "use_gh_actions_release=true",
+                            "release_type=standard",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertTrue(
@@ -1635,7 +1674,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertIn('DOCKER_BUILD_CONTEXT: "."', workflow)
         self.assertIn('DOCKER_SMOKE_COMMAND: "python --version"', workflow)
         self.assertIn("docker/build-push-action@", workflow)
-        self.assertIn("docker run --rm --entrypoint sh", workflow)
+        self.assertIn("docker run --rm --network none --entrypoint sh", workflow)
 
 
     def test_project_guidance_template_remains_empty(self) -> None:
@@ -2003,7 +2042,7 @@ except m.PreparationError as exc:
             "release": (
                 (
                     "use_python=false",
-                    "use_gh_actions_release=true",
+                    "release_type=standard",
                 ),
                 "release.yml",
             ),
@@ -2011,7 +2050,7 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 "docker-release.yml",
             ),
@@ -2019,12 +2058,12 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
                 "chrome-extension-release.yml",
             ),
             "tauri_release": (
-                ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+                ("use_tauri=true", "release_type=tauri"),
                 "tauri-build.yml",
             ),
         }
@@ -2059,14 +2098,14 @@ except m.PreparationError as exc:
     def test_release_workflows_use_tag_as_release_title(self) -> None:
         configurations = {
             "release": (
-                ("use_python=false", "use_gh_actions_release=true"),
+                ("use_python=false", "release_type=standard"),
                 "release.yml",
             ),
             "docker": (
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 "docker-release.yml",
             ),
@@ -2074,7 +2113,7 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                     "use_aws_ecr=true",
                 ),
                 "docker-release.yml",
@@ -2083,12 +2122,12 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
                 "chrome-extension-release.yml",
             ),
             "tauri": (
-                ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+                ("use_tauri=true", "release_type=tauri"),
                 "tauri-build.yml",
             ),
         }
@@ -2130,21 +2169,21 @@ except m.PreparationError as exc:
         configurations = {
             "release": (
                 "use_python=false",
-                "use_gh_actions_release=true",
+                "release_type=standard",
             ),
             "docker_release": (
                 "use_python=false",
                 "use_docker=true",
-                "use_gh_actions_docker_release=true",
+                "release_type=docker",
             ),
             "chrome_extension_release": (
                 "use_python=false",
                 "use_chrome_extension=true",
-                "use_gh_actions_chrome_extension_release=true",
+                "release_type=chrome-extension",
             ),
             "tauri_release": (
                 "use_tauri=true",
-                "use_gh_actions_tauri_build=true",
+                "release_type=tauri",
             ),
         }
 
@@ -2191,7 +2230,7 @@ except m.PreparationError as exc:
                 with self.subTest(ecr=use_ecr, selection=name):
                     result, destination = self.copy_template(
                         "use_docker=true",
-                        "use_gh_actions_docker_release=true",
+                        "release_type=docker",
                         f"use_aws_ecr={str(use_ecr).lower()}",
                         *selection,
                     )
@@ -2247,7 +2286,7 @@ except m.PreparationError as exc:
             with self.subTest(platforms=platforms):
                 result, _ = self.copy_template(
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                     f"docker_release_platforms={platforms}",
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -2257,7 +2296,7 @@ except m.PreparationError as exc:
         for answers in (
             (),
             ("use_docker=true",),
-            ("use_docker=true", "use_version_management=false"),
+            ("use_docker=true", "project_version="),
             ("use_docker=true",),
         ):
             with self.subTest(answers=answers):
@@ -2277,7 +2316,7 @@ except m.PreparationError as exc:
         template = self.copy_template_repository()
         self.commit_repository(template, "template with Docker release platforms")
         project = self.create_versioned_project(
-            template, "use_docker=true", "use_gh_actions_docker_release=true"
+            template, "use_docker=true", "release_type=docker"
         )
         answers_path = project / ".copier-answers.yml"
         workflow_path = project / ".github/workflows/docker-release.yml"
@@ -2323,7 +2362,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_python=false",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
             "docker_registry=image-owner",
             "docker_login_username=release-bot",
             "docker_image_name=unused",
@@ -2358,7 +2397,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_python=false",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
             "docker_registry=image-owner",
         )
 
@@ -2375,7 +2414,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_python=false",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
             "use_aws_ecr=true",
             "aws_account_id=123456789012",
             "aws_region=ap-northeast-1",
@@ -2405,7 +2444,7 @@ except m.PreparationError as exc:
             "release": (
                 (
                     "use_python=false",
-                    "use_gh_actions_release=true",
+                    "release_type=standard",
                 ),
                 "release.yml",
             ),
@@ -2413,7 +2452,7 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 "docker-release.yml",
             ),
@@ -2421,7 +2460,7 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
                 "chrome-extension-release.yml",
             ),
@@ -2722,7 +2761,7 @@ except m.PreparationError as exc:
             "use_python=true",
             "use_rust=true",
             "use_chrome_extension=true",
-            "use_gh_actions_release=true",
+            "release_type=standard",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2734,7 +2773,7 @@ except m.PreparationError as exc:
     ) -> None:
         result, destination = self.copy_template(
             "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
             "project_version=1.2.3",
         )
 
@@ -2757,7 +2796,7 @@ except m.PreparationError as exc:
     def test_chrome_preparation_rejects_invalid_manifest_version(self) -> None:
         result, destination = self.copy_template(
             "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2780,39 +2819,21 @@ except m.PreparationError as exc:
         )
 
 
-    def test_chrome_distribution_release_rejects_other_release_workflows(
-        self,
-    ) -> None:
-        generic_result, _generic_destination = self.copy_template(
-            "use_chrome_extension=true",
-            "use_gh_actions_release=true",
-            "use_gh_actions_chrome_extension_release=true",
-        )
-        self.assertNotEqual(generic_result.returncode, 0)
-        self.assertIn(
-            "Chrome Extension配布release workflow",
-            generic_result.stdout,
-        )
-        self.assertIn("use_gh_actions_release", generic_result.stdout)
-
-        docker_result, _docker_destination = self.copy_template(
-            "use_chrome_extension=true",
-            "use_docker=true",
-            "use_gh_actions_docker_release=true",
-            "use_gh_actions_chrome_extension_release=true",
-        )
-        self.assertNotEqual(docker_result.returncode, 0)
-        self.assertIn(
-            "Chrome Extension配布release workflow",
-            docker_result.stdout,
-        )
-        self.assertIn("use_gh_actions_docker_release", docker_result.stdout)
+    def test_invalid_release_combinations_are_rejected(self):
+        for mode, required in (
+            ("docker", "use_docker"), ("docker-project", "use_docker"),
+            ("tauri", "use_tauri"), ("chrome-extension", "use_chrome_extension"),
+        ):
+            with self.subTest(mode=mode):
+                result, _ = self.copy_template(f"release_type={mode}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(required, result.stdout)
 
     def test_python_version_source_wins_when_rust_is_also_enabled(self) -> None:
         result, destination = self.copy_template(
             "use_python=true",
             "use_rust=true",
-            "use_gh_actions_release=true",
+            "release_type=standard",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2848,7 +2869,7 @@ except m.PreparationError as exc:
     ) -> None:
         result, destination = self.copy_template(
             "use_rust=true",
-            "use_gh_actions_release=true",
+            "release_type=standard",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2859,7 +2880,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_rust=true",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2882,7 +2903,7 @@ except m.PreparationError as exc:
             "node_version=24",
             "tauri_product_name=Desk App",
             "tauri_identifier=com.example.desk",
-            "tauri_version=1.2.3",
+            "project_version=1.2.3",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2913,9 +2934,8 @@ except m.PreparationError as exc:
         configurations = (
             ((), False),
             (("use_tauri=true",), False),
-            (("use_tauri=true", "use_gh_actions_tauri_build=false"), False),
-            (("use_gh_actions_tauri_build=true",), False),
-            (("use_tauri=true", "use_gh_actions_tauri_build=true"), True),
+            (("use_tauri=true", "release_type=none"), False),
+            (("use_tauri=true", "release_type=tauri"), True),
         )
         for answers, expected in configurations:
             with self.subTest(answers=answers):
@@ -2930,16 +2950,10 @@ except m.PreparationError as exc:
                     expected,
                 )
                 saved_answers = (destination / ".copier-answers.yml").read_text()
-                if "use_tauri=true" in answers:
-                    self.assertIn(
-                        f"use_gh_actions_tauri_build: {str(expected).lower()}\n",
-                        saved_answers,
-                    )
-                elif not answers:
-                    self.assertNotIn("use_gh_actions_tauri_build:", saved_answers)
+                self.assertEqual(yaml.safe_load(saved_answers)["release_type"], "tauri" if expected else "none")
 
     def test_tauri_tag_numbering_keeps_the_shared_distribution_workflow(self) -> None:
-        answers = ("use_rust=true", "use_tauri=true", "use_gh_actions_tauri_build=true")
+        answers = ("use_rust=true", "use_tauri=true", "release_type=tauri")
         default, main = self.copy_template(*answers)
         tagged, tag = self.copy_template(*answers, "tauri_release_commit=tag")
         self.assertEqual(default.returncode, 0, default.stdout)
@@ -2954,9 +2968,9 @@ except m.PreparationError as exc:
     def test_tauri_build_releases_three_zips_after_main_merge(self) -> None:
         result, destination = self.copy_template(
             "use_tauri=true",
-            "use_gh_actions_tauri_build=true",
+            "release_type=tauri",
             "tauri_product_name=Custom App",
-            "tauri_version=1.2.3",
+            "project_version=1.2.3",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         workflow = (destination / ".github/workflows/tauri-build.yml").read_text()
@@ -3030,8 +3044,8 @@ except m.PreparationError as exc:
                 result, project = self.copy_template(
                     "use_python=false",
                     "use_tauri=true",
-                    "use_gh_actions_tauri_build=true",
-                    f"tauri_version={version}",
+                    "release_type=tauri",
+                    f"project_version={version}",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 read_version = self.run_release_version_reader(project, "tauri-build.yml")
@@ -3069,7 +3083,7 @@ except m.PreparationError as exc:
 
     def test_tauri_latest_promotion_requires_stable_release(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         workflow = (project / ".github/workflows/tauri-build.yml").read_text()
@@ -3088,22 +3102,14 @@ except m.PreparationError as exc:
         self.assertIn("needs.preflight.outputs.is_prerelease == 'false' }}\n", promotion)
         self.assertIn('run: gh release edit "$TAG" --latest', promotion)
 
-    def test_tauri_build_conflicts_with_other_release_workflows(self) -> None:
-        for conflicting in (
-            "use_gh_actions_release=true",
-            "use_gh_actions_docker_release=true",
-        ):
-            with self.subTest(conflicting=conflicting):
-                result, _ = self.copy_template(
-                    "use_tauri=true", "use_gh_actions_tauri_build=true",
-                    conflicting,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Tauri配布release workflow", result.stdout)
+    def test_release_type_rejects_unknown_modes(self):
+        result, _ = self.copy_template("release_type=other")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release_type", result.stdout)
 
     def test_tauri_release_version_requires_matching_manifests(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         for workflow_name in ("tauri-build.yml",):
@@ -3143,7 +3149,7 @@ except m.PreparationError as exc:
 
     def test_tauri_release_reuses_original_assets_after_repository_rename(self) -> None:
         result, project = self.copy_template(
-            "use_python=false", "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_python=false", "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.commit_repository(project, "Release source")
@@ -3332,7 +3338,7 @@ except m.PreparationError as exc:
 
     def test_tauri_release_rejects_unverifiable_push_repository(self) -> None:
         result, project = self.copy_template(
-            "use_python=false", "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_python=false", "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         script = self.workflow_step_script(
@@ -3391,16 +3397,7 @@ except m.PreparationError as exc:
         template = self.copy_template_repository()
         config_path = template / "copier.yml"
         current_config = config_path.read_text()
-        option_start = current_config.index("use_gh_actions_tauri_build:\n")
-        option_end = current_config.index(
-            "use_gh_actions_chrome_extension_release:\n", option_start
-        )
-        config_path.write_text(current_config[:option_start] + current_config[option_end:])
-        workflow_template = template / "template" / (
-            ".github/workflows/"
-            "{% if use_tauri and use_gh_actions_tauri_build %}"
-            "tauri-build.yml{% endif %}.jinja"
-        )
+        workflow_template = next((template / "template/.github/workflows").glob("*tauri-build.yml*"))
         current_workflow = workflow_template.read_text()
         workflow_template.unlink()
         self.commit_repository(template, "template before optional Tauri build")
@@ -3425,16 +3422,16 @@ except m.PreparationError as exc:
         workflow_path = project / ".github/workflows/tauri-build.yml"
         for answers, expected in (
             ((), False),
-            (("use_gh_actions_tauri_build=true",), True),
+            (("release_type=tauri",), True),
             ((), True),
-            (("use_gh_actions_tauri_build=false",), False),
+            (("release_type=none",), False),
         ):
             with self.subTest(answers=answers, expected=expected):
                 updated = self.update_versioned_project(project, *answers)
                 self.assertEqual(updated.returncode, 0, updated.stdout)
                 self.assertEqual(workflow_path.exists(), expected)
                 self.assertIn(
-                    f"use_gh_actions_tauri_build: {str(expected).lower()}\n",
+                    "release_type: " + ("tauri" if expected else "none") + "\n",
                     (project / ".copier-answers.yml").read_text(),
                 )
                 for path, content in preserved.items():
@@ -3508,7 +3505,7 @@ except m.PreparationError as exc:
 
     def test_tauri_macos_artifact_supports_glob_characters_in_app_names(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
             "tauri_product_name=Desk[1]",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -3530,7 +3527,7 @@ except m.PreparationError as exc:
 
     def test_tauri_artifact_preparation_uses_custom_cargo_output(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         target = "aarch64-apple-darwin"
@@ -3556,7 +3553,7 @@ except m.PreparationError as exc:
 
     def test_tauri_windows_zip_selects_only_executable(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         script = self.workflow_step_script(
@@ -3570,7 +3567,7 @@ except m.PreparationError as exc:
 
     def test_tauri_macos_archive_preserves_app_permissions_and_symlinks(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         target = "aarch64-apple-darwin"
@@ -3602,7 +3599,7 @@ except m.PreparationError as exc:
 
     def test_tauri_macos_artifact_supports_leading_dot_app_names(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
             "tauri_product_name=.Custom App",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -3625,7 +3622,7 @@ except m.PreparationError as exc:
 
     def test_tauri_artifact_preparation_rejects_missing_or_ambiguous_apps(self) -> None:
         result, project = self.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true"
+            "use_tauri=true", "release_type=tauri"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         target = "aarch64-apple-darwin"
@@ -3803,7 +3800,7 @@ except m.PreparationError as exc:
     def test_invalid_tauri_version_is_rejected(self) -> None:
         result, _destination = self.copy_template(
             "use_tauri=true",
-            "tauri_version=1.0",
+            "project_version=1.0",
         )
 
         self.assertNotEqual(result.returncode, 0)
@@ -3812,7 +3809,7 @@ except m.PreparationError as exc:
     def test_tauri_version_with_empty_prerelease_segment_is_rejected(self) -> None:
         result, _destination = self.copy_template(
             "use_tauri=true",
-            "tauri_version=1.2.3-..",
+            "project_version=1.2.3-..",
         )
 
         self.assertNotEqual(result.returncode, 0)
@@ -3833,7 +3830,7 @@ except m.PreparationError as exc:
                         result = self.copy_template_into(
                             Path(destination_root) / "project",
                             "use_tauri=true",
-                            f"tauri_version={version}",
+                            f"project_version={version}",
                             pretend=True,
                             timeout=5,
                         )
@@ -3854,7 +3851,7 @@ except m.PreparationError as exc:
         ):
             with self.subTest(version=version[:80], length=len(version)):
                 result, project = self.copy_template(
-                    "use_tauri=true", f"tauri_version={version}"
+                    "use_tauri=true", f"project_version={version}"
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 for path in ("package.json", "src-tauri/tauri.conf.json"):
@@ -3875,7 +3872,7 @@ except m.PreparationError as exc:
         ):
             with self.subTest(version=version):
                 result, _project = self.copy_template(
-                    "use_tauri=true", f"tauri_version={version}"
+                    "use_tauri=true", f"project_version={version}"
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Tauri アプリバージョン", result.stdout)
@@ -3963,7 +3960,7 @@ except m.PreparationError as exc:
         workflows = project / ".github/workflows"
         gui_gate = (workflows / "tauri-quality-checks.yml").read_bytes()
         self.commit_repository(project, "existing CLI and GUI")
-        result = self.update_versioned_project(project, "use_gh_actions_tauri_build=true")
+        result = self.update_versioned_project(project, "release_type=tauri")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(rust_source.read_text(), original_source)
         self.assertEqual(rust_workflow.read_bytes(), original_workflow)
@@ -3975,24 +3972,19 @@ except m.PreparationError as exc:
         )
 
     def test_tauri_with_root_rust_rejects_unsupported_workflows(self) -> None:
-        options = (
-            ("use_gh_actions_release",),
-            ("use_gh_actions_docker_release", "use_docker=true"),
-            ("use_gh_actions_docker_project_pipeline", "use_docker=true"),
-        )
-        for option, *arguments in options:
-            with self.subTest(option=option):
-                result, _destination = self.copy_template(
-                    "use_rust=true", "use_tauri=true", *arguments, f"{option}=true"
+        for mode in ("standard", "docker", "docker-project"):
+            with self.subTest(mode=mode):
+                result, _ = self.copy_template(
+                    "use_rust=true", "use_tauri=true", "use_docker=true", f"release_type={mode}"
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"{option}=false", result.stdout)
+                self.assertIn("release_type=tauri", result.stdout)
 
     def test_tauri_version_source_wins_when_python_is_enabled(self) -> None:
         result, destination = self.copy_template(
             "use_python=true",
             "use_tauri=true",
-            "use_gh_actions_release=true",
+            "release_type=standard",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4003,7 +3995,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_tauri=true",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4061,7 +4053,7 @@ except m.PreparationError as exc:
             "python_release": (
                 (
                     "use_python=true",
-                    "use_gh_actions_release=true",
+                    "release_type=standard",
                 ),
                 {"pr-quality-checks.yml", "release-classification.yml", "release.yml", "security-checks.yml"},
             ),
@@ -4069,7 +4061,7 @@ except m.PreparationError as exc:
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 {"docker-quality-checks.yml", "docker-release.yml"},
             ),
@@ -4081,7 +4073,7 @@ except m.PreparationError as exc:
                 {"docker-quality-checks.yml"},
             ),
             "docker_project": (
-                ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+                ("use_docker=true", "release_type=docker-project"),
                 {"docker-project-quality-checks.yml", "docker-project-release.yml"},
             ),
             "python_audit": (
@@ -4089,7 +4081,7 @@ except m.PreparationError as exc:
                 {"pr-quality-checks.yml", "security-checks.yml"},
             ),
             "rust_audit_release": (
-                ("use_rust=true", "use_gh_actions_release=true"),
+                ("use_rust=true", "release_type=standard"),
                 {"rust-quality-checks.yml", "security-checks.yml", "release.yml"},
             ),
             "rust": (
@@ -4101,14 +4093,14 @@ except m.PreparationError as exc:
                 {"tauri-quality-checks.yml", "security-checks.yml"},
             ),
             "tauri_build": (
-                ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+                ("use_tauri=true", "release_type=tauri"),
                 {"tauri-quality-checks.yml", "tauri-build.yml", "tauri-release-monitor.yml", "security-checks.yml"},
             ),
             "chrome_release": (
                 (
                     "use_python=false",
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
                 {
                     "chrome-extension-quality-checks.yml",
@@ -4227,7 +4219,7 @@ except m.PreparationError as exc:
                 (("npm", "/"), ("github-actions", "/")),
             ),
             "chrome_extension_release": (
-                ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
+                ("use_chrome_extension=true", "release_type=chrome-extension"),
                 (("npm", "/"), ("github-actions", "/")),
             ),
             "docker_without_release": (
@@ -4235,37 +4227,40 @@ except m.PreparationError as exc:
                 (("docker", "/"), ("github-actions", "/")),
             ),
             "compose_only": (
-                ("use_python=false", "use_dependabot_docker_compose=true"),
+                ("use_python=false",),
                 (("docker-compose", "/"),),
             ),
             "compose_with_python_and_docker": (
-                ("use_python=true", "use_docker=true", "use_dependabot_docker_compose=true"),
+                ("use_python=true", "use_docker=true"),
                 (
                     ("uv", "/"), ("docker", "/"), ("docker-compose", "/"),
                     ("github-actions", "/"),
                 ),
             ),
             "docker_project_pipeline": (
-                ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+                ("use_docker=true", "release_type=docker-project"),
                 (("github-actions", "/"),),
             ),
             "docker_release": (
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
                 (("docker", "/"), ("github-actions", "/")),
             ),
             "release_workflow_only": (
-                ("use_python=false", "use_gh_actions_release=true"),
+                ("use_python=false", "release_type=standard"),
                 (("github-actions", "/"),),
             ),
         }
 
         for name, (answers, expected_updates) in configurations.items():
             with self.subTest(name=name):
-                result, destination = self.copy_template(*answers)
+                destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                if name.startswith("compose_"):
+                    (destination / "compose.yaml").write_text("services: {}\n")
+                result = self.copy_template_into(destination, *answers)
                 self.assertEqual(result.returncode, 0, result.stdout)
 
                 dependabot_config = destination / ".github/dependabot.yml"

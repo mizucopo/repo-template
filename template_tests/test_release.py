@@ -30,7 +30,7 @@ subprocess.run(
         "--trust",
         "--defaults",
         "-d",
-        "use_gh_actions_release=true",
+        "release_type=standard",
         str(ROOT),
         str(Path(RENDERED.name) / "project"),
     ],
@@ -385,7 +385,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         version = "3.9.6-python3.14"
         answers = (
             "use_docker=true",
-            "use_gh_actions_docker_project_pipeline=true",
+            "release_type=docker-project",
             "docker_project_version_scheme=upstream-revision",
         )
         release = self.install_rendered_numbering(version, *answers)
@@ -437,7 +437,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         version = "3.9.6-python3.14"
         answers = (
             "use_docker=true",
-            "use_gh_actions_docker_project_pipeline=true",
+            "release_type=docker-project",
             "docker_project_version_scheme=upstream-revision",
         )
         (self.root / "version").write_text(version + "\n")
@@ -447,7 +447,6 @@ class UpstreamDockerNumberingTest(NumberingRepository):
 
         release = self.install_rendered_numbering(
             version, *answers,
-            "docker_project_initial_revision_zero=true",
             "docker_project_upstream_version_format=semver-python",
         )
 
@@ -491,11 +490,11 @@ class UpstreamDockerNumberingTest(NumberingRepository):
 class TauriNumberingTest(NumberingRepository):
     def test_tauri_can_add_version_source_before_first_release(self):
         self.install_rendered_numbering(
-            "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "2.1.0", "use_tauri=true", "release_type=tauri",
         )
         self.commit("Initial Tauri profile")
         tauri = self.install_rendered_numbering(
-            "2.1.0", "use_tauri=true", "use_gh_actions_tauri_build=true", "use_rust=true",
+            "2.1.0", "use_tauri=true", "release_type=tauri", "use_rust=true",
         )
         self.merge_pr(1, "major")
         result = number_release(tauri, tauri.Git(self.root), self.gh, "101")
@@ -503,7 +502,7 @@ class TauriNumberingTest(NumberingRepository):
 
     def test_tauri_finalize_records_original_monitor_data_in_the_remote_tag(self):
         tauri = self.install_rendered_numbering(
-            "2.1.1", "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "2.1.1", "use_tauri=true", "release_type=tauri",
             "tauri_release_commit=tag",
             'tauri_release_targets=["aarch64-apple-darwin"]',
         )
@@ -547,7 +546,7 @@ class PythonReleaseTest(NumberingRepository):
         helper = test_template.TemplateTest()
         self.addCleanup(helper.doCleanups)
         result, project = helper.copy_template(
-            "use_python=true", "use_gh_actions_release=true", "project_version=1.2.3"
+            "use_python=true", "release_type=standard", "project_version=1.2.3"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         for path in ("pyproject.toml", m.POLICY, ".github/scripts/release.py"):
@@ -978,7 +977,7 @@ class NumberMainTest(NumberingRepository):
         helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(helper.doCleanups)
         result, project = helper.copy_template(
-            "use_tauri=true", "use_rust=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "use_rust=true", "release_type=tauri",
             "tauri_package_name=desktop-fixture",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -3020,7 +3019,7 @@ class NumberMainTest(NumberingRepository):
         result, project = helper.copy_template(
             "use_python=false",
             "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         jobs = yaml.safe_load(

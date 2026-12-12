@@ -4,7 +4,7 @@ _exclude:
   - ".DS_Store"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
-      or use_docker or use_gh_actions_release) %}.github/scripts/install-actionlint.sh{% endif %}
+      or use_docker or release_type == 'standard') %}.github/scripts/install-actionlint.sh{% endif %}
   # Preserve project-owned branding assets after their initial generation.
   - "{% if (repo_template_tauri_branding_assets_created | default(false)) %}src-tauri/icons/**{% endif %}"
   - ".git"
@@ -60,30 +60,27 @@ use_tauri:
     Tauri と Chrome Extension は package.json と src/ を共有するため、同時には利用できません。
     {% endif %}
 
-use_version_management:
-  type: bool
-  default: true
-  help: "project versionを管理"
-  validator: >-
-    {% if not use_version_management and use_python %}
-    use_python=true の場合は use_version_management=true が必要です。
-    {% elif not use_version_management and use_rust %}
-    use_rust=true の場合は use_version_management=true が必要です。
-    {% elif not use_version_management and use_chrome_extension %}
-    use_chrome_extension=true の場合は use_version_management=true が必要です。
-    {% elif not use_version_management and use_tauri %}
-    use_tauri=true の場合は use_version_management=true が必要です。
-    {% endif %}
-
 project_version:
   type: str
-  default: "0.1.0"
-  when: "{{ use_version_management }}"
-  help: "projectの初期version（SemVer）"
+  default: "{{ '' if use_version_management is sameas false or (use_version_management is string and use_version_management == 'false') else '0.1.0' }}"
+  help: "初期バージョン。言語を使わない構成では空欄で採番と公開を無効化"
   validator: >-
-    {% if not use_version_management %}
-    project_versionを指定する場合は use_version_management=true が必要です。
-    {% elif not (project_version | regex_search('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) %}
+    {% set numeric_identifier = '(0|[1-9][0-9]*)' %}
+    {# The first nonnumeric character uniquely splits the identifier. #}
+    {% set non_numeric_identifier = '[0-9]*[A-Za-z-][0-9A-Za-z-]*' %}
+    {% set prerelease_identifier = '(' ~ numeric_identifier ~ '|' ~ non_numeric_identifier ~ ')' %}
+    {% set build_identifier = '[0-9A-Za-z-]+' %}
+    {% set core = numeric_identifier ~ '\\.' ~ numeric_identifier ~ '\\.' ~ numeric_identifier %}
+    {% set prerelease = '(-' ~ prerelease_identifier ~ '(\\.' ~ prerelease_identifier ~ ')*)?' %}
+    {% set build = '(\\+' ~ build_identifier ~ '(\\.' ~ build_identifier ~ ')*)?' %}
+    {% set semver = '^' ~ core ~ prerelease ~ build ~ '$' %}
+    {% if not project_version and (use_python or use_rust or use_chrome_extension or use_tauri) %}
+    言語を利用する場合は project_version が必要です。
+    {% elif use_tauri and not (use_python or use_rust) %}
+    {% if not (project_version | regex_search(semver)) %}
+    Tauri アプリバージョンは 0.1.0 のような SemVer 形式で入力してください。
+    {% endif %}
+    {% elif project_version and not (project_version | regex_search('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) %}
     project versionはプレリリースを含まないSemVer形式で入力してください。
     {% elif use_chrome_extension and (project_version == '0.0.0'
       or project_version.split('.') | map('length') | max > 5
@@ -157,45 +154,59 @@ tauri_identifier:
     Tauri アプリ識別子は com.example.app のような逆ドメイン形式で入力してください。
     {% endif %}
 
-tauri_version:
-  type: str
-  default: "{{ project_version }}"
-  when: "{{ use_tauri }}"
-  help: "Tauri アプリバージョン"
-  validator: >-
-    {% set numeric_identifier = '(0|[1-9][0-9]*)' %}
-    {# The first nonnumeric character uniquely splits the identifier. #}
-    {% set non_numeric_identifier = '[0-9]*[A-Za-z-][0-9A-Za-z-]*' %}
-    {% set prerelease_identifier = '(' ~ numeric_identifier ~ '|' ~ non_numeric_identifier ~ ')' %}
-    {% set build_identifier = '[0-9A-Za-z-]+' %}
-    {% set core = numeric_identifier ~ '\\.' ~ numeric_identifier ~ '\\.' ~ numeric_identifier %}
-    {% set prerelease = '(-' ~ prerelease_identifier ~ '(\\.' ~ prerelease_identifier ~ ')*)?' %}
-    {% set build = '(\\+' ~ build_identifier ~ '(\\.' ~ build_identifier ~ ')*)?' %}
-    {% set semver = '^' ~ core ~ prerelease ~ build ~ '$' %}
-    {% if not (tauri_version | regex_search(semver)) %}
-    Tauri アプリバージョンは 0.1.0 のような SemVer 形式で入力してください。
-    {% endif %}
-
 use_docker:
   type: bool
   default: false
   help: "Docker の利用有無"
 
-use_dependabot_docker_compose:
-  type: bool
-  default: false
-  help: "Dependabot で Docker Compose の参照 image の更新を監視"
-
-use_gh_actions_docker_release:
-  type: bool
-  default: false
-  when: "{{ use_docker and use_version_management }}"
-  help: ".github/workflows/docker-release.yml を生成"
+# Read previous releases only for the first update. Fresh projects never publish by default.
+release_type:
+  type: str
+  choices: [none, standard, docker, docker-project, tauri, chrome-extension]
+  default: >-
+    {%- set selected = [] -%}
+    {%- for mode, enabled in [
+      ('standard', use_gh_actions_release),
+      ('docker', use_gh_actions_docker_release),
+      ('docker-project', use_gh_actions_docker_project_pipeline),
+      ('tauri', use_gh_actions_tauri_build),
+      ('chrome-extension', use_gh_actions_chrome_extension_release)] -%}
+    {%- if enabled is sameas true or (enabled is string and enabled == "true") -%}
+    {%- set _ = selected.append(mode) -%}
+    {%- endif -%}
+    {%- endfor -%}
+    {{ selected | join(',') if selected else 'none' }}
+  help: "公開方式。公開しない場合は none"
   validator: >-
-    {% if use_gh_actions_docker_release and use_rust and use_tauri %}
-    Rust CLI と Tauri を併用する場合、Docker Release workflow は未対応です。use_gh_actions_docker_release=false を指定してください。
-    {% elif use_gh_actions_docker_release and not use_version_management %}
-    use_gh_actions_docker_release=true の場合は use_version_management=true が必要です。
+    {# A policy replay renders into an empty directory. Check migrated hooks only in the project. #}
+    {% if docker_release_smoke_script or docker_release_additional_smokes or tauri_distribution_smoke_script or use_docker_quality_hook %}
+    {% from 'compose.jinja' import root with context %}
+    {% if (root ~ '/.copier-answers.yml') | fileglob %}
+    {% for required, path in [
+      (docker_release_smoke_script or docker_release_additional_smokes, 'tests/docker_smoke.sh'),
+      (tauri_distribution_smoke_script, 'tests/gui-smoke.sh'),
+      (use_docker_quality_hook, '.github/scripts/docker-quality-hook.sh')] %}
+    {% if required and not ((root ~ '/' ~ path) | fileglob) %}
+    旧版で指定した検査を {{ path }} に移してから更新してください。
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+    {% endif %}
+    {% if docker_quality_test_target and docker_quality_test_target != 'test' %}
+    Dockerfile のテストステージと旧回答 docker_quality_test_target を test に統一してください。
+    {% endif %}
+    {% if ',' in release_type %}
+    旧回答の公開方式が重複しています。release_type を一つ選んでください。
+    {% elif release_type != 'none' and not project_version %}
+    公開には project_version が必要です。
+    {% elif release_type in ['docker', 'docker-project'] and not use_docker %}
+    Docker 公開には use_docker=true が必要です。
+    {% elif release_type == 'tauri' and not use_tauri %}
+    Tauri 公開には use_tauri=true が必要です。
+    {% elif release_type == 'chrome-extension' and not use_chrome_extension %}
+    Chrome 拡張の公開には use_chrome_extension=true が必要です。
+    {% elif use_rust and use_tauri and release_type not in ['none', 'tauri'] %}
+    Rust CLI と Tauri を併用する場合は release_type=tauri または none を指定してください。
     {% endif %}
 
 docker_release_platforms:
@@ -205,52 +216,8 @@ docker_release_platforms:
     - linux/amd64
     - linux/arm64
   default: []
-  when: "{{ use_docker and use_version_management and use_gh_actions_docker_release }}"
+  when: "{{ release_type == 'docker' }}"
   help: "Docker releaseの公開対象platform（未選択ならrunnerのネイティブアーキテクチャ）"
-
-docker_release_push_only:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_release }}"
-  help: "Docker releaseを従来どおりmainへのpushだけで開始する（手動起動なし）"
-
-docker_release_unittest:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_release }}"
-  help: "Docker公開前にtests/のPython標準unittestを実行する（projectのPython runtime設定は不要）"
-
-docker_release_additional_smokes:
-  type: yaml
-  default: []
-  when: "{{ use_gh_actions_docker_release }}"
-  help: "公開前に標準smokeに続けて実行するコンテナ内コマンドのargv配列"
-  validator: >-
-    {% if docker_release_additional_smokes is not sequence or docker_release_additional_smokes is string or docker_release_additional_smokes is mapping %}
-    Docker release smokeはargv配列の一覧を指定してください。
-    {% else %}
-    {% for argv in docker_release_additional_smokes %}
-    {% if not argv or argv is not sequence or argv is string or argv is mapping %}
-    各smokeに空でないargv配列を指定してください。
-    {% else %}
-    {% for arg in argv %}
-    {% if arg is not string or not arg or arg | regex_search('[\x00\r\n]') %}
-    argvには空でない単行の文字列を指定してください。
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-
-docker_release_smoke_script:
-  type: str
-  default: ""
-  when: "{{ use_gh_actions_docker_release }}"
-  help: "公開前にrelease-checkイメージを検証する製品固有シェルテスト"
-  validator: >-
-    {% if docker_release_smoke_script and (not docker_release_smoke_script | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*[.]sh$') or docker_release_smoke_script | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))')) %}
-    Docker smokeテストには安全なrepository相対シェルファイルを指定してください。
-    {% endif %}
 
 docker_build_context_rules:
   type: yaml
@@ -268,18 +235,6 @@ docker_build_context_rules:
     {% endfor %}
     {% endif %}
 
-use_gh_actions_release:
-  type: bool
-  default: false
-  when: "{{ use_version_management and not use_gh_actions_docker_release }}"
-  help: ".github/workflows/release.yml を生成（docker-release 無効時のみ）"
-  validator: >-
-    {% if use_gh_actions_release and use_rust and use_tauri %}
-    Rust CLI と Tauri を併用する場合、Release workflow は未対応です。use_gh_actions_release=false を指定してください。
-    {% elif use_gh_actions_release and not use_version_management %}
-    use_gh_actions_release=true の場合は use_version_management=true が必要です。
-    {% endif %}
-
 rust_quality_ffmpeg:
   type: bool
   default: false
@@ -294,33 +249,13 @@ rust_quality_ffmpeg:
     {% endfor %}
     {% endif %}
 
-use_gh_actions_tauri_build:
-  type: bool
-  default: false
-  when: "{{ use_tauri }}"
-  help: ".github/workflows/tauri-build.yml を生成（mainへの分類付きPRのマージ後に対象のTauri ZIPをGitHub Releaseへ公開）"
-  validator: >-
-    {% if use_gh_actions_tauri_build and (use_gh_actions_release or use_gh_actions_docker_release) %}
-    Tauri配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
-    {% endif %}
-
-tauri_release_native_hook:
-  type: bool
-  default: false
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
-  help: "公開前の Tauri runner からも scripts/native-pr-hook.sh を実行"
-  validator: >-
-    {% if tauri_release_native_hook and not (use_tauri and use_gh_actions_tauri_build) %}
-    公開前の Tauri hook には Tauri 配布の有効化が必要です。
-    {% endif %}
-
 tauri_release_commit:
   type: str
   default: main
   choices:
     - main
     - tag
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  when: "{{ release_type == 'tauri' }}"
   help: "Tauri の採番 commit の保存先（PR 必須の main を使う場合は tag）"
 
 tauri_release_targets:
@@ -349,10 +284,10 @@ tauri_updater_targets:
     - x86_64-pc-windows-msvc
     - aarch64-apple-darwin
   default: []
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
+  when: "{{ release_type == 'tauri' }}"
   help: "Tauri 公式 Updater の署名付き安定版配布を有効にする対象（既定は空）"
   validator: >-
-    {% if tauri_updater_targets and not (use_tauri and use_gh_actions_tauri_build) %}
+    {% if tauri_updater_targets and not (release_type == 'tauri') %}
     Updater には Tauri 配布が必要です。
     {% elif (tauri_updater_targets | unique | list | length) != (tauri_updater_targets | length) %}
     Updater の対象は重複なしで選択してください。
@@ -364,7 +299,7 @@ tauri_updater_targets:
 tauri_updater_repository:
   type: str
   default: ""
-  when: "{{ use_tauri and use_gh_actions_tauri_build and tauri_updater_targets }}"
+  when: "{{ release_type == 'tauri' and tauri_updater_targets }}"
   help: "安定版を公開する GitHub リポジトリ（owner/repository）"
   validator: >-
     {% if tauri_updater_targets and not tauri_updater_repository | regex_search('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\Z') %}
@@ -374,27 +309,11 @@ tauri_updater_repository:
 tauri_updater_public_key:
   type: str
   default: ""
-  when: "{{ use_tauri and use_gh_actions_tauri_build and tauri_updater_targets }}"
+  when: "{{ release_type == 'tauri' and tauri_updater_targets }}"
   help: "Tauri signer generate で作成した .pub ファイルの内容（公開鍵）"
   validator: >-
     {% if tauri_updater_targets and not tauri_updater_public_key | trim | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\\Z') %}
     Updater には Tauri が生成した Base64 形式の公開鍵を指定してください。
-    {% endif %}
-
-tauri_distribution_smoke:
-  type: bool
-  default: false
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
-  help: "配布 ZIP をネイティブ runner で展開し、アプリのプロセスが起動することを検証"
-
-tauri_distribution_smoke_script:
-  type: str
-  default: ""
-  when: "{{ use_tauri }}"
-  help: "展開済みアプリの起動を検証する製品スクリプト（TARGET EXECUTABLE ZIP）"
-  validator: >-
-    {% if tauri_distribution_smoke_script and not tauri_distribution_smoke_script | regex_search('^(scripts|tests)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]sh$') %}
-    Tauri の起動検証には scripts/ または tests/ 以下のシェルスクリプトを指定してください。
     {% endif %}
 
 tauri_distribution_licenses:
@@ -420,38 +339,16 @@ tauri_distribution_licenses:
     {% endfor %}
     {% endif %}
 
-use_gh_actions_tauri_homebrew_notify:
-  type: bool
-  default: false
-  when: "{{ use_tauri and use_gh_actions_tauri_build }}"
-  help: "Tauri安定版の公開完了後に別repositoryのHomebrew Tap更新workflowを通知"
-  validator: >-
-    {% if use_gh_actions_tauri_homebrew_notify and not (use_tauri and use_gh_actions_tauri_build) %}
-    Homebrew通知には use_tauri=true と use_gh_actions_tauri_build=true が必要です。
-    {% elif use_gh_actions_tauri_homebrew_notify and 'aarch64-apple-darwin' not in tauri_release_targets %}
-    Homebrew通知には Tauri の macOS ARM64 配布が必要です。
-    {% endif %}
-
 homebrew_tap_repository:
   type: str
   default: ""
-  when: "{{ use_tauri and use_gh_actions_tauri_build and use_gh_actions_tauri_homebrew_notify }}"
-  help: "通知先Tap repository（owner/repository）"
+  when: "{{ release_type == 'tauri' }}"
+  help: "安定版を通知する Tap の owner/repository。空欄なら通知しない"
   validator: >-
-    {% if use_gh_actions_tauri_homebrew_notify and ((homebrew_tap_repository | trim) != homebrew_tap_repository or not (homebrew_tap_repository | regex_search('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'))) %}
+    {% if homebrew_tap_repository and (release_type != 'tauri' or 'aarch64-apple-darwin' not in tauri_release_targets) %}
+    Homebrew通知には Tauri の macOS ARM64 配布が必要です。
+    {% elif homebrew_tap_repository and not (homebrew_tap_repository | regex_search('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*\Z')) %}
     Homebrew Tapは owner/repository 形式で指定してください。
-    {% endif %}
-
-use_gh_actions_chrome_extension_release:
-  type: bool
-  default: false
-  when: "{{ use_chrome_extension and use_version_management }}"
-  help: ".github/workflows/chrome-extension-release.yml を生成"
-  validator: >-
-    {% if use_gh_actions_chrome_extension_release and not use_version_management %}
-    use_gh_actions_chrome_extension_release=true の場合は use_version_management=true が必要です。
-    {% elif use_gh_actions_chrome_extension_release and (use_gh_actions_release or use_gh_actions_docker_release) %}
-    Chrome Extension配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
 use_aws_ecr:
@@ -459,6 +356,10 @@ use_aws_ecr:
   default: false
   when: "{{ use_docker }}"
   help: "AWS ECR を利用"
+  validator: >-
+    {% if use_aws_ecr and release_type == 'docker-project' %}
+    project Docker pipelineはDocker Hub専用です。use_aws_ecr=false を指定してください。
+    {% endif %}
 
 aws_account_id:
   type: str
@@ -490,26 +391,10 @@ docker_registry:
     Docker Hub のユーザー名を入力してください。
     {% endif %}
 
-use_gh_actions_docker_project_pipeline:
-  type: bool
-  default: false
-  when: "{{ use_docker and use_version_management }}"
-  help: "固定公開宣言とproject hookを使うDocker Hub向け品質確認・単一イメージの公開 workflowを生成"
-  validator: >-
-    {% if use_gh_actions_docker_project_pipeline and use_rust and use_tauri %}
-    Rust CLI と Tauri を併用する場合、Docker project pipeline は未対応です。use_gh_actions_docker_project_pipeline=false を指定してください。
-    {% elif use_gh_actions_docker_project_pipeline and not (use_docker and use_version_management) %}
-    use_gh_actions_docker_project_pipeline=true には use_docker=true と use_version_management=true が必要です。
-    {% elif use_gh_actions_docker_project_pipeline and use_aws_ecr %}
-    project Docker pipelineはDocker Hub専用です。use_aws_ecr=false を指定してください。
-    {% elif use_gh_actions_docker_project_pipeline and (use_gh_actions_docker_release or use_gh_actions_release or use_gh_actions_chrome_extension_release or use_gh_actions_tauri_build) %}
-    project Docker pipelineは他のrelease workflowと同時に有効化できません。
-    {% endif %}
-
 docker_smoke_command:
   type: str
   default: ""
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  when: "{{ use_docker and release_type != 'docker-project' }}"
   help: "build後にcontainer内で実行する最小smoke command（不要なら空）"
 
 docker_quality_platforms:
@@ -519,7 +404,7 @@ docker_quality_platforms:
     - linux/amd64
     - linux/arm64
   default: []
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  when: "{{ use_docker and release_type != 'docker-project' }}"
   help: "明示するDocker PR検証platform（未選択なら従来のUbuntu単一job）"
 
 docker_quality_arm_mode:
@@ -528,36 +413,8 @@ docker_quality_arm_mode:
     - native
     - qemu
   default: native
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline and 'linux/arm64' in docker_quality_platforms }}"
+  when: "{{ use_docker and release_type != 'docker-project' and 'linux/arm64' in docker_quality_platforms }}"
   help: "ARM64をnative runnerまたはAMD64 runner上のQEMUで検証"
-
-docker_quality_test_target:
-  type: str
-  default: ""
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
-  help: "runtime imageの前にbuildする任意のDockerfile test stage"
-  validator: >-
-    {% if docker_quality_test_target and not docker_quality_test_target | regex_search('^[a-zA-Z][a-zA-Z0-9_.-]*$') %}
-    Docker test stage名を入力してください。
-    {% endif %}
-
-docker_smoke_offline:
-  type: bool
-  default: "{{ docker_quality_smoke_offline | default(false) or docker_release_smoke_offline | default(false) }}"
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
-  help: "PR と公開時のコンテナ内スモークを --network none で実行"
-
-use_docker_quality_hook:
-  type: bool
-  default: false
-  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
-  help: "固定パス .github/scripts/docker-quality-hook.sh のbefore/after/cleanupを実行"
-
-use_dockerhub_legacy_token:
-  type: bool
-  default: false
-  when: "{{ (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and not use_aws_ecr }}"
-  help: "Docker Hubの移行期間にDOCKERHUB_TOKENが未設定なら既存DOCKER_TOKENを使う"
 
 docker_release_tag_prefix:
   type: str
@@ -565,7 +422,7 @@ docker_release_tag_prefix:
     - ""
     - v
   default: ""
-  when: "{{ use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline }}"
+  when: "{{ release_type in ['docker', 'docker-project'] }}"
   help: "GitHubの公開タグの既存接頭辞（Docker image tagには付けない）"
 
 docker_project_version_scheme:
@@ -574,53 +431,36 @@ docker_project_version_scheme:
     - semver
     - upstream-revision
   default: semver
-  when: "{{ use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release }}"
+  when: "{{ release_type in ['docker', 'docker-project'] }}"
   help: "Docker releaseで上流のSemVerを保ち、revisionだけ採番するか"
   validator: >-
     {% if docker_project_version_scheme == 'upstream-revision' and (use_chrome_extension or use_tauri) %}
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
 
-docker_release_classification_job:
-  type: str
-  choices: [release-classification, check]
-  default: release-classification
-  when: "{{ use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline }}"
-  help: "分類workflowの既存チェック名を維持する"
-
 docker_project_upstream_version_format:
   type: str
   choices: [semver, semver-python]
   default: semver
-  when: "{{ (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and docker_project_version_scheme == 'upstream-revision' }}"
+  when: "{{ release_type in ['docker', 'docker-project'] and docker_project_version_scheme == 'upstream-revision' }}"
   help: "上流の Docker タグが x.y.z-pythonX.Y 形式なら semver-python を選ぶ"
-
-docker_project_initial_revision_zero:
-  type: bool
-  default: false
-  when: "{{ (use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release) and docker_project_version_scheme == 'upstream-revision' }}"
-  help: "自動採番済みの履歴がなければ、既定の初回リビジョンをr0（無サフィックス）にする"
-  validator: >-
-    {% if docker_project_initial_revision_zero and docker_project_version_scheme != 'upstream-revision' %}
-    初回r0は自動採番のupstream-revisionでのみ利用できます。
-    {% endif %}
 
 docker_project_build:
   type: yaml
   default: {}
-  when: "{{ use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision' }}"
+  when: "{{ release_type == 'docker-project' and docker_project_version_scheme == 'upstream-revision' }}"
   help: "自動採番の単一イメージのDockerfile・引数・スモークを宣言する"
   validator: >-
     {% if docker_project_build is not mapping %}
     docker_project_buildはmappingを指定してください。
-    {% elif docker_project_build and (not (use_gh_actions_docker_project_pipeline and docker_project_version_scheme == 'upstream-revision') or use_rust or use_python or use_chrome_extension or use_tauri) %}
+    {% elif docker_project_build and (not (release_type == 'docker-project' and docker_project_version_scheme == 'upstream-revision') or use_rust or use_python or use_chrome_extension or use_tauri) %}
     docker_project_buildにはプレーンなversionファイルを使う単一イメージが必要です。
     {% endif %}
 
 docker_project_release_paths:
   type: yaml
   default: []
-  when: "{{ use_gh_actions_docker_project_pipeline }}"
+  when: "{{ release_type == 'docker-project' }}"
   help: "release計画に含めるrepository相対pathの追加一覧（glob不可）"
   validator: >-
     {% if docker_project_release_paths is not sequence or docker_project_release_paths is string or docker_project_release_paths is mapping %}

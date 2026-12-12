@@ -1,17 +1,17 @@
 {% from 'includes/native_targets.yml.jinja' import native_targets -%}
 {% from 'includes/release_config_paths.yml.jinja' import version_sources, release_paths, docker_upstream with context -%}
-{% set docker_tag_prefix = docker_release_tag_prefix if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) else '' -%}
+{% set docker_tag_prefix = docker_release_tag_prefix if release_type in ['docker', 'docker-project'] else '' -%}
 {% set revision_suffix = '{revision_suffix}' if docker_upstream else '' -%}
 {% set release_paths_json = release_paths | tojson -%}
-{% set python_standard_release = use_python and use_gh_actions_release and not (use_rust or use_tauri or use_chrome_extension) -%}
+{% set python_standard_release = use_python and release_type == 'standard' and not (use_rust or use_tauri or use_chrome_extension) -%}
 {
   "version": {
     "scheme": {{ ('upstream-revision' if docker_upstream else ('chrome' if use_chrome_extension else 'semver')) | tojson }},
-{% if use_tauri and use_gh_actions_tauri_build %}    "use_recorded_version_sources": true,
+{% if release_type == 'tauri' %}    "use_recorded_version_sources": true,
 {% endif %}
 {% if docker_upstream %}    "revision_path": "revision",
 {% endif %}{% if docker_upstream and docker_project_upstream_version_format != 'semver' %}    "upstream_format": {{ docker_project_upstream_version_format | tojson }},
-{% endif %}{% if docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
+{% endif %}{% if docker_upstream %}    "initial_revision_zero": true,
 {% endif %}    "sources": [
 {% for source in version_sources %}      {
         "path": {{ source.path | tojson }},
@@ -35,11 +35,11 @@
       {
         "path": "src-tauri/Cargo.lock",
         "format": "toml-lock",
-{% if use_rust and use_gh_actions_tauri_build %}        "package_manifest": "src-tauri/Cargo.toml",
+{% if use_rust and release_type == 'tauri' %}        "package_manifest": "src-tauri/Cargo.toml",
 {% else %}        "package": {{ tauri_package_name | tojson }},
 {% endif %}
         "optional": true
-      }{% if use_rust and use_gh_actions_tauri_build %},
+      }{% if use_rust and release_type == 'tauri' %},
       {
         "path": "Cargo.lock",
         "format": "toml-lock",
@@ -59,17 +59,17 @@
   },
   "publication": {
     "release_tag": {{ (docker_tag_prefix ~ "{version}" ~ revision_suffix) | tojson }},
-    "github_release": {{ (use_gh_actions_release or use_gh_actions_docker_release or use_gh_actions_chrome_extension_release or use_gh_actions_tauri_build or use_gh_actions_docker_project_pipeline) | tojson }},
-{% if use_tauri and use_gh_actions_tauri_build and tauri_release_commit == 'tag' %}    "tauri_tag_numbering": true,
+    "github_release": true,
+{% if release_type == 'tauri' and tauri_release_commit == 'tag' %}    "tauri_tag_numbering": true,
 {% endif %}{% if python_standard_release %}    "python_tag_numbering": "auto",
 {% endif %}{# Match the generated Prettier printWidth of 100, including the property and comma. #}    "release_paths": {{ release_paths_json if (release_paths_json | length) + 22 <= 100 else (release_paths | tojson(indent=2) | indent(4)) }},
-{% if use_rust and (use_gh_actions_release or use_gh_actions_docker_release) %}    "rust": {
+{% if use_rust and release_type in ['standard', 'docker'] %}    "rust": {
       "targets": {{ native_targets | list | tojson(indent=2) | indent(6) }},
       "smoke_args": ["--help"],
       "stage_command": []
     },
-{% endif %}    "latest_image": {% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline %}"extended"{% else %}null{% endif %},
-    "images": {% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline %}[
+{% endif %}    "latest_image": {% if release_type in ['docker', 'docker-project'] %}"extended"{% else %}null{% endif %},
+    "images": {% if release_type in ['docker', 'docker-project'] %}[
       {
         "name": "extended",
         "repository": {{ (project_name if use_aws_ecr else docker_registry ~ '/' ~ project_name) | tojson }},

@@ -38,7 +38,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
              "-d", "use_python=false", "-d", "use_docker=true",
              "-d", "docker_registry=mizucopo",
              "-d", "project_name=prefect-worker",
-             "-d", "use_gh_actions_docker_project_pipeline=true",
+             "-d", "release_type=docker-project",
              str(ROOT), str(cls.destination)],
             check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
@@ -76,6 +76,8 @@ class DockerProjectPipelineTest(unittest.TestCase):
             (self.destination / "docs/examples/docker-project-n8n.sh").is_file()
         )
         release = (workflows / "docker-project-release.yml").read_text()
+        self.assertIn("${{ secrets.DOCKERHUB_TOKEN }}", release)
+        self.assertNotIn("secrets.DOCKER_TOKEN", release)
         self.assertIn("group: release-main\n", release)
         self.assertIn("queue: max\n", release)
         self.assertNotIn("  resolve:\n", release)
@@ -84,24 +86,18 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertLess(release.index("release.py release-tag-state"), release.index("Validate project images"))
         self.assertIn("if: steps.tag-state.outputs.tag_exists != 'true'", release)
 
-    def test_incompatible_pipeline_answers_are_rejected(self) -> None:
-        incompatible = [
-            "use_gh_actions_docker_release=true",
-            "use_gh_actions_release=true",
-            "use_aws_ecr=true",
-        ]
-        for answer in incompatible:
-            with self.subTest(answer=answer), tempfile.TemporaryDirectory() as directory:
-                result = subprocess.run(
-                    ["copier", "copy", "--trust", "--defaults",
-                     "-d", "use_python=false", "-d", "use_docker=true",
-                     "-d", "use_gh_actions_docker_project_pipeline=true",
-                     "-d", answer, str(ROOT), str(Path(directory) / "project")],
-                    check=False, text=True, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("project Docker pipeline", result.stdout)
+    def test_project_pipeline_rejects_ecr(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                ["copier", "copy", "--trust", "--defaults",
+                 "-d", "use_python=false", "-d", "use_docker=true",
+                 "-d", "release_type=docker-project", "-d", "use_aws_ecr=true",
+                 str(ROOT), str(Path(directory) / "project")],
+                check=False, text=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("use_aws_ecr", result.stdout)
 
     def test_single_and_multi_image_plans_validate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

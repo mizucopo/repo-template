@@ -34,13 +34,12 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         fixture = test_template.TemplateTest()
         self.addCleanup(fixture.doCleanups)
         result, project = fixture.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true", *answers,
+            "use_tauri=true", "release_type=tauri", *answers,
         )
         return result, project
 
     def test_updater_is_opt_in(self):
-        result, project = self.render("use_gh_actions_tauri_homebrew_notify=true",
-                                      "homebrew_tap_repository=owner/tap")
+        result, project = self.render("homebrew_tap_repository=owner/tap")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertFalse((project / ".github/scripts/tauri-updater.py").exists())
         self.assertFalse((project / "docs/tauri-updater.md").exists())
@@ -138,8 +137,8 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         minisign("-G", *algorithm_flag, "-W", "-p", str(public), "-s", str(cls.secret))
         key = base64.b64encode(public.read_bytes()).decode()
         result, cls.project = fixture.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
-            f"tauri_version={VERSION}", f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
+            "use_tauri=true", "release_type=tauri",
+            f"project_version={VERSION}", f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
             f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
         )
         if result.returncode:

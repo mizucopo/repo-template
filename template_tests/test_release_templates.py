@@ -27,7 +27,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         for mode in ("main", "tag"):
             with self.subTest(mode=mode):
                 root = self.render(
-                    "use_tauri=true", "use_gh_actions_tauri_build=true",
+                    "use_tauri=true", "release_type=tauri",
                     f"tauri_release_commit={mode}",
                 )
                 workflow = yaml.safe_load(
@@ -81,7 +81,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_docker_release_verifies_after_push_before_publication(self):
         for extra in ((), ("use_rust=true",), ("use_aws_ecr=true",)):
             with self.subTest(extra=extra):
-                root = self.render("use_docker=true", "use_gh_actions_docker_release=true", *extra)
+                root = self.render("use_docker=true", "release_type=docker", *extra)
                 workflow = yaml.safe_load((root / ".github/workflows/docker-release.yml").read_text())
                 steps = workflow["jobs"]["release"]["steps"]
                 names = [step["name"] for step in steps]
@@ -109,10 +109,10 @@ class ReleaseTemplateTest(unittest.TestCase):
 
     def test_docker_owner_cleanup_waits_for_publication_and_latest(self):
         cases = [
-            ("docker-release.yml", ("use_gh_actions_docker_release=true",)),
-            ("docker-release.yml", ("use_gh_actions_docker_release=true", "use_aws_ecr=true")),
-            ("docker-release.yml", ("use_gh_actions_docker_release=true", "use_rust=true")),
-            ("docker-project-release.yml", ("use_gh_actions_docker_project_pipeline=true",)),
+            ("docker-release.yml", ("release_type=docker",)),
+            ("docker-release.yml", ("release_type=docker", "use_aws_ecr=true")),
+            ("docker-release.yml", ("release_type=docker", "use_rust=true")),
+            ("docker-project-release.yml", ("release_type=docker-project",)),
         ]
         for name, answers in cases:
             with self.subTest(name=name, answers=answers):
@@ -139,7 +139,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_standard_docker_without_latest_skips_promotion_and_allows_cleanup(self):
         for extra in ((), ("use_aws_ecr=true",)):
             root = self.render(
-                "use_docker=true", "use_gh_actions_docker_release=true", *extra
+                "use_docker=true", "release_type=docker", *extra
             )
             jobs = yaml.safe_load(
                 (root / ".github/workflows/docker-release.yml").read_text()
@@ -203,25 +203,25 @@ class ReleaseTemplateTest(unittest.TestCase):
 
     def test_representative_publication_projects_are_already_formatted(self):
         self.assert_publication_projects_are_formatted([
-            ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
-            ("use_tauri=true", "use_rust=true", "use_gh_actions_tauri_build=true",
+            ("use_chrome_extension=true", "release_type=chrome-extension"),
+            ("use_tauri=true", "use_rust=true", "release_type=tauri",
              "tauri_release_commit=tag"),
-            ("use_tauri=true", "use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+            ("use_tauri=true", "use_docker=true", "release_type=docker-project"),
         ])
 
     def test_remaining_publication_projects_are_already_formatted(self):
         chrome = (
             "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
         )
-        tauri = ("use_tauri=true", "use_gh_actions_tauri_build=true")
+        tauri = ("use_tauri=true", "release_type=tauri")
         docker = (
             "use_tauri=true",
             "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
         )
         self.assert_publication_projects_are_formatted([
-            ("use_chrome_extension=true", "use_rust=true", "use_gh_actions_release=true"),
+            ("use_chrome_extension=true", "use_rust=true", "release_type=standard"),
             chrome,
             tauri,
             tauri + ("use_rust=true",),
@@ -230,17 +230,16 @@ class ReleaseTemplateTest(unittest.TestCase):
             docker + (
                 'docker_quality_platforms=["linux/amd64","linux/arm64"]',
                 "docker_quality_arm_mode=qemu",
-                "use_docker_quality_hook=true",
             ),
-            ("use_chrome_extension=true", "use_gh_actions_release=true"),
-            ("use_tauri=true", "use_gh_actions_release=true"),
+            ("use_chrome_extension=true", "release_type=standard"),
+            ("use_tauri=true", "release_type=standard"),
             (
                 "use_chrome_extension=true", "use_docker=true",
-                "use_gh_actions_docker_release=true",
+                "release_type=docker",
             ),
             (
                 "use_chrome_extension=true", "use_docker=true",
-                "use_gh_actions_docker_project_pipeline=true",
+                "release_type=docker-project",
             ),
         ])
 
@@ -273,9 +272,9 @@ class ReleaseTemplateTest(unittest.TestCase):
                             installed.returncode, 0, installed.stdout + installed.stderr
                         )
                     checked_paths = ["CONTRIBUTING.md", "docs/release.md", ".github/release.json"]
-                    if "use_gh_actions_tauri_build=true" in answers:
+                    if "release_type=tauri" in answers:
                         checked_paths.append(".github/workflows/tauri-build.yml")
-                    if "use_gh_actions_docker_project_pipeline=true" in answers:
+                    if "release_type=docker-project" in answers:
                         checked_paths.append(".github/workflows/docker-project-quality-checks.yml")
                     for path in checked_paths:
                         self.assertTrue((root / path).is_file(), path)
@@ -313,13 +312,13 @@ class ReleaseTemplateTest(unittest.TestCase):
             ),
         ]
         publications = [
-            (("use_gh_actions_release=true",), []),
+            (("release_type=standard",), []),
             (
-                ("use_docker=true", "use_gh_actions_docker_release=true"),
+                ("use_docker=true", "release_type=docker"),
                 ["Dockerfile"],
             ),
             (
-                ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+                ("use_docker=true", "release_type=docker-project"),
                 [],
             ),
         ]
@@ -339,7 +338,7 @@ class ReleaseTemplateTest(unittest.TestCase):
                         self.assertTrue((root / source).is_file(), source)
                     self.assertNotIn("revision_path", policy["version"])
                     self.assertFalse((root / "revision").exists())
-                    if runtime == ("use_python=true",) and publication == ("use_gh_actions_release=true",):
+                    if runtime == ("use_python=true",) and publication == ("release_type=standard",):
                         self.assertEqual(policy["publication"]["python_tag_numbering"], "auto")
                         self.assertFalse(policy["version"]["locks"][0]["optional"])
                     else:
@@ -366,7 +365,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         ]
         for answers, sources in cases:
             with self.subTest(answers=answers):
-                root = self.render(*answers, "use_gh_actions_release=true")
+                root = self.render(*answers, "release_type=standard")
                 policy = json.loads((root / ".github/release.json").read_text())
                 self.assertEqual(policy["publication"]["release_paths"], sources)
                 self.assertNotIn("python_tag_numbering", policy["publication"])
@@ -374,11 +373,11 @@ class ReleaseTemplateTest(unittest.TestCase):
                     self.assertTrue((root / source).is_file(), source)
 
     def test_distribution_release_paths_follow_runtime_and_package_root(self):
-        root = self.render("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true")
+        root = self.render("use_chrome_extension=true", "release_type=chrome-extension")
         policy = json.loads((root / ".github/release.json").read_text())
         self.assertEqual(policy["publication"]["release_paths"], ["package.json", "src/manifest.json"])
         self.assertEqual({lock["path"] for lock in policy["version"]["locks"]}, {"package-lock.json"})
-        root = self.render("use_tauri=true", "use_gh_actions_tauri_build=true")
+        root = self.render("use_tauri=true", "release_type=tauri")
         policy = json.loads((root / ".github/release.json").read_text())
         self.assertEqual(
             policy["publication"]["release_paths"],
@@ -394,11 +393,11 @@ class ReleaseTemplateTest(unittest.TestCase):
             return document[start:start + length]
 
         cases = [
-            ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
-            ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+            ("use_chrome_extension=true", "release_type=chrome-extension"),
+            ("use_tauri=true", "release_type=tauri"),
             (
                 "use_tauri=true", "use_docker=true",
-                "use_gh_actions_docker_release=true",
+                "release_type=docker",
             ),
         ]
         for answers in cases:
@@ -428,35 +427,29 @@ class ReleaseTemplateTest(unittest.TestCase):
 
     def test_contribution_policy_is_generated_and_all_reader_links_resolve(self):
         cases = [
-            ("use_gh_actions_release=true",),
-            ("use_docker=true", "use_gh_actions_docker_release=true"),
-            ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
+            ("release_type=standard",),
+            ("use_docker=true", "release_type=docker"),
+            ("use_docker=true", "release_type=docker-project"),
             (
                 "use_chrome_extension=true",
-                "use_gh_actions_chrome_extension_release=true",
+                "release_type=chrome-extension",
             ),
-            ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+            ("use_tauri=true", "release_type=tauri"),
             (
-                "use_tauri=true", "use_gh_actions_tauri_build=true",
-                "use_gh_actions_tauri_homebrew_notify=true",
+                "use_tauri=true", "release_type=tauri",
                 "homebrew_tap_repository=owner/homebrew-app",
             ),
             (),
-            ("use_version_management=false",),
+            ("project_version=",),
         ]
         for answers in cases:
             with self.subTest(answers=answers):
                 root = self.render(*answers)
                 guide = root / "CONTRIBUTING.md"
                 self.assertTrue(guide.is_file())
-                publication = any(
-                    "release=true" in answer
-                    or "pipeline=true" in answer
-                    or "tauri_build=true" in answer
-                    for answer in answers
-                )
+                publication = any(a.startswith("release_type=") and a != "release_type=none" for a in answers)
                 readers = [root / "AGENTS.md", root / ".github/pull_request_template.md"]
-                if "use_gh_actions_tauri_homebrew_notify=true" in answers:
+                if any(a.startswith("homebrew_tap_repository=") for a in answers):
                     readers.append(root / "docs/homebrew-tap-notification.md")
                 if publication:
                     readers.append(root / "docs/release.md")
@@ -507,7 +500,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         current_script = script_path.read_text()
         rendered = self.render(
             "use_python=false", "use_docker=true",
-            "use_gh_actions_docker_project_pipeline=true",
+            "release_type=docker-project",
         )
         current_rendered_script = (rendered / ".github/scripts/release.py").read_text()
         # The former upstream-revision classification command exited without a PR event.
@@ -517,7 +510,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         )
         project = self.helper.create_versioned_project(
             template, "use_python=false", "use_docker=true",
-            "use_gh_actions_docker_project_pipeline=true",
+            "release_type=docker-project",
         )
         policy_file = project / ".github/release.json"
         policy = json.loads(policy_file.read_text())
@@ -614,7 +607,7 @@ jobs:
                     template,
                     "use_python=false",
                     "use_docker=true",
-                    f"use_version_management={str(version_management).lower()}",
+                    "project_version=0.1.0" if version_management else "project_version=",
                 )
                 workflow = project / ".github/workflows/release-n8n-extended.yml"
                 workflow.write_text(custom_workflow)
@@ -657,24 +650,22 @@ jobs:
                     (project / ".github/workflows/release-classification.yml").exists()
                 )
                 answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-                self.assertEqual(answers["use_version_management"], version_management)
-                for option, enabled in answers.items():
-                    if option.startswith("use_gh_actions_") and "release" in option:
-                        self.assertFalse(enabled, option)
-                self.assertFalse(answers.get("use_gh_actions_docker_project_pipeline"))
+                self.assertEqual(bool(answers["project_version"]), version_management)
+                self.assertEqual(answers["release_type"], "none")
+                self.assertNotIn("use_version_management", answers)
 
     def test_all_publication_workflows_reject_non_main_before_preparation(self):
         cases = [
-            ("release.yml", ("use_gh_actions_release=true",)),
+            ("release.yml", ("release_type=standard",)),
             (
                 "docker-release.yml",
-                ("use_docker=true", "use_gh_actions_docker_release=true"),
+                ("use_docker=true", "release_type=docker"),
             ),
             (
                 "docker-release.yml",
                 (
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                     "use_aws_ecr=true",
                 ),
             ),
@@ -682,19 +673,19 @@ jobs:
                 "chrome-extension-release.yml",
                 (
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
             ),
             (
                 "tauri-build.yml",
-                ("use_tauri=true", "use_gh_actions_tauri_build=true"),
+                ("use_tauri=true", "release_type=tauri"),
             ),
             (
                 "docker-project-release.yml",
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_project_pipeline=true",
+                    "release_type=docker-project",
                 ),
             ),
         ]
@@ -762,9 +753,9 @@ jobs:
 
     def test_release_classifies_version_and_skips_prerelease_latest(self):
         for name, answers in [
-            ("release.yml", ("use_gh_actions_release=true",)),
-            ("docker-release.yml", ("use_docker=true", "use_gh_actions_docker_release=true")),
-            ("docker-release.yml", ("use_docker=true", "use_gh_actions_docker_release=true", "use_aws_ecr=true")),
+            ("release.yml", ("release_type=standard",)),
+            ("docker-release.yml", ("use_docker=true", "release_type=docker")),
+            ("docker-release.yml", ("use_docker=true", "release_type=docker", "use_aws_ecr=true")),
         ]:
             with self.subTest(name=name, answers=answers):
                 self.assert_release_classification(self.render(*answers), name)
@@ -892,34 +883,34 @@ else:
 
     def test_all_publication_jobs_checkout_numbered_commit(self):
         cases = [
-            ("release.yml", ("use_python=true", "use_gh_actions_release=true")),
+            ("release.yml", ("use_python=true", "release_type=standard")),
             (
                 "release.yml",
-                ("use_python=false", "use_rust=true", "use_gh_actions_release=true"),
+                ("use_python=false", "use_rust=true", "release_type=standard"),
             ),
-            ("release.yml", ("use_tauri=true", "use_gh_actions_release=true")),
+            ("release.yml", ("use_tauri=true", "release_type=standard")),
             (
                 "docker-release.yml",
                 (
                     "use_tauri=true",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                 ),
             ),
             (
                 "docker-release.yml",
-                ("use_docker=true", "use_gh_actions_docker_release=true"),
+                ("use_docker=true", "release_type=docker"),
             ),
             (
                 "docker-release.yml",
-                ("use_rust=true", "use_docker=true", "use_gh_actions_docker_release=true"),
+                ("use_rust=true", "use_docker=true", "release_type=docker"),
             ),
             (
                 "docker-release.yml",
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_release=true",
+                    "release_type=docker",
                     "use_aws_ecr=true",
                 ),
             ),
@@ -927,15 +918,14 @@ else:
                 "chrome-extension-release.yml",
                 (
                     "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
+                    "release_type=chrome-extension",
                 ),
             ),
             (
                 "tauri-build.yml",
                 (
                     "use_tauri=true",
-                    "use_gh_actions_tauri_build=true",
-                    "use_gh_actions_tauri_homebrew_notify=true",
+                    "release_type=tauri",
                     "homebrew_tap_repository=owner/homebrew-app",
                 ),
             ),
@@ -944,7 +934,7 @@ else:
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_project_pipeline=true",
+                    "release_type=docker-project",
                 ),
             ),
         ]
@@ -1028,7 +1018,7 @@ jobs:
     def test_ecr_authentication_and_numbering_are_skipped_without_publication(self):
         for python in ["true", "false"]:
             with self.subTest(python=python):
-                name, option = "docker-release.yml", "use_gh_actions_docker_release=true"
+                name, option = "docker-release.yml", "release_type=docker"
                 root = self.render(f"use_python={python}", "use_docker=true", "use_aws_ecr=true", option)
                 workflow = yaml.safe_load((root / ".github/workflows" / name).read_text())
                 prepare = workflow["jobs"]["prepare"]
@@ -1079,7 +1069,7 @@ jobs:
     def test_chrome_uses_original_event_identity_and_validates_dist(self):
         root = self.render(
             "use_chrome_extension=true",
-            "use_gh_actions_chrome_extension_release=true",
+            "release_type=chrome-extension",
             "project_version=1.2.3",
         )
         workflow = yaml.safe_load(

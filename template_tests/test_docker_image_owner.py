@@ -359,7 +359,7 @@ class DockerImageOwnerTest(unittest.TestCase):
         helper.commit_repository(template, "unchecked cleanup fixture")
         project = helper.create_versioned_project(
             template, "use_python=false", "use_rust=true", "use_docker=true",
-            "use_gh_actions_docker_release=true",
+            "release_type=docker",
         )
         project_script = project / ".github/scripts/release.py"
         project_script.write_text(

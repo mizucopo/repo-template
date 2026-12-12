@@ -429,10 +429,10 @@ class ReleaseDistributionTest(unittest.TestCase):
         helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(helper.doCleanups)
         for answers, workflow, rust in [
-            (("use_gh_actions_release=true", "use_rust=true"), "release.yml", True),
-            (("use_docker=true", "use_gh_actions_docker_release=true", "use_rust=true"), "docker-release.yml", True),
-            (("use_python=true", "use_docker=true", "use_gh_actions_docker_release=true"), "docker-release.yml", False),
-            (("use_docker=true", "use_gh_actions_docker_project_pipeline=true"), "docker-project-release.yml", False),
+            (("release_type=standard", "use_rust=true"), "release.yml", True),
+            (("use_docker=true", "release_type=docker", "use_rust=true"), "docker-release.yml", True),
+            (("use_python=true", "use_docker=true", "release_type=docker"), "docker-release.yml", False),
+            (("use_docker=true", "release_type=docker-project"), "docker-project-release.yml", False),
         ]:
             with self.subTest(workflow=workflow, rust=rust):
                 result, root = helper.copy_template(*answers)
@@ -448,7 +448,7 @@ class ReleaseDistributionTest(unittest.TestCase):
         self.addCleanup(helper.doCleanups)
         for ecr in (False, True):
             copied, root = helper.copy_template(
-                "use_docker=true", "use_gh_actions_docker_release=true",
+                "use_docker=true", "release_type=docker",
                 "use_aws_ecr=" + str(ecr).lower(),
             )
             self.assertEqual(copied.returncode, 0, copied.stdout)
