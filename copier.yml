@@ -179,12 +179,15 @@ release_type:
   help: "公開方式。公開しない場合は none"
   validator: >-
     {# A policy replay renders into an empty directory. Check migrated hooks only in the project. #}
-    {% if docker_release_smoke_script or docker_release_additional_smokes or tauri_distribution_smoke_script or use_docker_quality_hook %}
+    {% if docker_release_smoke_script or docker_release_additional_smokes or tauri_distribution_smoke_script
+       or use_docker_quality_hook or tauri_release_native_hook or docker_release_unittest %}
     {% from 'compose.jinja' import root with context %}
     {% if (root ~ '/.copier-answers.yml') | fileglob %}
     {% for required, path in [
       (docker_release_smoke_script or docker_release_additional_smokes, 'tests/docker_smoke.sh'),
       (tauri_distribution_smoke_script, 'tests/gui-smoke.sh'),
+      (tauri_release_native_hook, 'scripts/native-release-hook.sh'),
+      (docker_release_unittest, 'tests/docker_release_checks.sh'),
       (use_docker_quality_hook, '.github/scripts/docker-quality-hook.sh')] %}
     {% if required and not ((root ~ '/' ~ path) | fileglob) %}
     旧版で指定した検査を {{ path }} に移してから更新してください。

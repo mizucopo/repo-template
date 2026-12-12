@@ -696,23 +696,33 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertNotIn("use_version_management", saved)
         self.assertFalse((root / "version").exists())
 
-    def test_legacy_smoke_requires_the_migrated_script_on_update(self):
+    def test_legacy_checks_require_migrated_scripts_on_update(self):
         template = self.copy_template_repository()
         self.commit_repository(template, "initial")
-        project = self.create_versioned_project(template, "use_docker=true", "release_type=docker")
-        with (project / ".copier-answers.yml").open("a") as answers:
-            answers.write("docker_release_smoke_script: scripts/custom.sh\n")
-        self.commit_repository(project, "old script location")
-        result = self.update_versioned_project(project)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("tests/docker_smoke.sh", result.stdout)
-        script = project / "tests/docker_smoke.sh"
-        script.parent.mkdir(exist_ok=True)
-        script.write_text("exit 0\n")
-        self.commit_repository(project, "move smoke script")
-        result = self.update_versioned_project(project)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertNotIn("docker_release_smoke_script", (project / ".copier-answers.yml").read_text())
+        cases = [
+            ("docker", "docker_release_smoke_script: scripts/custom.sh", "tests/docker_smoke.sh"),
+            ("docker", "docker_release_unittest: true", "tests/docker_release_checks.sh"),
+            ("tauri", "tauri_release_native_hook: true", "scripts/native-release-hook.sh"),
+        ]
+        for mode, old, path in cases:
+            with self.subTest(option=old):
+                project = self.create_versioned_project(
+                    template, f"use_{mode}=true", f"release_type={mode}"
+                )
+                answers = project / ".copier-answers.yml"
+                with answers.open("a") as stream:
+                    stream.write(old + "\n")
+                self.commit_repository(project, "legacy checks")
+                result = self.update_versioned_project(project)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(path, result.stdout)
+                script = project / path
+                script.parent.mkdir(exist_ok=True)
+                script.write_text("exit 0\n")
+                self.commit_repository(project, "migrate checks")
+                result = self.update_versioned_project(project)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn(old.split(":")[0], yaml.safe_load(answers.read_text()))
 
     def test_automatic_compose_monitoring_tracks_files(self):
         template = self.copy_template_repository()
