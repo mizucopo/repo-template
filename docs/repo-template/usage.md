@@ -57,7 +57,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。
 - Tauri の起動確認は全件で実行します。製品固有の検査は `tests/gui-smoke.sh` に移し、PR と公開で標準検査に続けて実行します。Tap の通知を停止するには `-d homebrew_tap_repository=` を指定します。
 - Docker の標準スモークは PR と公開の両方で `--network none` を使います。追加コマンドは `tests/docker_smoke.sh` に移し、旧 `docker_release_unittest` が有効なら、更新前に `tests/docker_release_checks.sh` にテストを移してコミットします。旧テストステージは `test` に統一します。品質フック `.github/scripts/docker-quality-hook.sh` は存在すれば実行します。
-- Docker Hub では `DOCKERHUB_TOKEN` だけを使います。旧名 `DOCKER_TOKEN` のみを登録している場合は、更新 PR のマージ前に新名で登録してください。外部の必須チェックと自動化は `release-classification` に合わせます。
+- Docker Hub では `DOCKERHUB_TOKEN` だけを使います。旧名 `DOCKER_TOKEN` のみを登録している場合は、次回の公開までに新名で登録してください。外部の必須チェックと自動化は `release-classification` に合わせます。
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。

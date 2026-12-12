@@ -9,6 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE = {
     "release_tag": "1.2.3-r1",
@@ -85,6 +87,14 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertIn("needs.release.outputs.promote_latest == 'true'", release)
         self.assertLess(release.index("release.py release-tag-state"), release.index("Validate project images"))
         self.assertIn("if: steps.tag-state.outputs.tag_exists != 'true'", release)
+
+    def test_declarative_build_example_uses_current_copier_questions(self) -> None:
+        guide = (self.destination / "docs/docker-project-pipeline.md").read_text()
+        example = yaml.safe_load(guide.split("```yaml\n", 1)[1].split("```", 1)[0])
+        questions = yaml.safe_load((ROOT / "copier.yml").read_text())
+        self.assertIn("docker_project_build", example)
+        supported = {key for key in questions if not key.startswith("_")}
+        self.assertEqual(set(example) - supported, set())
 
     def test_project_pipeline_rejects_ecr(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
