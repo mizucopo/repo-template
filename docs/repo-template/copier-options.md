@@ -93,7 +93,7 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 
 アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。
 
-すべての Tauri プロジェクトで、macOS・Linux・Windows の認証情報保管テストを実行します。生成先の `docs/tauri-credentials.md` に従って、アプリの保存処理と偽ストアを接続してください。[Tauri 認証情報の検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
+Tauri では Cargo の直接依存とテスト登録から認証情報の保管機能を判定します。保管する場合は生成先の `docs/tauri-credentials.md` に従ってテストを登録し、macOS・Linux・Windows の保存処理と偽ストアを接続してください。[Tauri 認証情報の検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
 
 ## CI・セキュリティ・依存更新
 

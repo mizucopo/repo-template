@@ -1,5 +1,6 @@
 """OS-specific credential storage contracts."""
 
+import json
 import os
 from pathlib import Path
 import runpy
@@ -15,12 +16,16 @@ from template_tests import test_template
 
 
 GUARD = ".github/scripts/check-credential-contract.py"
-CONTRACT = "src-tauri/tests/credential_store_contract.rs"
+CONTRACT = "src-tauri/tests/credential_contract/contract.rs"
 ADAPTER = "src-tauri/tests/credential_contract/adapter.rs"
 GUIDE = "docs/tauri-credentials.md"
 WORKFLOW = ".github/workflows/tauri-quality-checks.yml"
 CREDENTIAL_FILES = (GUARD, CONTRACT, ADAPTER, GUIDE)
 TEST_BINARY = "contract-test"
+REGISTRATION = """[[test]]
+name = "credential_store_contract"
+path = "tests/credential_contract/contract.rs"
+"""
 
 
 class TauriCredentialContractTest(unittest.TestCase):
@@ -81,6 +86,10 @@ class TauriCredentialContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
+if [ "$1" = metadata ]; then
+    printf '%s\\n' "$METADATA"
+    exit 0
+fi
 [ "$1" = test ] && [ "$2" = --manifest-path ] && [ -f "$3" ] || exit 23
 case "$*" in
   *--list*) printf '%s\\n' "$LIST" ;;
@@ -89,7 +98,14 @@ case "$*" in
 esac
 ''')
             cargo.chmod(0o755)
-            env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            metadata = {"packages": [{
+                "manifest_path": str((project / "src-tauri/Cargo.toml").resolve()),
+                "dependencies": [{"name": "keyring", "kind": None}],
+                "targets": [{"kind": ["test"], "name": "credential_store_contract",
+                             "src_path": str((project / CONTRACT).resolve())}],
+            }]}
+            env = {**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
+                   "METADATA": json.dumps(metadata)}
 
             def run(names, exit_code="0"):
                 return subprocess.run([sys.executable, str(script)], cwd=project, capture_output=True,
@@ -104,6 +120,49 @@ esac
             script.write_text(script.read_text().replace("src-tauri/Cargo.toml", "src-taauri/Cargo.toml"))
             self.assertNotEqual(run(required).returncode, 0)
 
+    @unittest.skipUnless(shutil.which("cargo"), "cargo is required")
+    def test_storage_detection_and_cargo_discovery(self):
+        project = self.render("use_tauri=true")
+        crate = project / "src-tauri"
+        manifest = crate / "Cargo.toml"
+        (crate / "build.rs").unlink()
+        (crate / "src/lib.rs").write_text("")
+        (crate / "src/main.rs").unlink()
+        base = '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+        manifest.write_text(base)
+        env = {**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(project / "target")}
+
+        def guard():
+            return subprocess.run([sys.executable, GUARD], cwd=project, env=env,
+                                  capture_output=True, text=True, timeout=60)
+
+        skipped = guard()
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("No credential storage", skipped.stdout)
+        subprocess.run(["cargo", "test", "--manifest-path", str(manifest)], cwd=project,
+                       env=env, check=True, capture_output=True, timeout=60)
+        dep = project / "my-store"
+        (dep / "src").mkdir(parents=True)
+        (dep / "src/lib.rs").write_text("")
+        (dep / "Cargo.toml").write_text(base.replace("fixture", "keyring"))
+        storage = base + """[target.'cfg(windows)'.dependencies]
+vault = { package = "keyring", path = "../my-store", optional = true }
+"""
+        manifest.write_text(storage)
+        missing = guard()
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("credential_store_contract", missing.stderr)
+        manifest.write_text(storage + REGISTRATION)
+        self.assertNotEqual(guard().returncode, 0)  # Unimplemented adapter.
+        shutil.copyfile(Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs", project / ADAPTER)
+        for dependencies in (storage, base):
+            manifest.write_text(dependencies + REGISTRATION)
+            passed = guard()
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertIn("8 passed", passed.stdout)
+        manifest.write_text("malformed")
+        self.assertNotEqual(guard().returncode, 0)
+
     @unittest.skipUnless(shutil.which("cargo-clippy"), "cargo clippy is required")
     def test_generated_starter_passes_clippy_without_real_store(self):
         project = self.render("use_tauri=true")
@@ -111,7 +170,7 @@ esac
             root = Path(tmp)
             (root / "src").mkdir()
             (root / "src/lib.rs").write_text("")
-            (root / "Cargo.toml").write_text('[package]\nname = "credential-fixture"\nversion = "0.1.0"\nedition = "2024"\n')
+            (root / "Cargo.toml").write_text('[package]\nname = "credential-fixture"\nversion = "0.1.0"\nedition = "2024"\n' + REGISTRATION)
             shutil.copytree(project / "src-tauri/tests", root / "tests")
             result = subprocess.run(
                 ["cargo", "clippy", "--offline", "--all-targets", "--", "-D", "warnings"],

@@ -58,7 +58,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。
 - Tauri Updater の `tests/updater.test.ts` は `src/lib/updater.ts` 向けです。独自実装に置き換えている場合は製品の実装に合わせてください。
-- Tauri の認証情報保管テストは、以前の回答にかかわらず macOS・Linux・Windows のすべてが対象です。`src-tauri/tests/credential_contract/adapter.rs` が新規生成された場合や、一部の OS にのみ対応している場合は、生成先の `docs/tauri-credentials.md` に従って実装してください。
+- Tauri の認証情報保管テストは、Cargo の直接依存とテスト登録から適用を判定します。保存するアプリは更新時に `src-tauri/Cargo.toml` で `credential_store_contract` を `tests/credential_contract/contract.rs` に登録し、アダプターを3 OS の保存処理に接続してください。独自実装を含む登録手順は生成先の `docs/tauri-credentials.md` を参照してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 
 ## 生成後に確認する
