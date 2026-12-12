@@ -318,7 +318,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             ),
             (
                 ("use_docker=true", "release_type=docker-project"),
-                [],
+                ["Dockerfile", ".github/release.json", ".github/scripts/docker-image-project.sh"],
             ),
         ]
         for runtime, sources in runtimes:
@@ -342,7 +342,10 @@ class ReleaseTemplateTest(unittest.TestCase):
                         self.assertFalse(policy["version"]["locks"][0]["optional"])
                     else:
                         self.assertNotIn("python_tag_numbering", policy["publication"])
-                    if build_inputs:
+                    if "release_type=docker-project" in publication:
+                        pipeline = (root / ".github/scripts/docker-image-pipeline.py").read_text()
+                        self.assertIn('HOOK = Path(".github/scripts/docker-image-project.sh")', pipeline)
+                    elif "release_type=docker" in publication:
                         # The destination owns the Dockerfile required by this workflow.
                         workflow = (root / ".github/workflows/docker-release.yml").read_text()
                         self.assertIn("docker build --check .", workflow)
