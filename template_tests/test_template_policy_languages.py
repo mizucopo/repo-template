@@ -29,8 +29,8 @@ TARGETS = (
 TAURI_DISTRIBUTION = (
     "use_tauri=true", "use_gh_actions_tauri_build=true",
     "tauri_distribution_smoke=true",
-    "use_native_pr_hook=true", "tauri_release_native_hook=true",
-    f"tauri_release_targets={TARGETS}", f"tauri_native_pr_targets={TARGETS}",
+    "tauri_release_native_hook=true",
+    f"tauri_release_targets={TARGETS}",
 )
 
 

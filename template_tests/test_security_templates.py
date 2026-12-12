@@ -1,5 +1,6 @@
-"""Opt-in security workflows, fail-closed scanners, and Copier ownership contracts."""
+"""Runtime-specific security workflows, fail-closed scanners, and Copier ownership contracts."""
 
+import base64
 import importlib.util
 import json
 import os
@@ -25,24 +26,30 @@ class SecurityTemplateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return root
 
-    def test_security_checks_are_independent_and_opt_in(self):
-        for runtime in ("use_python=true", "use_rust=true", "use_tauri=true"):
+    def test_security_checks_follow_runtimes_even_with_obsolete_answers(self):
+        for runtime in ("python", "rust", "tauri", "chrome_extension"):
             with self.subTest(runtime=runtime):
-                root = self.render(runtime)
-                for path in (
-                    ".github/workflows/security-checks.yml",
-                    ".bandit.yml",
-                    ".github/scripts/run-bandit.py",
-                    ".github/scripts/run-cargo-audit.py",
-                    "docs/security-checks.md",
-                ):
-                    self.assertFalse((root / path).exists(), path)
+                enabled = runtime == "chrome_extension"
+                root = self.render(
+                    f"use_{runtime}=true",
+                    f"use_gh_actions_bandit={enabled}", f"use_gh_actions_cargo_audit={enabled}",
+                )
                 answers = yaml.safe_load((root / ".copier-answers.yml").read_text())
-                self.assertIs(answers["use_gh_actions_bandit"], False)
-                self.assertIs(answers["use_gh_actions_cargo_audit"], False)
+                self.assertNotIn("use_gh_actions_bandit", answers)
+                self.assertNotIn("use_gh_actions_cargo_audit", answers)
+                python = runtime == "python"
+                rust = runtime in ("rust", "tauri")
+                for path, expected in (
+                    (".github/workflows/security-checks.yml", python or rust),
+                    ("docs/security-checks.md", python or rust),
+                    (".bandit.yml", python),
+                    (".github/scripts/run-bandit.py", python),
+                    (".github/scripts/run-cargo-audit.py", rust),
+                ):
+                    self.assertEqual((root / path).is_file(), expected, path)
 
     def scheduled_audit_fixture(self):
-        root = self.render("use_rust=true", "use_gh_actions_cargo_audit=true")
+        root = self.render("use_rust=true")
         workflow = yaml.safe_load((root / ".github/workflows/security-checks.yml").read_text())
         job = workflow["jobs"]["notify-rust-audit"]
         self.assertEqual(job["permissions"], {"issues": "write"})
@@ -135,20 +142,23 @@ echo create >> "$TEST_CALLS"
                 self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
+        updater_key = base64.b64encode(b"untrusted comment: minisign public key: test").decode()
         cases = (
-            ["use_gh_actions_release=true"],
-            ["use_docker=true", "use_gh_actions_docker_release=true"],
-            [
-                "use_docker=true",
-                "use_gh_actions_docker_release=true",
-                "use_aws_ecr=true",
-            ],
+            (["use_gh_actions_release=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_release=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_release=true", "use_aws_ecr=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_project_pipeline=true"], 4),
+            (["use_rust=true", "use_gh_actions_release=true"], 5),
+            (["use_rust=true", "use_tauri=true"], 4),
+            ([
+                "use_tauri=true", "use_gh_actions_tauri_build=true",
+                'tauri_updater_targets=["aarch64-apple-darwin"]',
+                "tauri_updater_repository=owner/project", f"tauri_updater_public_key={updater_key}",
+            ], 6),
         )
-        for answers in cases:
+        for answers, file_count in cases:
             with self.subTest(answers=answers):
-                root = self.render(
-                    "use_python=true", "use_gh_actions_bandit=true", *answers
-                )
+                root = self.render("use_python=true", *answers)
                 python = os.environ.get("BANDIT_PYTHON", sys.executable)
 
                 def scan(python=python, root=root):
@@ -166,7 +176,7 @@ echo create >> "$TEST_CALLS"
                 self.assertTrue(
                     (root / ".github/scripts/check-template-policy.py").is_file()
                 )
-                self.assertIn("3 Python files scanned", clean.stdout)
+                self.assertIn(f"{file_count} Python files scanned", clean.stdout)
                 # A reviewed shared script must not exclude new project findings.
                 (root / "src/unsafe.py").write_text(
                     "import pickle\npickle.loads(b'unsafe')\n"
@@ -176,10 +186,7 @@ echo create >> "$TEST_CALLS"
                 self.assertIn("B301", finding.stdout + finding.stderr)
 
     def test_bandit_and_template_policy_work_together(self):
-        root = self.render(
-            "use_python=true",
-            "use_gh_actions_bandit=true",
-        )
+        root = self.render("use_python=true")
         self.assertTrue((root / ".github/scripts/check-template-policy.py").is_file())
         scan = subprocess.run(
             [os.environ.get("BANDIT_PYTHON", sys.executable), "-I",
@@ -240,39 +247,15 @@ echo create >> "$TEST_CALLS"
 
     def test_enabled_combinations_are_secretless_valid_workflows(self):
         cases = [
-            (["use_python=true", "use_gh_actions_bandit=true"], {"bandit"}, "."),
-            (
-                ["use_rust=true", "use_gh_actions_cargo_audit=true"],
-                {"cargo-audit"},
-                ".",
-            ),
-            (
-                ["use_tauri=true", "use_gh_actions_cargo_audit=true"],
-                {"cargo-audit"},
-                "src-tauri",
-            ),
-            (
-                [
-                    "use_python=true",
-                    "use_rust=true",
-                    "use_gh_actions_bandit=true",
-                    "use_gh_actions_cargo_audit=true",
-                ],
-                {"bandit", "cargo-audit"},
-                ".",
-            ),
-            (
-                [
-                    "use_python=true",
-                    "use_tauri=true",
-                    "use_gh_actions_bandit=true",
-                    "use_gh_actions_cargo_audit=true",
-                ],
-                {"bandit", "cargo-audit"},
-                "src-tauri",
-            ),
+            (["use_python=true"], {"bandit"}, ""),
+            (["use_rust=true"], {"cargo-audit"}, "Cargo.lock"),
+            (["use_tauri=true"], {"cargo-audit"}, "src-tauri/Cargo.lock"),
+            (["use_python=true", "use_rust=true"], {"bandit", "cargo-audit"}, "Cargo.lock"),
+            (["use_python=true", "use_tauri=true"], {"bandit", "cargo-audit"}, "src-tauri/Cargo.lock"),
+            (["use_python=true", "use_rust=true", "use_tauri=true"],
+             {"bandit", "cargo-audit"}, "Cargo.lock src-tauri/Cargo.lock"),
         ]
-        for answers, expected, directory in cases:
+        for answers, expected, locks in cases:
             with self.subTest(answers=answers):
                 root = self.render(*answers)
                 path = root / ".github/workflows/security-checks.yml"
@@ -331,9 +314,7 @@ echo create >> "$TEST_CALLS"
                     self.assertTrue((root / ".bandit.yml").is_file())
                 if "cargo-audit" in expected:
                     job = workflow["jobs"]["cargo-audit"]
-                    self.assertEqual(
-                        job["defaults"]["run"]["working-directory"], directory
-                    )
+                    self.assertNotIn("defaults", job)
                     self.assertTrue(
                         (root / ".github/scripts/run-cargo-audit.py").is_file()
                     )
@@ -363,7 +344,7 @@ echo create >> "$TEST_CALLS"
                         audit["run"],
                         'python3 -I "$GITHUB_WORKSPACE/.github/scripts/run-cargo-audit.py" '
                         '"$RUNNER_TEMP/security-tools/bin/cargo-audit" '
-                        f"{(Path(directory) / 'Cargo.lock').as_posix()}",
+                        f"{locks}",
                     )
                     self.assertEqual(
                         audit["env"]["AUDIT_BASE_SHA"],
@@ -386,21 +367,9 @@ echo create >> "$TEST_CALLS"
 
     def test_generated_security_files_are_prettier_formatted(self):
         cases = [
-            ("use_python=true", "use_gh_actions_bandit=true"),
-            ("use_rust=true", "use_gh_actions_cargo_audit=true"),
-            (
-                "use_python=true",
-                "use_rust=true",
-                "use_gh_actions_bandit=true",
-                "use_gh_actions_cargo_audit=true",
-            ),
-            ("use_tauri=true", "use_gh_actions_cargo_audit=true"),
-            (
-                "use_python=true",
-                "use_tauri=true",
-                "use_gh_actions_bandit=true",
-                "use_gh_actions_cargo_audit=true",
-            ),
+            ("use_python=true",), ("use_rust=true",), ("use_tauri=true",),
+            ("use_python=true", "use_rust=true"), ("use_python=true", "use_tauri=true"),
+            ("use_python=true", "use_rust=true", "use_tauri=true"),
         ]
         with tempfile.TemporaryDirectory() as tools_directory:
             tools = Path(tools_directory)
@@ -479,50 +448,42 @@ echo create >> "$TEST_CALLS"
                     self.assertIn("owner/project/actions/runs/123", arguments)
                     self.assertIn(f"<!-- scheduled-rust-audit:{fingerprint} -->", arguments)
 
-    def test_runtime_validation(self):
-        for answers, message in [
-            (("use_python=false", "use_gh_actions_bandit=true"), "use_python=true"),
-            (
-                (
-                    "use_rust=false",
-                    "use_tauri=false",
-                    "use_gh_actions_cargo_audit=true",
-                ),
-                "use_rust=true",
-            ),
-        ]:
-            with self.subTest(answers=answers):
-                result, _ = self.helper.copy_template(*answers)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stdout)
-
-    def test_copier_update_toggle_preserves_project_sources_and_custom_config(self):
+    def test_copier_update_preserves_project_sources_and_custom_config(self):
         template = self.helper.copy_template_repository()
-        self.helper.commit_repository(template, "template baseline")
-        project = self.helper.create_versioned_project(
-            template, "use_python=true", "use_rust=true"
-        )
+        config = template / "copier.yml"
+        current = config.read_text()
+        config.write_text(current + "\nuse_gh_actions_bandit: true\nuse_gh_actions_cargo_audit: false\n")
+        # Simulate a Python + Rust project where only Bandit was enabled.
+        github = template / "template/.github"
+        audit = next(github.glob("*scripts*/run-cargo-audit.py"))
+        script = audit.read_bytes()
+        audit.unlink()
+        workflow = next(github.glob("workflows/*security-checks.yml*"))
+        combined = workflow.read_text()
+        workflow.write_text(combined.replace("use_rust or use_tauri", "use_gh_actions_cargo_audit"))
+        self.helper.commit_repository(template, "legacy answers")
+        project = self.helper.create_versioned_project(template, "use_python=true", "use_rust=true")
+        self.assertFalse((project / ".github/scripts/run-cargo-audit.py").exists())
         module = project / "src/config.py"
         module.write_text("PROJECT_SETTING = 'preserved'\n")
-        self.helper.commit_repository(project, "custom source")
-        result = self.helper.update_versioned_project(
-            project, "use_gh_actions_bandit=true", "use_gh_actions_cargo_audit=true"
-        )
-        self.assertEqual(result.returncode, 0, result.stdout)
-        config = project / ".bandit.yml"
+        bandit = project / ".bandit.yml"
         custom = "exclude_dirs: ['src/generated']\nskips: []\n"
-        config.write_text(custom)
-        self.helper.commit_repository(project, "enable and customize security")
+        bandit.write_text(custom)
+        self.helper.commit_repository(project, "customize security")
+        config.write_text(current)
+        audit.write_bytes(script)
+        workflow.write_text(combined)
+        self.helper.commit_repository(template, "derive security checks from languages")
         result = self.helper.update_versioned_project(project)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(config.read_text(), custom)
-        result = self.helper.update_versioned_project(
-            project, "use_gh_actions_bandit=false", "use_gh_actions_cargo_audit=false"
-        )
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertFalse((project / ".github/workflows/security-checks.yml").exists())
-        self.assertFalse((project / ".github/scripts/run-bandit.py").exists())
-        self.assertFalse((project / ".github/scripts/run-cargo-audit.py").exists())
+        self.assertEqual(bandit.read_text(), custom)
+        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+        self.assertNotIn("use_gh_actions_bandit", answers)
+        self.assertNotIn("use_gh_actions_cargo_audit", answers)
+        self.assertTrue((project / ".github/scripts/run-cargo-audit.py").exists())
+        jobs = yaml.safe_load((project / ".github/workflows/security-checks.yml").read_text())["jobs"]
+        self.assertIn("cargo-audit", jobs)
+        self.assertIn("bandit", jobs)
         self.assertEqual(module.read_text(), "PROJECT_SETTING = 'preserved'\n")
 
 
@@ -536,7 +497,7 @@ class BanditRunnerTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         source = (
             test_template.TEMPLATE
-            / ".github/{% if use_gh_actions_bandit %}scripts{% endif %}/run-bandit.py"
+            / ".github/{% if use_python %}scripts{% endif %}/run-bandit.py"
         )
         self.runner = scripts / "run-bandit.py"
         shutil.copyfile(source, self.runner)
@@ -833,12 +794,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 ''')
         return lock
 
-    def generated_gate(self, runtime):
-        result, project = self.helper.copy_template(
-            f"use_{runtime}=true", "use_gh_actions_cargo_audit=true"
-        )
-        self.assertEqual(result.returncode, 0, result.stdout)
-        workdir = project / "src-tauri" if runtime == "tauri" else project
+    def configure_audit(self, workdir):
         config = workdir / ".cargo/audit.toml"
         config.parent.mkdir(exist_ok=True)
         config.write_text(
@@ -847,10 +803,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             'fetch = false\n'
             'stale = false\n'
         )
+
+    def generated_gate(self, runtime):
+        result, project = self.helper.copy_template(f"use_{runtime}=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        workdir = project / "src-tauri" if runtime == "tauri" else project
+        self.configure_audit(workdir)
         self.helper.commit_repository(project, "generated audit fixture")
         return project, workdir
 
-    def run_gate(self, project, workdir, base="", event="pull_request", summary=None):
+    def run_gate(self, project, base="", event="pull_request", summary=None):
         workflow = yaml.safe_load(
             (project / ".github/workflows/security-checks.yml").read_text()
         )
@@ -867,7 +829,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         output.unlink(missing_ok=True)
         return subprocess.run(
             ["bash", "-e", "-c", step["run"]],
-            cwd=workdir,
+            cwd=project,
             env={
                 **os.environ,
                 "AUDIT_BASE_SHA": base,
@@ -882,6 +844,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             text=True,
             timeout=30,
         )
+
+    def test_combined_audit_checks_both_locks_and_reports_one_scheduled_result(self):
+        result, project = self.helper.copy_template("use_rust=true", "use_tauri=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        tauri = project / "src-tauri"
+        for directory in (project, tauri):
+            self.configure_audit(directory)
+            self.write_lock("1.0.1", directory)
+        self.helper.commit_repository(project, "two clean locks")
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True).strip()
+        clean = self.run_gate(project, base)
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        fingerprints = set()
+        for affected, other in ((project, tauri), (tauri, project)):
+            self.write_lock("1.0.0", affected)
+            self.write_lock("1.0.1", other)
+            run = self.run_gate(project, base)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("PRで新規", run.stdout)
+            self.assertIn("src-tauri/Cargo.lock", run.stdout)
+            self.assertIn("ブロック対象は検出されませんでした", run.stdout)
+            scheduled = self.run_gate(project, event="schedule")
+            self.assertNotEqual(scheduled.returncode, 0)
+            output = (self.root / "github-output").read_text()
+            self.assertRegex(output, r"^fingerprint=[0-9a-f]{64}\n$")
+            fingerprints.add(output)
+        self.assertEqual(len(fingerprints), 2)
+        (project / "Cargo.lock").unlink()
+        run = self.run_gate(project, base)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("未確認", run.stdout)
+        self.assertIn("PRで新規", run.stdout)
 
     def test_generated_pr_audit_classifies_base_existing_new_and_unavailable(self):
         for runtime in ("rust", "tauri"):
@@ -907,7 +901,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
                     ("0" * 40, "未確認"),
                 ):
                     with self.subTest(base=base, label=label):
-                        result = self.run_gate(project, workdir, base)
+                        result = self.run_gate(project, base)
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn(
                             f"{label} / security-fixture 1.0.0 / RUSTSEC-2026-0001",
@@ -931,43 +925,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         base = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=project, text=True
         ).strip()
-        result = self.run_gate(project, workdir, event="schedule")
+        result = self.run_gate(project, event="schedule")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         output = self.root / "github-output"
         self.assertFalse(output.exists())
-        result = self.run_gate(project, workdir, event="schedule", summary=self.root)
+        result = self.run_gate(project, event="schedule", summary=self.root)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())
         config = workdir / ".cargo/audit.toml"
         with config.open("a") as stream:
             stream.write('\n[output]\ndeny = ["unmaintained"]\nquiet = false\n')
-        result = self.run_gate(project, workdir, base)
+        result = self.run_gate(project, base)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "ベースにも存在 / security-fixture 1.0.1 / RUSTSEC-2026-0002",
             result.stdout,
             result.stderr,
         )
-        result = self.run_gate(project, workdir, event="schedule")
+        result = self.run_gate(project, event="schedule")
         self.assertNotEqual(result.returncode, 0)
         initial = output.read_text()
         self.assertRegex(initial, r"^fingerprint=[0-9a-f]{64}\n$")
-        result = self.run_gate(project, workdir, event="schedule")
+        result = self.run_gate(project, event="schedule")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(output.read_text(), initial)
         self.write_lock("1.0.0", workdir)
-        result = self.run_gate(project, workdir, event="schedule")
+        result = self.run_gate(project, event="schedule")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotEqual(output.read_text(), initial)
 
     def test_generated_preflight_and_scan_errors_fail_without_scheduled_alert(self):
         project, workdir = self.generated_gate("rust")
-        result = self.run_gate(project, workdir)
+        result = self.run_gate(project)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("未確認", result.stdout)
         self.assertIn("committed Cargo.lock", result.stderr)
         lock = self.write_lock("1.0.0", workdir)
-        result = self.run_gate(project, workdir)
+        result = self.run_gate(project)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("committed Cargo.lock", result.stderr)
         self.helper.commit_repository(project, "track lock")
@@ -985,7 +979,7 @@ version = "1.0.0"
         for content in ("", "[[package]\nmalformed\n", inconsistent):
             with self.subTest(content=content):
                 lock.write_text(content)
-                result = self.run_gate(project, workdir, event="schedule")
+                result = self.run_gate(project, event="schedule")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.root / "github-output").exists())
         self.helper.commit_repository(project, "inconsistent base lock")
@@ -993,7 +987,7 @@ version = "1.0.0"
             ["git", "rev-parse", "HEAD"], cwd=project, text=True
         ).strip()
         self.write_lock("1.0.0", workdir)
-        result = self.run_gate(project, workdir, base)
+        result = self.run_gate(project, base)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "未確認 / security-fixture 1.0.0 / RUSTSEC-2026-0001",

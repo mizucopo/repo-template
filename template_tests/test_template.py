@@ -249,7 +249,7 @@ codeql_languages:
         template = self.copy_template_repository()
         config = template / "copier.yml"
         current = config.read_text()
-        old = re.sub(r"^(docker_smoke_offline|use_native_pr_hook):\n(?: .+\n)+", "", current, flags=re.M)
+        old = re.sub(r"^(docker_smoke_offline|rust_quality_ffmpeg):\n(?: .+\n)+", "", current, flags=re.M)
         answers_template = template / "template/{{ _copier_conf.answers_file }}.jinja"
         current_answers = answers_template.read_text()
         answers_template.write_text("{{ _copier_answers | to_nice_yaml -}}\n")
@@ -3979,7 +3979,6 @@ except m.PreparationError as exc:
             ("use_gh_actions_release",),
             ("use_gh_actions_docker_release", "use_docker=true"),
             ("use_gh_actions_docker_project_pipeline", "use_docker=true"),
-            ("use_gh_actions_cargo_audit",),
         )
         for option, *arguments in options:
             with self.subTest(option=option):
@@ -4064,7 +4063,7 @@ except m.PreparationError as exc:
                     "use_python=true",
                     "use_gh_actions_release=true",
                 ),
-                {"pr-quality-checks.yml", "release-classification.yml", "release.yml"},
+                {"pr-quality-checks.yml", "release-classification.yml", "release.yml", "security-checks.yml"},
             ),
             "docker_release": (
                 (
@@ -4086,24 +4085,24 @@ except m.PreparationError as exc:
                 {"docker-project-quality-checks.yml", "docker-project-release.yml"},
             ),
             "python_audit": (
-                ("use_python=true", "use_gh_actions_bandit=true"),
+                ("use_python=true",),
                 {"pr-quality-checks.yml", "security-checks.yml"},
             ),
             "rust_audit_release": (
-                ("use_rust=true", "use_gh_actions_cargo_audit=true", "use_gh_actions_release=true"),
+                ("use_rust=true", "use_gh_actions_release=true"),
                 {"rust-quality-checks.yml", "security-checks.yml", "release.yml"},
             ),
             "rust": (
                 ("use_python=false", "use_rust=true"),
-                {"rust-quality-checks.yml"},
+                {"rust-quality-checks.yml", "security-checks.yml"},
             ),
             "tauri": (
                 ("use_python=false", "use_tauri=true"),
-                {"tauri-quality-checks.yml"},
+                {"tauri-quality-checks.yml", "security-checks.yml"},
             ),
             "tauri_build": (
                 ("use_tauri=true", "use_gh_actions_tauri_build=true"),
-                {"tauri-quality-checks.yml", "tauri-build.yml", "tauri-release-monitor.yml"},
+                {"tauri-quality-checks.yml", "tauri-build.yml", "tauri-release-monitor.yml", "security-checks.yml"},
             ),
             "chrome_release": (
                 (

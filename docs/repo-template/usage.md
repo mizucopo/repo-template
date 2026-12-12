@@ -16,10 +16,10 @@
 
 ## 回答だけを変更する
 
-導入済みのテンプレートのリビジョンを使うには、`--vcs-ref=:current:` と `-d OPTION=VALUE` を指定します。たとえば Python プロジェクトで Bandit を有効にするには、次を実行します。
+導入済みのテンプレートのリビジョンを使うには、`--vcs-ref=:current:` と `-d OPTION=VALUE` を指定します。たとえば Python のバージョンを 3.14 に変更するには、次を実行します。
 
 ```sh
-copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=true
+copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 ```
 
 `copier update` は前回の生成結果を基点に、テンプレート側とプロジェクト側の変更をマージします。通常はこの更新コマンドを使います。`copier recopy` はテンプレートをコピーし直す操作です。
@@ -42,6 +42,9 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
   ```
 
 - 証跡付き Rust CLI 配布（旧 `rust_verified_distribution`）は廃止しました。独自のライセンス検査や配布時の処理が必要なら更新前に移行先を確認してください。追加ファイルは `.github/release.json` の `publication.rust.stage_command`、アーカイブ検証は `tests/release_smoke.py` で扱えます。
+- `scripts/native-pr-hook.sh` があると PR 検証で自動実行されます。使わないファイルは改名し、使う場合は対象 OS ごとに動作を確認します。Tauri の公開時の実行は引き続き `tauri_release_native_hook` で指定します。
+- Tauri の PR 対象は `tauri_release_targets` に統一されます。旧版で PR から除外していた配布対象があれば、依存ツールの準備や起動検証を追加します。公開を使わずに PR 対象を変更していた場合は、更新時に `-d 'tauri_release_targets=["aarch64-apple-darwin"]'` のように必要な対象を指定します。
+- Python は Bandit、Rust CLI と Tauri は cargo-audit を自動で実行します。既存の指摘も CI を失敗させるため、更新前に解消してください。Rust CLI と Tauri を併用している場合は、ルートと `src-tauri/` の両方で `Cargo.lock` を確認します。
 - Vitest の旧回答が `vitest_environment: jsdom` なら、DOM が必要なテストの先頭に `// @vitest-environment jsdom` を追加し、`copier update --trust --defaults --vcs-ref=:current: -d vitest_environment=node` を実行します。`jsdom` は開発依存に残します。旧版で Updater のテストが削除される場合は必要なテストを残し、同じ環境指定を付けてください。
 - `vitest_setup_files` に独自のパスや複数のファイルがある場合、`tests/setup.ts` から必要な順に読み込み、旧版で `copier update --trust --defaults --vcs-ref=:current: -d 'vitest_setup_files=["./tests/setup.ts"]'` を実行します。旧回答が空でも、新版では `tests/setup.ts` があれば自動実行されます。共通初期化に使わないファイルは改名してください。
 - Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。

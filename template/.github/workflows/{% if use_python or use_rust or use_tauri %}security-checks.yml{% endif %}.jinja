@@ -9,17 +9,17 @@ on:
     branches:
       - main
   schedule:
-{% if use_gh_actions_bandit %}    - cron: "37 3 * * 1"
-{% endif %}{% if use_gh_actions_cargo_audit %}    - cron: "37 3 * * {{ '0,2-6' if use_gh_actions_bandit else '*' }}"
+{% if use_python %}    - cron: "37 3 * * 1"
+{% endif %}{% if use_rust or use_tauri %}    - cron: "37 3 * * {{ '0,2-6' if use_python else '*' }}"
 {% endif %}  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-{% if use_gh_actions_bandit %}  bandit:
+{% if use_python %}  bandit:
     name: Python source security
-{% if use_gh_actions_cargo_audit %}
+{% if use_rust or use_tauri %}
     if: github.event_name != 'schedule' || github.event.schedule == '37 3 * * 1'
 {% endif %}
     runs-on: ubuntu-latest
@@ -39,15 +39,12 @@ jobs:
           enable-cache: false
       - name: Scan Python sources
         run: uv run --isolated --no-project --with bandit==1.9.4 python -I .github/scripts/run-bandit.py
-{% endif %}{% if use_gh_actions_cargo_audit %}  cargo-audit:
+{% endif %}{% if use_rust or use_tauri %}  cargo-audit:
     name: Rust dependency vulnerabilities
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       fingerprint: {% raw %}${{ steps.audit.outputs.fingerprint }}{% endraw %}
-    defaults:
-      run:
-        working-directory: {{ 'src-tauri' if use_tauri else '.' }}
     steps:
       - name: Checkout
         uses: {{ action('actions/checkout') }}
@@ -63,7 +60,7 @@ jobs:
           AUDIT_BASE_SHA: {% raw %}${{ github.event.pull_request.base.sha }}{% endraw %}
         run: >-
           python3 -I "$GITHUB_WORKSPACE/.github/scripts/run-cargo-audit.py"
-          "$RUNNER_TEMP/security-tools/bin/cargo-audit" {{ 'src-tauri/Cargo.lock' if use_tauri else 'Cargo.lock' }}
+          "$RUNNER_TEMP/security-tools/bin/cargo-audit"{% if use_rust %} Cargo.lock{% endif %}{% if use_tauri %} src-tauri/Cargo.lock{% endif %}
 
   notify-rust-audit:
     name: Notify maintainers of scheduled Rust audit findings

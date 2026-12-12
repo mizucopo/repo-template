@@ -5,7 +5,7 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from functools import cache
@@ -25,7 +25,8 @@ class PipelineError(Exception):
 def command(
     *args: str, capture: bool = False, env: dict[str, str] | None = None
 ) -> str:
-    result = subprocess.run(
+    # Call sites select the runner tool and pass project data as separate arguments.
+    result = subprocess.run(  # nosec B603
         args,
         check=False,
         text=True,
@@ -155,7 +156,8 @@ def validate_plan(plan: dict) -> dict:
         name = image["name"]
         tag = validate_tag(image["tag"], "image tag")
         marker_ref = f"refs/heads/automation/docker-images/{tag}"
-        marker_check = subprocess.run(
+        # Validate the ref with the runner's Git, without shell expansion.
+        marker_check = subprocess.run(  # nosec B603, B607
             ["git", "check-ref-format", marker_ref],
             check=False,
             stdout=subprocess.DEVNULL,
@@ -224,7 +226,8 @@ def github_release(tag: str) -> dict | None:
 
 
 def docker_login() -> None:
-    result = subprocess.run(
+    # Use the runner's Docker CLI and supply the token only on stdin.
+    result = subprocess.run(  # nosec B603, B607
         [
             "docker",
             "login",
