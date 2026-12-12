@@ -8,14 +8,14 @@ permissions:
   contents: read
 
 jobs:
-{% if docker_quality_platforms %}  docker-quality-platforms:
+{% if docker_quality_targets %}  docker-quality-platforms:
     strategy:
       fail-fast: false
       matrix:
         include:
-{% for platform in docker_quality_platforms | unique %}          - platform: {{ platform }}
-            runner: {{ 'ubuntu-24.04-arm' if platform == 'linux/arm64' and docker_quality_arm_mode == 'native' else 'ubuntu-latest' }}
-            emulated: {{ (platform == 'linux/arm64' and docker_quality_arm_mode == 'qemu') | lower }}
+{% for target in docker_quality_targets %}          - platform: {{ 'linux/amd64' if target == 'amd64' else 'linux/arm64' }}
+            runner: {{ 'ubuntu-24.04-arm' if target == 'arm64-native' else 'ubuntu-latest' }}
+            emulated: {{ (target == 'arm64-qemu') | lower }}
 {% endfor %}    runs-on: {{ '${{ matrix.runner }}' }}
 {% else %}  docker-quality-checks:
     runs-on: ubuntu-latest
@@ -24,8 +24,7 @@ jobs:
       DOCKERFILE_PATH: "Dockerfile"
       DOCKER_BUILD_CONTEXT: "."
       LOCAL_IMAGE: repo-template-smoke:{{ '${{ github.sha }}' }}
-      DOCKER_SMOKE_COMMAND: {{ docker_smoke_command | tojson }}
-{% if docker_quality_platforms %}      DOCKER_QUALITY_PLATFORM: {{ '${{ matrix.platform }}' }}
+{% if docker_quality_targets %}      DOCKER_QUALITY_PLATFORM: {{ '${{ matrix.platform }}' }}
 {% endif %}      DOCKER_TEST_IMAGE: repo-template-test:{{ '${{ github.sha }}' }}
     steps:
       - name: Check out repository
@@ -38,7 +37,7 @@ jobs:
         if: hashFiles('.github/scripts/docker-quality-hook.sh') != ''
         timeout-minutes: 10
         run: bash -- .github/scripts/docker-quality-hook.sh before
-{% if docker_quality_platforms and 'linux/arm64' in docker_quality_platforms and docker_quality_arm_mode == 'qemu' %}      - name: Set up QEMU for ARM64
+{% if 'arm64-qemu' in docker_quality_targets %}      - name: Set up QEMU for ARM64
         if: matrix.emulated
         uses: {{ action('docker/setup-qemu-action') }}
         with:
@@ -46,12 +45,12 @@ jobs:
 {% endif %}      - name: Set up Docker Buildx
         uses: {{ action('docker/setup-buildx-action') }}
       - name: Run Docker build checks
-        run: docker buildx build --check{% if docker_quality_platforms %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT"
+        run: docker buildx build --check{% if docker_quality_targets %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT"
       - name: Detect Docker test stage
         id: stages
         shell: bash
         run: |
-          docker buildx build --call=targets,format=json --quiet{% if docker_quality_platforms %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT" |
+          docker buildx build --call=targets,format=json --quiet{% if docker_quality_targets %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT" |
             jq -er '"test=" + (any(.targets[]; .name == "test") | tostring)' >> "$GITHUB_OUTPUT"
       - name: Build Docker test stage
         if: steps.stages.outputs.test == 'true'
@@ -60,7 +59,7 @@ jobs:
           context: "."
           file: "Dockerfile"
           target: test
-{% if docker_quality_platforms %}          platforms: {{ '${{ matrix.platform }}' }}
+{% if docker_quality_targets %}          platforms: {{ '${{ matrix.platform }}' }}
 {% endif %}          load: true
           push: false
           tags: {{ '${{ env.DOCKER_TEST_IMAGE }}' }}
@@ -70,13 +69,16 @@ jobs:
         with:
           context: "."
           file: "Dockerfile"
-{% if docker_quality_platforms %}          platforms: {{ '${{ matrix.platform }}' }}
+{% if docker_quality_targets %}          platforms: {{ '${{ matrix.platform }}' }}
 {% endif %}          load: true
           push: false
           tags: {{ '${{ env.LOCAL_IMAGE }}' }}
-      - name: Run Docker smoke test
-        if: {{ "${{ env.DOCKER_SMOKE_COMMAND != '' }}" }}
-        run: docker run --rm{% if docker_quality_platforms %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --network none --entrypoint sh "$LOCAL_IMAGE" -eu -c "$DOCKER_SMOKE_COMMAND"
+      - name: Run repository Docker smoke tests
+        if: hashFiles('tests/docker_smoke.sh') != ''
+        timeout-minutes: 10
+{% if docker_quality_targets %}        env:
+          DOCKER_DEFAULT_PLATFORM: {{ '${{ matrix.platform }}' }}
+{% endif %}        run: bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"
 
       - name: Run repository post-build checks
         if: hashFiles('.github/scripts/docker-quality-hook.sh') != ''
@@ -86,7 +88,7 @@ jobs:
         if: always() && steps.checkout.outcome == 'success' && hashFiles('.github/scripts/docker-quality-hook.sh') != ''
         timeout-minutes: 5
         run: bash -- .github/scripts/docker-quality-hook.sh cleanup
-{% if docker_quality_platforms %}
+{% if docker_quality_targets %}
   docker-quality-checks:
     needs: docker-quality-platforms
     if: always()

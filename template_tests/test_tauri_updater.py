@@ -22,7 +22,7 @@ from template_tests import test_template
 WINDOWS = "x86_64-pc-windows-msvc"
 MACOS = "aarch64-apple-darwin"
 VERSION = "1.2.3"
-REPO = "owner/project"
+REPO = "mizucopo/test-project"
 
 
 def minisign(*args):
@@ -54,7 +54,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
         result, project = self.render(
             f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
-            f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+            f"tauri_updater_public_key={key}",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((project / "tests/updater.test.ts").read_text().startswith(
@@ -91,13 +91,25 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
             with self.subTest(target=target):
                 result, project = self.render(
                     f"tauri_updater_targets=[{target}]",
-                    f"tauri_updater_repository={REPO}",
                     f"tauri_updater_public_key={key}",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 guide = (project / "docs/tauri-updater.md").read_text()
                 self.assertNotIn("\n\n\n", guide)
                 self.assertEqual("## macOS ARM64 で有効にする" in guide, target == MACOS)
+
+    def test_updater_repository_is_derived_and_cannot_change_silently(self):
+        key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+        options = ("project_name=sample-app", f"tauri_updater_targets=[{WINDOWS}]",
+                   f"tauri_updater_public_key={key}")
+        result, project = self.render(*options, "tauri_updater_repository=mizucopo/sample-app")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("tauri_updater_repository", (project / ".copier-answers.yml").read_text())
+        self.assertIn('REPOSITORY = "mizucopo/sample-app"',
+                      (project / ".github/scripts/tauri-updater.py").read_text())
+        mismatch, _ = self.render(*options, "tauri_updater_repository=other/sample-app")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("mizucopo/sample-app", mismatch.stdout)
 
     def test_updater_target_must_have_zip_distribution(self):
         result, _ = self.render(f"tauri_release_targets=[{MACOS}]", f"tauri_updater_targets=[{WINDOWS}]")
@@ -117,7 +129,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 result, _ = self.render(
                     f"tauri_updater_targets=[{WINDOWS}]",
-                    f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+                    f"tauri_updater_public_key={key}",
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Tauri が生成した Base64 形式の公開鍵", result.stdout)
@@ -139,7 +151,7 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         result, cls.project = fixture.copy_template(
             "use_tauri=true", "release_type=tauri",
             f"project_version={VERSION}", f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
-            f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
+            f"tauri_updater_public_key={key}",
         )
         if result.returncode:
             raise RuntimeError(result.stdout)

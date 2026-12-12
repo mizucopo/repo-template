@@ -14,7 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 UPDATER_TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
-UPDATER_REPOSITORY = "owner/project"
+UPDATER_REPOSITORY = "mizucopo/test-project"
 VERSION = "0.1.1"
 LICENSE = "Public Tauri native fixture license.\n"
 LAUNCH = '''import os
@@ -53,7 +53,6 @@ def render(root):
         "-d", "use_tauri=true", "-d", "release_type=tauri",
         "-d", "tauri_release_commit=tag",
         "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
-        "-d", "tauri_updater_repository=" + UPDATER_REPOSITORY,
         "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
         "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',

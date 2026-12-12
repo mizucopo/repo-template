@@ -1,7 +1,7 @@
 {% import 'includes/language_toolchain.jinja' as tools -%}
 {
 {%- if use_tauri %}
-  "name": {{ tauri_package_name | tojson }},
+  "name": {{ project_name | tojson }},
   "version": {{ project_version | tojson }},
   "description": {{ tauri_product_name | tojson }},
 {%- else %}

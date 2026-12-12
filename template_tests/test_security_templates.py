@@ -153,7 +153,7 @@ echo create >> "$TEST_CALLS"
             ([
                 "use_tauri=true", "release_type=tauri",
                 'tauri_updater_targets=["aarch64-apple-darwin"]',
-                "tauri_updater_repository=owner/project", f"tauri_updater_public_key={updater_key}",
+                f"tauri_updater_public_key={updater_key}",
             ], 6),
         )
         for answers, file_count in cases:

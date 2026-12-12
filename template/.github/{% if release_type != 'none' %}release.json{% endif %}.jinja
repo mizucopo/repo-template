@@ -10,7 +10,7 @@
 {% if release_type == 'tauri' %}    "use_recorded_version_sources": true,
 {% endif %}
 {% if docker_upstream %}    "revision_path": "revision",
-{% endif %}{% if docker_upstream and docker_project_upstream_version_format != 'semver' %}    "upstream_format": {{ docker_project_upstream_version_format | tojson }},
+{% endif %}{% if docker_upstream and docker_version_scheme == 'upstream-revision-python' %}    "upstream_format": "semver-python",
 {% endif %}{% if docker_upstream %}    "initial_revision_zero": true,
 {% endif %}    "sources": [
 {% for source in version_sources %}      {
@@ -36,7 +36,7 @@
         "path": "src-tauri/Cargo.lock",
         "format": "toml-lock",
 {% if use_rust and release_type == 'tauri' %}        "package_manifest": "src-tauri/Cargo.toml",
-{% else %}        "package": {{ tauri_package_name | tojson }},
+{% else %}        "package": {{ project_name | tojson }},
 {% endif %}
         "optional": true
       }{% if use_rust and release_type == 'tauri' %},

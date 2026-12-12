@@ -6,11 +6,11 @@ Select use_docker and release_type=docker-project. Set docker_registry, project_
 
 `.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. Publication requires the latest eligible squash-merged PR to meet the classification rules in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
 
-The generated `release_paths` lists release plan inputs, including the selected runtime's version sources. Declare project-owned Dockerfiles and hooks as exact paths with the Copier answer `docker_project_release_paths`. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
+The generated `release_paths` lists release plan inputs, including the selected runtime's version sources. It includes `.github/release.json` and the Dockerfiles and verification script from the build declaration. Hook mode includes `Dockerfile` and `.github/scripts/docker-image-project.sh`. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
 
-For an upstream version, select `docker_project_version_scheme=upstream-revision`.
+For an upstream version, select `docker_version_scheme=upstream-revision`.
 The default revision path is `revision`. A missing revision or `r0` emits no
-revision suffix. Set `docker_project_upstream_version_format=semver-python` for
+revision suffix. Set `docker_version_scheme=upstream-revision-python` for
 upstream tags such as `3.9.6-python3.14`. The fixed image tag includes the
 upstream version and any revision suffix. The pipeline also promotes a stable
 publication to `latest`. The optional `docker_release_tag_prefix=v` applies to
@@ -26,7 +26,6 @@ numbered checkout and frozen plan, without changing numbering, main push,
 manual dispatch, immutable tags, recovery, or the stable Latest promotion.
 
 ```yaml
-docker_project_release_paths: [Dockerfile, scripts/verify-image-inputs.sh]
 docker_project_build:
   shellcheck: true
   verify_script: scripts/verify-image-inputs.sh
@@ -44,8 +43,7 @@ The common pipeline checks and builds the image, runs the smoke argv entries,
 and stages the tested image. After validation it issues the Git tag, promotes the verified digest to the immutable image tag, and verifies that tag. A thin optional `verify_script` may
 assert product inputs that cannot be represented as a fixed Dockerfile line; it
 receives the exact version as its first argument and runs before quality builds
-without publication tokens. Declare it and the Dockerfile in
-`docker_project_release_paths`. It must not build or publish images.
+without publication tokens. The pipeline tracks its path automatically. It must not build or publish images.
 Once migrated, remove the former full build/publish hook from the project.
 
 The GitHub Release includes a single generated Docker Images section with the

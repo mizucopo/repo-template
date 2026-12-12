@@ -1,0 +1,9 @@
+{# The update guard and release plan must agree on project-owned inputs. #}
+{% if docker_project_build -%}
+{% set inputs = (docker_project_build.images.values() | map(attribute='dockerfile') | list)
+  + ['.github/release.json']
+  + ([docker_project_build.verify_script] if docker_project_build.verify_script is defined else [])
+  + ['.github/docker-project-build.json'] -%}
+{% else -%}
+{% set inputs = ['Dockerfile', '.github/release.json', '.github/scripts/docker-image-project.sh'] -%}
+{% endif -%}
