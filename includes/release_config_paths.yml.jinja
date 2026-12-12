@@ -23,7 +23,7 @@
 {% set release_paths = (version_sources | map(attribute='path') | list) + (['Dockerfile'] if release_type == 'docker' else [])
   + (['revision'] if docker_upstream else []) -%}
 {% if release_type == 'docker-project' -%}
-{% from 'docker_inputs.jinja' import inputs with context -%}
+{% from 'includes/docker_inputs.jinja' import inputs with context -%}
 {% set release_paths = release_paths + inputs -%}
 {% endif -%}
 {% set release_paths = release_paths | unique(case_sensitive=true) | list -%}

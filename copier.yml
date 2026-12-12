@@ -413,7 +413,7 @@ docker_version_scheme:
   help: "Docker の採番方式（通常、上流タグ＋改訂、Python 版付き上流タグ＋改訂）"
   validator: >-
     {% if release_type == 'docker-project' and docker_project_release_paths %}
-    {% from 'docker_inputs.jinja' import inputs with context %}
+    {% from 'includes/docker_inputs.jinja' import inputs with context %}
     {% set previous = [docker_project_release_paths] if docker_project_release_paths is string else docker_project_release_paths %}
     {% for path in previous if path not in inputs %}
     旧版の公開対象 {{ path }} をビルド宣言に移すか、不要なパスを整理してから更新してください。
