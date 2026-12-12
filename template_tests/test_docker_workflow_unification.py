@@ -304,20 +304,22 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def run_smoke_script(self, command):
         script = self.repo / "tests/docker_smoke.sh"
         script.parent.mkdir(exist_ok=True)
-        secrets = (
+        credential_names = (
             "GH_TOKEN", "GITHUB_TOKEN", "DOCKERHUB_TOKEN", "DOCKER_TOKEN",
             "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
         )
         script.write_text(
             'set -eu\ntest "$#" = 1 && test "$1" = release-check || exit 1\n'
-            + "".join(f'test -z "${{{name}:-}}"\n' for name in secrets)
-            + "exit 42\n"
+            "compgen -e\nexit 42\n"
         )
         result = subprocess.run(
             ["bash", "-e", "-c", command], cwd=self.repo, capture_output=True, text=True,
-            env={**os.environ, **dict.fromkeys(secrets, "do-not-pass")},
+            env={"PATH": os.environ["PATH"], **dict.fromkeys(credential_names, "do-not-pass")},
         )
         self.assertEqual(result.returncode, 42, result.stderr)
+        exported = set(result.stdout.splitlines())
+        self.assertIn("PATH", exported)
+        self.assertFalse(exported.intersection(credential_names))
 
     def test_context_for_copy_only_includes_declared_paths(self):
         self.render(
