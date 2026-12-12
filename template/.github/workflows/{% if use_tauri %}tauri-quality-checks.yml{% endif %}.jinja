@@ -39,11 +39,11 @@ jobs:
             npm install
           fi
 
-{% if tauri_credential_contract %}      - name: Verify credential storage contract
+      - name: Verify credential storage contract
         timeout-minutes: 20
         run: python3 .github/scripts/check-credential-contract.py
 
-{% endif %}      - name: Run quality gate
+      - name: Run quality gate
         timeout-minutes: 20
         run: npm run check
 {% filter trim('\n') %}{% include 'includes/native_pr_job.yml.jinja' %}{% endfilter %}

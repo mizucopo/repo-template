@@ -39,6 +39,7 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
 - Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。
 - Rust CLI は `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。
+- Tauri の認証情報保管テストは、以前の回答にかかわらず macOS・Linux・Windows のすべてが対象です。`src-tauri/tests/credential_contract/adapter.rs` が新規生成された場合や、一部の OS にのみ対応している場合は、生成先の `docs/tauri-credentials.md` に従って実装してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 
 ## 生成後に確認する
@@ -98,6 +99,7 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 | コード整形 | 画面側は Prettier、Rust 側は rustfmt | `npm run format:check`、`npm run cargo:fmt` |
 | 型チェック（画面側） | TypeScript | `npm run typecheck` |
 | テスト | 画面側は Vitest、Rust 側は Cargo | `npm run test:run`、`npm run cargo:test` |
+| 認証情報の保管テスト | Python と Cargo | `python3 .github/scripts/check-credential-contract.py` |
 | ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
 | 品質チェックをまとめて実行 | npm | `npm run check` |
 
@@ -137,5 +139,5 @@ Copier は CodeQL のワークフローや言語設定を生成せず、GitHub �
 | Docker ビルドコンテキストと品質チェック | `docs/docker-build-context.md` |
 | ネイティブ PR 検証の対象・フック・移行 | `docs/native-pr-checks.md` |
 | Rust・Tauri の品質チェックと配布 | `docs/native-distribution-configuration.md` |
-| Tauri の認証情報保管・移行テスト | `docs/tauri-credentials.md` |
+| Tauri の認証情報保管テスト | `docs/tauri-credentials.md` |
 | Bandit・cargo-audit の設定と結果の確認 | `docs/security-checks.md` |
