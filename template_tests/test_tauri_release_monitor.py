@@ -389,6 +389,26 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
         self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
 
+    def test_appimage_successor_after_checkout_recovers_zip_only_when_tag_confirms_format(self):
+        self.receipt["platforms"].append("linux-x86_64")
+        successor = dict(self.successor(), repository=self.repository)
+        publication = self.publication(successor)
+        package = "renamed-3.1.1-linux-x86_64.AppImage"
+        publication["assets"][-1:] = [
+            {"name": name, "state": "uploaded", "size": 42}
+            for name in (package, package + ".sig", "latest.json")
+        ]
+        self.releases = [publication]
+        self.fetched_receipts = [successor]
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.writes.clear()
+        self.fetched_receipts = [dict(successor, linux_appimage=True)]
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan()
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+        self.assertEqual(self.writes, [])
+
     def test_unavailable_newer_tag_keeps_old_alert_or_recovers_through_other_tag(self):
         successor = {**self.successor(), "repository": self.repository}
         unavailable = {**successor, "tag": "3.1.2", "version": "3.1.2"}

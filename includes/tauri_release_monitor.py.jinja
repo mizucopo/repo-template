@@ -222,10 +222,13 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
             continue
         seen_tags.add(tag)
         try:
-            if tauri_release_state(
-                {**receipt, "tag": tag, "version": tag, "repository": gh.repository},
-                releases,
-            )[0] != "complete":
+            probe = {**receipt, "tag": tag, "version": tag, "repository": gh.repository}
+            # A ZIP release can be superseded by an AppImage. The fetched tag
+            # must still confirm the actual format and all required assets.
+            probes = [probe]
+            if "linux-x86_64" in receipt["platforms"] and not receipt.get("linux_appimage"):
+                probes.append({**probe, "linux_appimage": True})
+            if not any(tauri_release_state(item, releases)[0] == "complete" for item in probes):
                 continue
             refreshed, refreshed_positions = tauri_fetch_successor(git, gh, tag)
             successors = tauri_stable_successors(receipt, refreshed, refreshed_positions)
