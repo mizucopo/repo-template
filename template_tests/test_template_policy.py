@@ -57,7 +57,6 @@ class TemplatePolicyTests(unittest.TestCase):
             (head / ".github/dependabot.yml").unlink()
 
             def verify(allowed):
-                record(head, "Update project layout")
                 result = subprocess.run(
                     [sys.executable, str(base / CHECKER), "--base", str(base),
                      "--head", str(head), "--template", str(canonical)],
@@ -67,10 +66,16 @@ class TemplatePolicyTests(unittest.TestCase):
                 if not allowed:
                     self.assertIn("dependabot.yml", result.stdout + result.stderr)
 
+            record(head, "Remove only the monitoring")
             verify(False)
             (head / "compose.yaml").rename(head / "docker-compose.yml")
+            record(head, "Rename the file")
             verify(False)
             (head / "docker-compose.yml").unlink()
+            record(head, "Remove the last file and its monitoring")
+            verify(True)
+            (base / "compose.yaml").unlink()
+            record(base, "Remove the last file before updating Copier")
             verify(True)
 
     def test_real_copier_render_and_candidate_diff(self):

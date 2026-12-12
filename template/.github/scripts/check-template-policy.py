@@ -382,7 +382,7 @@ def check(base_path, head_path, canonical, head_commit=None):
         # Reproduce a verified layout change without accepting other answer edits.
         # Dropping the marker alone must never disable Compose monitoring.
         if old_values.get(COMPOSE_MARKER) is True and new_values.get(COMPOSE_MARKER) is not True:
-            if not COMPOSE_FILES.isdisjoint(head.files) or COMPOSE_FILES.isdisjoint(base.files):
+            if not COMPOSE_FILES.isdisjoint(head.files):
                 raise PolicyViolation(f"{DEPENDABOT}: inconsistent Compose detection")
             baseline = old_values.copy()
             del baseline[COMPOSE_MARKER]
