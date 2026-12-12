@@ -47,7 +47,7 @@ Python のテスト設定は全プロジェクト共通です。
 | `use_rust` | `false` | `true` でルートに Rust CLI のひな形と Cargo の品質チェックを生成します。`use_version_management=true` が必要です。Tauri と併用すると、CLI と `src-tauri/` を個別に検査します。 |
 | `rust_version` | `stable` | `use_rust` または `use_tauri` が有効なときに表示。`stable`、`beta`、`nightly`、または `1.85` 以上のバージョンを指定します。 |
 | `rust_quality_ffmpeg` | `false` | `use_rust=true` で表示。`true` で Linux の Rust 品質チェックに FFmpeg と ffprobe を用意します。 |
-ルートの Clippy とテストは `--locked` で実行します。`Cargo.lock` をコミットしてください。Linux の品質チェックは `tests/test_*.py` があれば Python 標準の unittest も実行します。
+ルートの Clippy とテストは `--locked` で実行します。`Cargo.lock` をコミットしてください。`use_python: false` の場合、Linux の品質チェックは `tests/test_*.py` があれば Python 標準の unittest も実行します。`use_python: true` の場合は Python 用の品質チェックで pytest を実行します。
 
 Tauri を併用しない Rust CLI は、リリース時に Thin LTO と strip を使います。Linux の品質チェックで `cargo build --release --locked` を実行し、ネイティブ PR と公開では[配布ターゲット](#配布ターゲット)全4種類を検証します。製品固有の検証は `tests/release_smoke.py` に置きます。[更新時の移行手順](usage.md#旧版で先に確認すること)
 

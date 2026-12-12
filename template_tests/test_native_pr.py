@@ -163,6 +163,17 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(pr)
         self.lint(release)
 
+    def test_rust_with_python_leaves_python_tests_to_the_project_environment(self):
+        root = self.copy("use_rust=true", "use_python=true")
+        rust = self.workflow(root, "rust")
+        python = self.workflow(root, "pr")
+        self.assertIn("cargo build --release --locked", rust.read_text())
+        self.assertNotIn("unittest discover", rust.read_text())
+        self.assertNotIn("unittest discover", (root / ".codex/languages/rust.md").read_text())
+        self.assertIn("uv sync --locked", python.read_text())
+        self.assertIn("uv run task check", python.read_text())
+        self.lint(rust)
+
     def test_root_rust_and_tauri_share_one_native_distribution_matrix(self):
         root = self.copy(
             "use_rust=true", "use_tauri=true",

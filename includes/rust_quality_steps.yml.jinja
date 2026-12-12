@@ -16,7 +16,7 @@
           {{ tools.cargo_quality('clippy') }}
           {{ tools.cargo_quality('test') }}
 {% if release_build %}          cargo build --release --locked
-{% endif %}{% if linux %}          if compgen -G 'tests/test_*.py' > /dev/null; then
+{% endif %}{% if linux and not use_python %}          if compgen -G 'tests/test_*.py' > /dev/null; then
             python3 -m unittest discover -s tests -p 'test_*.py' -v
           fi
 {% endif %}{%- endmacro %}
