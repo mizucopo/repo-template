@@ -1,3 +1,4 @@
+{% set optional_native_hook = true -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
 name: Tauri Quality Checks
 
@@ -11,9 +12,9 @@ permissions:
 jobs:
   tauri-quality-checks:
     runs-on: ubuntu-latest
-{% if use_native_pr_hook %}    env:
+    env:
       NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
-{% endif %}    steps:
+    steps:
       - name: Checkout
         uses: {{ action('actions/checkout') }}
         with:
@@ -28,9 +29,9 @@ jobs:
         run: rustup show
 
 {% include 'includes/tauri_linux_dependencies.yml.jinja' %}
-{% if use_native_pr_hook %}{% set native_project_phase = 'before' -%}
+{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}      - name: Install dependencies
+      - name: Install dependencies
         run: |
 
           if [ -f package-lock.json ]; then

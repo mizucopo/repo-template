@@ -5,7 +5,7 @@
       fail-fast: false
       matrix:
         include:
-{% for target in (tauri_native_pr_targets if use_tauri else native_targets) %}          - target: {{ target }}
+{% for target in (tauri_release_targets if use_tauri else native_targets) %}          - target: {{ target }}
             runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) if use_tauri else native_targets[target][0] }}
 {% if use_tauri %}            platform: {{ tauri_platforms[target][0] }}
 {% endif -%}
@@ -40,13 +40,13 @@
           rustup show
           rustup target add "$NATIVE_PR_TARGET"
 
-{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_native_pr_targets -%}
+{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_release_targets -%}
 {% set tauri_matrix = true -%}
 {% set tauri_smoke_linux = true -%}
 {% include 'includes/tauri_linux_dependencies.yml.jinja' %}
-{% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'before' -%}
+{% endif %}{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}{% if use_tauri %}      - name: Install locked Node dependencies and build frontend assets
+{% if use_tauri %}      - name: Install locked Node dependencies and build frontend assets
         run: |
           npm ci
           npm run build
@@ -77,10 +77,10 @@
           path: {{ '${{ runner.temp }}/native-pr-artifacts/rust-release-${{ matrix.target }}' }}
           if-no-files-found: error
           overwrite: true
-{% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'after' -%}
+{% endif %}{% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}{% if use_tauri -%}
-{% set distribution_targets = tauri_native_pr_targets -%}
+{% if use_tauri -%}
+{% set distribution_targets = tauri_release_targets -%}
 {% set distribution_smoke = true -%}
 {% include 'includes/tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution
         uses: {{ action('actions/upload-artifact') }}

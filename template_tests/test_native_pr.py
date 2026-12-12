@@ -105,26 +105,45 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
         self.lint(path)
 
-    def test_tauri_quality_workflow_ends_with_one_newline(self):
-        for hook in (False, True):
-            with self.subTest(hook=hook):
-                answers = ["use_tauri=true"]
-                last_line = b"          if-no-files-found: error"
-                if hook:
-                    answers.extend((
-                        "use_native_pr_hook=true",
-                        'tauri_native_pr_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
-                    ))
-                path = self.workflow(self.copy(*answers), "tauri")
-                self.assertTrue(path.read_bytes().endswith(last_line + b"\n"))
-                self.lint(path)
+    def test_tauri_targets_can_be_selected_without_publication(self):
+        target = "aarch64-apple-darwin"
+        root = self.copy("use_tauri=true", "tauri_release_targets=" + json.dumps([target]))
+        path = self.workflow(root, "tauri")
+        jobs = yaml.safe_load(path.read_text())["jobs"]
+        matrix = jobs["native-pr-checks"]["strategy"]["matrix"]["include"]
+        self.assertEqual([row["target"] for row in matrix], [target])
+        self.assertIn("tauri-quality-checks", jobs)
+        self.assertFalse((path.parent / "tauri-build.yml").exists())
+        self.lint(path)
+
+    def test_tauri_hooks_are_optional_on_pr_and_independent_of_publication(self):
+        root = self.copy(
+            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_native_pr_hook=false", 'tauri_native_pr_targets=["aarch64-apple-darwin"]',
+            'tauri_release_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
+        )
+        answers = yaml.safe_load((root / ".copier-answers.yml").read_text())
+        self.assertNotIn("use_native_pr_hook", answers)
+        self.assertNotIn("tauri_native_pr_targets", answers)
+        path = self.workflow(root, "tauri")
+        self.assertTrue(path.read_bytes().endswith(b"          if-no-files-found: error\n"))
+        jobs = yaml.safe_load(path.read_text())["jobs"]
+        native = jobs["native-pr-checks"]
+        matrix = native["strategy"]["matrix"]["include"]
+        self.assertEqual([row["target"] for row in matrix], answers["tauri_release_targets"])
+        self.assertEqual(jobs["tauri-quality-checks"]["env"]["NATIVE_PR_TARGET"], "x86_64-unknown-linux-gnu")
+        for job, phases in ((jobs["tauri-quality-checks"], ["before"]), (native, ["before", "after"])):
+            hooks = [s for s in job["steps"] if "native-pr-hook.sh" in s.get("run", "")]
+            self.assertEqual([s["run"].split()[-1] for s in hooks], phases)
+            for step in hooks:
+                self.assertEqual(step["if"], "hashFiles('scripts/native-pr-hook.sh') != ''")
+        self.assertNotIn("native-pr-hook.sh", (root / ".github/workflows/tauri-build.yml").read_text())
+        self.lint(path)
 
     def test_tauri_pr_and_release_share_linux_packaging_and_project_checks(self):
         targets = json.dumps(list(TARGETS))
         root = self.copy(
             "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "use_native_pr_hook=true",
-            "tauri_native_pr_targets=" + targets,
             "tauri_release_native_hook=true",
             "tauri_release_targets=" + targets,
             "tauri_distribution_smoke_script=scripts/check-webview.sh",
@@ -153,6 +172,9 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         for name in shared_steps:
             before = next(step for step in pr_job["steps"] if step["name"] == name)
             after = next(step for step in release_job["steps"] if step["name"] == name)
+            if name.startswith("Run project"):
+                self.assertEqual(before.pop("if"), "hashFiles('scripts/native-pr-hook.sh') != ''")
+                self.assertNotIn("if", after)
             self.assertEqual(before, after)
         for job in (pr_job, release_job):
             names = [step["name"] for step in job["steps"]]
@@ -178,10 +200,9 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         root = self.copy(
             "use_rust=true", "use_tauri=true",
             "use_gh_actions_tauri_build=true",
-            'tauri_native_pr_targets=["x86_64-unknown-linux-gnu"]',
             'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
             "rust_quality_ffmpeg=true",
-            "use_native_pr_hook=true", "tauri_release_native_hook=true",
+            "tauri_release_native_hook=true",
         )
         rust = self.workflow(root, "rust")
         tauri = self.workflow(root, "tauri")
@@ -209,13 +230,13 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(tauri)
 
     def test_hook_nonzero_is_not_masked(self):
-        root = self.copy(
-            "use_rust=true",
-            "use_native_pr_hook=true",
-        )
+        root = self.copy("use_rust=true")
         path = self.workflow(root, "rust")
         native = yaml.safe_load(path.read_text())["jobs"]["native-pr-checks"]
-        hooks = [(s["name"], s["run"]) for s in native["steps"] if "project" in s["name"]]
+        steps = [s for s in native["steps"] if "project" in s["name"]]
+        for step in steps:
+            self.assertEqual(step["if"], "hashFiles('scripts/native-pr-hook.sh') != ''")
+        hooks = [(s["name"], s["run"]) for s in steps]
         self.assertEqual(hooks, [
             ("Run project preflight", "bash scripts/native-pr-hook.sh before"),
             ("Run project native verification", "bash scripts/native-pr-hook.sh after"),
@@ -274,7 +295,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
                 driver.verify(root, target, output)
         self.assertFalse(output.exists())
 
-    def test_copier_update_enables_native_hook_and_preserves_project_hook_and_stage(self):
+    def test_copier_update_preserves_project_hook_and_stage(self):
         template = self.helper.copy_template_repository()
         self.helper.commit_repository(template, "template")
         project = self.helper.create_versioned_project(
@@ -289,9 +310,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             '"stage_command": []', '"stage_command": ["python", "scripts/stage.py"]'
         ))
         self.helper.commit_repository(project, "project-owned extensions")
-        result = self.helper.update_versioned_project(project,
-            "use_native_pr_hook=true",
-        )
+        result = self.helper.update_versioned_project(project)
         self.assertEqual(result.returncode, 0, result.stdout)
         jobs = yaml.safe_load(self.workflow(project, "rust").read_text())["jobs"]
         self.assertEqual(jobs["rust-quality-checks"], original_job)

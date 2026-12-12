@@ -1,5 +1,6 @@
       - name: {{ 'Run project preflight' if native_project_phase == 'before' else 'Run project native verification' }}
-        timeout-minutes: {{ 5 if native_project_phase == 'before' or (use_rust and not use_tauri) else 20 }}
+{% if optional_native_hook | default(false) %}        if: hashFiles('scripts/native-pr-hook.sh') != ''
+{% endif %}        timeout-minutes: {{ 5 if native_project_phase == 'before' or (use_rust and not use_tauri) else 20 }}
 {% if native_project_phase == 'after' and use_rust and not use_tauri %}        env:
           NATIVE_PR_ARTIFACT_DIR: {{ '${{ runner.temp }}/native-pr-artifacts' }}
 {% endif %}        shell: bash

@@ -101,19 +101,21 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 
 Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。Tauri では各対象 OS で ZIP を作成・展開して起動を確認します。併用時は Tauri でネイティブ検証を行い、ルートの Rust の品質チェックも実行します。
 
-| 変数名 | 既定値 | 何が変わるか・選び方 |
-| --- | --- | --- |
-| `use_native_pr_hook` | `false` | Rust CLI または Tauri で表示。`true` で各ネイティブ PR ランナーから製品側の `scripts/native-pr-hook.sh` を前後に実行します。 |
-| `tauri_native_pr_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` のときに表示。[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。既存の Linux 品質チェックも実行します。 |
+各ランナーで `scripts/native-pr-hook.sh` があれば、検証の前後に実行します。Tauri は公開の有無にかかわらず `tauri_release_targets` で PR の対象を指定します。Linux の品質ジョブも維持し、フックがあれば事前処理を実行します。
 
 生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
 ### セキュリティ検査と共通ポリシー
 
-| 変数名 | 既定値 | 何が変わるか・選び方 |
+使用する言語に応じて Security Checks を生成し、main 向け PR・main への push・手動実行・定期実行で検査します。
+
+| 構成 | 自動で実行する検査 | 定期実行 |
 | --- | --- | --- |
-| `use_gh_actions_bandit` | `false` | `true` で Python の `src/` と `.github/scripts/` を PR・main への push・手動実行・週次で静的に検査します。有効化には `use_python=true` が必要です。 |
-| `use_gh_actions_cargo_audit` | `false` | `true` でコミット済み `Cargo.lock` を PR・main への push・手動実行・日次で RustSec と照合します。有効化には Rust CLI または Tauri のどちらか一方が必要です。Bandit と同時に選ぶと、同じ Security Checks ワークフローで別ジョブとして実行します。 |
+| `use_python=true` | Bandit で `src/` と `.github/scripts/` を検査 | 毎週月曜 |
+| `use_rust=true` | cargo-audit でルートの `Cargo.lock` を検査 | 毎日 |
+| `use_tauri=true` | cargo-audit で `src-tauri/Cargo.lock` を検査 | 毎日 |
+
+Rust CLI と Tauri の併用時は両方のロックファイルを検査します。Python も使う場合は Bandit を別ジョブで実行します。
 
 Bandit・cargo-audit の実行手順は生成先の `docs/security-checks.md` にあります。CodeQL は [GitHub の Default setup](usage.md#codeql) で管理します。共通設定の検査には [共通ポリシーの導入手順](../repo-template-policy-trust.md) を参照してください。
 
@@ -142,7 +144,7 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ### 配布ターゲット
 
-Rust CLI は以下の全4種類を対象にします。Tauri は `tauri_native_pr_targets`、`tauri_release_targets` で選択できます。Updater はこのうち Windows x64 と macOS ARM64 に対応します。
+Rust CLI は以下の全4種類を対象にします。Tauri の PR と公開では `tauri_release_targets` を共用します。Updater はこのうち Windows x64 と macOS ARM64 に対応します。
 
 | 対象 | 選択肢 |
 | --- | --- |
@@ -159,8 +161,8 @@ Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します�
 | --- | --- | --- |
 | `use_gh_actions_tauri_build` | `false` | `use_tauri=true` で表示。`true` で Tauri 配布 ZIP を GitHub Release に公開します。通常 Release・標準 Docker Release・プロジェクト Docker パイプラインとは排他です。 |
 | `tauri_release_commit` | `main` | Tauri と Tauri 公開が有効なときに表示。`main` は採番コミットを main に保存し、`tag` は公開タグが指すコミットに保存します。main への変更に PR が必須なら `tag` を選びます。 |
-| `tauri_release_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | Tauri と Tauri 公開が有効なときに表示。[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。 |
-| `tauri_release_native_hook` | `false` | Tauri 公開と `use_native_pr_hook` が有効な Tauri で表示。`true` で公開前のビルドでも `scripts/native-pr-hook.sh` を実行します。 |
+| `tauri_release_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` で表示。PR 検証と公開に共通の[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。 |
+| `tauri_release_native_hook` | `false` | Tauri 公開が有効なときに表示。`true` で公開前のビルドでも `scripts/native-pr-hook.sh` を実行します。 |
 | `tauri_distribution_smoke` | `false` | Tauri と Tauri 公開が有効なときに表示。`true` で公開前に各ランナーで ZIP を展開し、プロセスが起動することを検証します。 |
 | `tauri_distribution_smoke_script` | `""` | Tauri で表示。`scripts/` または `tests/` 配下の `.sh` を指定すると、ZIP の展開後に製品固有の起動検証を実行します。 |
 | `tauri_distribution_licenses` | `[]` | Tauri で表示。ZIP や macOS バンドルに同梱するライセンス・NOTICE のリポジトリ相対 `.txt` / `.md` パスのリスト。同じファイル名は大文字・小文字の違いだけでも指定できません。 |
