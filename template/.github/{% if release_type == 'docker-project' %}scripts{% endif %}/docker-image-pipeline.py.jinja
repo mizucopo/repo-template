@@ -347,7 +347,7 @@ def read_build_spec(plan):
     if "verify_script" in spec:
         script = build_path(spec["verify_script"])
         if not script.endswith(".sh") or script not in plan["release_paths"]:
-            raise PipelineError("Declare a repository shell validation script in docker_project_release_paths")
+            raise PipelineError("Declare a repository shell validation script in the generated release_paths via docker_project_build")
     images = spec.get("images")
     names = [image["name"] for image in plan["images"]]
     if not isinstance(images, dict) or set(images) != set(names):
@@ -361,7 +361,7 @@ def read_build_spec(plan):
             raise PipelineError(f"Invalid build fields for {name}")
         dockerfile = build_path(entry.get("dockerfile"))
         if dockerfile not in plan["release_paths"]:
-            raise PipelineError(f"Declare {dockerfile} in docker_project_release_paths")
+            raise PipelineError(f"Declare {dockerfile} in the generated release_paths via docker_project_build")
         build_path(entry.get("context", "."), directory=True)
         if "platform" in entry and entry["platform"] not in ("linux/amd64", "linux/arm64"):
             raise PipelineError(f"Unsupported build platform for {name}")

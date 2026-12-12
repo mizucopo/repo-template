@@ -228,8 +228,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             docker,
             docker + ("use_aws_ecr=true",),
             docker + (
-                'docker_quality_platforms=["linux/amd64","linux/arm64"]',
-                "docker_quality_arm_mode=qemu",
+                'docker_quality_targets=["amd64","arm64-qemu"]',
             ),
             ("use_chrome_extension=true", "release_type=standard"),
             ("use_tauri=true", "release_type=standard"),

@@ -120,18 +120,6 @@ chrome_extension_name:
   when: "{{ use_chrome_extension }}"
   help: "Chrome Extension 名"
 
-tauri_package_name:
-  type: str
-  default: "{{ project_name }}"
-  when: "{{ use_tauri }}"
-  help: "Tauri package 名"
-  validator: >-
-    {% if tauri_package_name | length > 64 %}
-    Tauri package 名は64文字以内で入力してください。
-    {% elif not (tauri_package_name | regex_search('^[a-z][a-z0-9]*(-[a-z0-9]+)*$')) %}
-    Tauri package 名は小文字の英字から始まる kebab-case で入力してください。
-    {% endif %}
-
 tauri_product_name:
   type: str
   default: "Test Tauri App"
@@ -179,12 +167,12 @@ release_type:
   help: "公開方式。公開しない場合は none"
   validator: >-
     {# A policy replay renders into an empty directory. Check migrated hooks only in the project. #}
-    {% if docker_release_smoke_script or docker_release_additional_smokes or tauri_distribution_smoke_script
+    {% if docker_smoke_command or docker_release_smoke_script or docker_release_additional_smokes or tauri_distribution_smoke_script
        or use_docker_quality_hook or tauri_release_native_hook or docker_release_unittest %}
     {% from 'compose.jinja' import root with context %}
     {% if (root ~ '/.copier-answers.yml') | fileglob %}
     {% for required, path in [
-      (docker_release_smoke_script or docker_release_additional_smokes, 'tests/docker_smoke.sh'),
+      (docker_smoke_command or docker_release_smoke_script or docker_release_additional_smokes, 'tests/docker_smoke.sh'),
       (tauri_distribution_smoke_script, 'tests/gui-smoke.sh'),
       (tauri_release_native_hook, 'scripts/native-release-hook.sh'),
       (docker_release_unittest, 'tests/docker_release_checks.sh'),
@@ -299,23 +287,15 @@ tauri_updater_targets:
     Updater の対象は Tauri ZIP 配布対象にも含めてください。
     {% endfor %}
 
-tauri_updater_repository:
-  type: str
-  default: ""
-  when: "{{ release_type == 'tauri' and tauri_updater_targets }}"
-  help: "安定版を公開する GitHub リポジトリ（owner/repository）"
-  validator: >-
-    {% if tauri_updater_targets and not tauri_updater_repository | regex_search('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\Z') %}
-    Updater の公開先は owner/repository 形式で指定してください。
-    {% endif %}
-
 tauri_updater_public_key:
   type: str
   default: ""
   when: "{{ release_type == 'tauri' and tauri_updater_targets }}"
   help: "Tauri signer generate で作成した .pub ファイルの内容（公開鍵）"
   validator: >-
-    {% if tauri_updater_targets and not tauri_updater_public_key | trim | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\\Z') %}
+    {% if tauri_updater_targets and tauri_updater_repository and tauri_updater_repository != 'mizucopo/' ~ project_name %}
+    旧 Updater の公開元が mizucopo/{{ project_name }} と一致しません。配布先を確認してください。
+    {% elif tauri_updater_targets and not tauri_updater_public_key | trim | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\\Z') %}
     Updater には Tauri が生成した Base64 形式の公開鍵を指定してください。
     {% endif %}
 
@@ -394,30 +374,24 @@ docker_registry:
     Docker Hub のユーザー名を入力してください。
     {% endif %}
 
-docker_smoke_command:
-  type: str
-  default: ""
-  when: "{{ use_docker and release_type != 'docker-project' }}"
-  help: "build後にcontainer内で実行する最小smoke command（不要なら空）"
-
-docker_quality_platforms:
+docker_quality_targets:
   type: str
   multiselect: true
-  choices:
-    - linux/amd64
-    - linux/arm64
-  default: []
+  choices: [amd64, arm64-native, arm64-qemu]
+  default: >-
+    {%- set targets = [] -%}
+    {%- for platform in docker_quality_platforms | default([]) if docker_quality_platforms is not string -%}
+    {%- set _ = targets.append('amd64' if platform == 'linux/amd64' else 'arm64-' ~ (docker_quality_arm_mode | default('native'))) -%}
+    {%- endfor -%}
+    {{ targets | tojson }}
   when: "{{ use_docker and release_type != 'docker-project' }}"
-  help: "明示するDocker PR検証platform（未選択なら従来のUbuntu単一job）"
-
-docker_quality_arm_mode:
-  type: str
-  choices:
-    - native
-    - qemu
-  default: native
-  when: "{{ use_docker and release_type != 'docker-project' and 'linux/arm64' in docker_quality_platforms }}"
-  help: "ARM64をnative runnerまたはAMD64 runner上のQEMUで検証"
+  help: "Docker PR の検証対象と実行方式（未選択なら Ubuntu 単一ジョブ）"
+  validator: >-
+    {% if docker_quality_platforms is string %}
+    docker_quality_targets を配列で指定してください。
+    {% elif 'arm64-native' in docker_quality_targets and 'arm64-qemu' in docker_quality_targets %}
+    ARM64 の検証は native または QEMU の一方を選択してください。
+    {% endif %}
 
 docker_release_tag_prefix:
   type: str
@@ -428,52 +402,52 @@ docker_release_tag_prefix:
   when: "{{ release_type in ['docker', 'docker-project'] }}"
   help: "GitHubの公開タグの既存接頭辞（Docker image tagには付けない）"
 
-docker_project_version_scheme:
+docker_version_scheme:
   type: str
-  choices:
-    - semver
-    - upstream-revision
-  default: semver
+  choices: [semver, upstream-revision, upstream-revision-python]
+  default: >-
+    {{ 'upstream-revision-python' if docker_project_version_scheme == 'upstream-revision'
+       and docker_project_upstream_version_format == 'semver-python'
+       else docker_project_version_scheme | default('semver') }}
   when: "{{ release_type in ['docker', 'docker-project'] }}"
-  help: "Docker releaseで上流のSemVerを保ち、revisionだけ採番するか"
+  help: "Docker の採番方式（通常、上流タグ＋改訂、Python 版付き上流タグ＋改訂）"
   validator: >-
-    {% if docker_project_version_scheme == 'upstream-revision' and (use_chrome_extension or use_tauri) %}
+    {% if release_type == 'docker-project' and docker_project_release_paths %}
+    {% from 'docker_inputs.jinja' import inputs with context %}
+    {% set previous = [docker_project_release_paths] if docker_project_release_paths is string else docker_project_release_paths %}
+    {% for path in previous if path not in inputs %}
+    旧版の公開対象 {{ path }} をビルド宣言に移すか、不要なパスを整理してから更新してください。
+    {% endfor %}
+    {% endif %}
+    {% if docker_version_scheme != 'semver' and (use_chrome_extension or use_tauri) %}
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
-
-docker_project_upstream_version_format:
-  type: str
-  choices: [semver, semver-python]
-  default: semver
-  when: "{{ release_type in ['docker', 'docker-project'] and docker_project_version_scheme == 'upstream-revision' }}"
-  help: "上流の Docker タグが x.y.z-pythonX.Y 形式なら semver-python を選ぶ"
 
 docker_project_build:
   type: yaml
   default: {}
-  when: "{{ release_type == 'docker-project' and docker_project_version_scheme == 'upstream-revision' }}"
+  when: "{{ release_type == 'docker-project' and docker_version_scheme != 'semver' }}"
   help: "自動採番の単一イメージのDockerfile・引数・スモークを宣言する"
   validator: >-
     {% if docker_project_build is not mapping %}
     docker_project_buildはmappingを指定してください。
-    {% elif docker_project_build and (not (release_type == 'docker-project' and docker_project_version_scheme == 'upstream-revision') or use_rust or use_python or use_chrome_extension or use_tauri) %}
+    {% elif docker_project_build and (not (release_type == 'docker-project' and docker_version_scheme != 'semver') or use_rust or use_python or use_chrome_extension or use_tauri) %}
     docker_project_buildにはプレーンなversionファイルを使う単一イメージが必要です。
-    {% endif %}
-
-docker_project_release_paths:
-  type: yaml
-  default: []
-  when: "{{ release_type == 'docker-project' }}"
-  help: "release計画に含めるrepository相対pathの追加一覧（glob不可）"
-  validator: >-
-    {% if docker_project_release_paths is not sequence or docker_project_release_paths is string or docker_project_release_paths is mapping %}
-    release pathsはpathの配列を指定してください。
+    {% elif docker_project_build %}
+    {% set images = docker_project_build.get('images') %}
+    {% if images is not mapping or not images or images.values() | reject('mapping') | list %}
+    Docker イメージごとにビルド設定を指定してください。
     {% else %}
-    {% for path in docker_project_release_paths %}
-    {% if path is not string or not path | regex_search('^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$') or path | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))') %}
-    release pathsに安全なrepository相対pathを指定してください。
+    {% set paths = images.values() | map(attribute='dockerfile') | list %}
+    {% if 'verify_script' in docker_project_build %}
+    {% set paths = paths + [docker_project_build.verify_script] %}
+    {% endif %}
+    {% for path in paths %}
+    {% if path is not string or not path | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$') or path | lower | regex_search('(^|/)([.]{1,2}|[.]git)(/|$)') %}
+    Dockerfile と検証スクリプトには安全なリポジトリ相対パスを指定してください。
     {% endif %}
     {% endfor %}
+    {% endif %}
     {% endif %}
 
 dependabot_root_npm_group_exclude_patterns:

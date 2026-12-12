@@ -5,13 +5,13 @@
 ## アプリごとの設定
 
 1. `npm install` 後に、信頼できる端末で `npm run tauri -- signer generate -w ~/.tauri/PROJECT-updater.key` を実行します。別のアプリには別の鍵を作成します。`.pub` の内容だけを Copier に渡します。Tauri Updater は Ed25519 鍵を使用します。Minisign 2.0.0 の既定で生成される SLH-DSA 鍵は非対応です。
-2. `use_tauri=true` と `release_type=tauri` を指定し、以下の回答を追加します。Copier 管理外で保持している製品差分は、更新時に統合してください。
+2. `use_tauri=true` と `release_type=tauri` を指定し、以下の回答を追加します。公開元は `mizucopo/{{ project_name }}` に固定され、GitHub Actions の `GITHUB_REPOSITORY` と照合されます。Copier 管理外で保持している製品差分は、更新時に統合してください。
 
    | Copier の回答              | 選択する値                                                                          |
    | -------------------------- | ----------------------------------------------------------------------------------- |
    | `tauri_release_targets`    | 従来の ZIP 配布対象。Updater 対象も含める                                           |
    | `tauri_updater_targets`    | `x86_64-pc-windows-msvc`／`aarch64-apple-darwin` のうち実機で確認した対象。既定は空 |
-   | `tauri_updater_repository` | 公開元の `owner/repository`。GitHub Actions の `GITHUB_REPOSITORY` と同じ表記       |
+
    | `tauri_updater_public_key` | そのアプリの公開鍵ファイルの内容                                                    |
 
 3. 公開リポジトリの Actions secrets に、秘密鍵ファイルの内容を `TAURI_SIGNING_PRIVATE_KEY`、設定したパスワードを `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` として登録します。秘密鍵・パスワードを Copier の回答、ソース、ログ、CI 成果物へ入れないでください。署名ステップは main を起点に検証した採番コミットを使います。PR ではテスト用にその場で生成した使い捨て鍵を使います。

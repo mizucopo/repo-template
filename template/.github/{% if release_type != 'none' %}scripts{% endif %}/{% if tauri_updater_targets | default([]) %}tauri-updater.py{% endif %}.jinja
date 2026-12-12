@@ -18,7 +18,7 @@ from urllib.parse import quote
 from zipfile import BadZipFile, ZipFile
 
 
-REPOSITORY = {{ tauri_updater_repository | tojson }}
+REPOSITORY = {{ ('mizucopo/' ~ project_name) | tojson }}
 ENDPOINT = f"https://github.com/{REPOSITORY}/releases/latest/download/latest.json"
 TARGETS = {
 {% for target, platform in tauri_updater_platforms.items() if target in tauri_updater_targets %}

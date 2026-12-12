@@ -258,6 +258,7 @@ use_repo_template_policy: true
 use_dependabot_github_actions: true
 use_native_pr_hook: false
 docker_quality_smoke_offline: false
+docker_smoke_command: ""
 docker_release_smoke_offline: true
 rust_native_pr_packaged_smoke: ""
 rust_release_verify_existing_script: tests/release_smoke.py
@@ -278,10 +279,18 @@ rust_release_verify_existing_script: tests/release_smoke.py
         conflict = self.update_versioned_project(old_path)
         self.assertNotEqual(conflict.returncode, 0)
         self.assertIn("tests/release_smoke.py", conflict.stdout)
+        conflict = self.update_versioned_project(project)
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertIn("tests/docker_smoke.sh", conflict.stdout)
+        smoke = project / "tests/docker_smoke.sh"
+        smoke.parent.mkdir(exist_ok=True)
+        smoke.write_text('docker run --rm --network none "$1" app --help\n')
+        self.commit_repository(project, "Migrate image smoke test")
         for first_update in (True, False):
             result = self.update_versioned_project(project)
             self.assertEqual(result.returncode, 0, result.stdout)
             answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+            self.assertNotIn("docker_smoke_command", answers)
             self.assertNotIn("docker_smoke_offline", answers)
             self.assertNotIn("rust_packaged_smoke_script", answers)
             self.assertNotIn("docker_release_smoke_offline", answers)
@@ -293,7 +302,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 self.assertNotIn("use_repo_template_policy", answers)
             workflows = project / ".github/workflows"
             for name in ("docker-quality-checks.yml", "docker-release.yml"):
-                self.assertIn("docker run --rm --network none", (workflows / name).read_text())
+                self.assertIn("bash -- tests/docker_smoke.sh", (workflows / name).read_text())
             self.assertIn("scripts/native-pr-hook.sh before", (workflows / "rust-quality-checks.yml").read_text())
             self.assertIn("tests/release_smoke.py", (workflows / "docker-release.yml").read_text())
             self.assertIn("tests/release_smoke.py", (project / ".github/scripts/rust-native-pr.py").read_text())
@@ -306,8 +315,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
             "use_python=false",
             "use_docker=true",
             "release_type=docker-project",
-            "docker_project_version_scheme=upstream-revision",
-            "docker_project_release_paths=[Dockerfile]",
+            "docker_version_scheme=upstream-revision",
         )
         legacy_answer = "docker_project_filter_release_push"
         legacy_skip = "docker_skip_classify"
@@ -1672,7 +1680,6 @@ rust_release_verify_existing_script: tests/release_smoke.py
     def test_docker_quality_workflow_is_automatic(self) -> None:
         enabled, enabled_destination = self.copy_template(
             "use_docker=true",
-            "docker_smoke_command=python --version",
         )
         self.assertEqual(enabled.returncode, 0, enabled.stdout)
         workflow = (
@@ -1682,9 +1689,9 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertIn("docker buildx build --check", workflow)
         self.assertIn('DOCKERFILE_PATH: "Dockerfile"', workflow)
         self.assertIn('DOCKER_BUILD_CONTEXT: "."', workflow)
-        self.assertIn('DOCKER_SMOKE_COMMAND: "python --version"', workflow)
+        self.assertNotIn('DOCKER_SMOKE_COMMAND', workflow)
         self.assertIn("docker/build-push-action@", workflow)
-        self.assertIn("docker run --rm --network none --entrypoint sh", workflow)
+        self.assertIn('bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"', workflow)
 
 
     def test_project_guidance_template_remains_empty(self) -> None:
@@ -3654,10 +3661,11 @@ except m.PreparationError as exc:
         self.assertIn("Expected exactly one", prepared.stdout)
         self.assertEqual(output.read_text(), "")
 
-    def test_tauri_package_name_configures_internal_identity(self) -> None:
+    def test_project_name_configures_tauri_identity(self) -> None:
         result, destination = self.copy_template(
             "use_tauri=true",
-            "tauri_package_name=mizu-pairrank",
+            "project_name=mizu-pairrank", "release_type=tauri",
+            "tauri_package_name=legacy-desktop",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -3671,71 +3679,34 @@ except m.PreparationError as exc:
         self.assertIn('name = "mizu_pairrank_lib"', cargo_toml)
         self.assertIn("mizu_pairrank_lib::run()", main_rs)
 
-    def test_tauri_package_name_rejects_non_kebab_case(self) -> None:
-        for package_name in (
-            "Mizu-pairrank",
-            "1mizu-pairrank",
-            "mizu_pairrank",
-            "-mizu-pairrank",
-            "mizu-pairrank-",
-            "mizu--pairrank",
-            "ミズ-pairrank",
-        ):
-            with self.subTest(package_name=package_name):
-                result, _destination = self.copy_template(
-                    "use_tauri=true",
-                    f"tauri_package_name={package_name}",
-                )
+        policy = json.loads((destination / ".github/release.json").read_text())
+        self.assertEqual(policy["version"]["locks"][-1]["package"], "mizu-pairrank")
+        self.assertNotIn("tauri_package_name", (destination / ".copier-answers.yml").read_text())
 
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Tauri package 名", result.stdout)
-
-    def test_tauri_package_name_rejects_more_than_64_characters(self) -> None:
-        result, _destination = self.copy_template(
-            "use_tauri=true",
-            f"tauri_package_name={'a' * 65}",
+    def test_unmapped_release_input_blocks_upgrade(self):
+        result, _ = self.copy_template(
+            "use_docker=true", "release_type=docker-project",
+            "docker_project_release_paths=[Dockerfile, scripts/custom.sh]",
         )
-
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("64文字以内", result.stdout)
+        self.assertIn("scripts/custom.sh", result.stdout)
 
-    def test_tauri_package_name_defaults_to_project_and_survives_recopy(
-        self,
-    ) -> None:
-        result, destination = self.copy_template("use_tauri=true")
-        self.assertEqual(result.returncode, 0, result.stdout)
-
-        answers_file = destination / ".copier-answers.yml"
-        answers = answers_file.read_text()
-        self.assertIn("tauri_package_name: test-project", answers)
-
-        answers_file.write_text(
-            answers.replace("tauri_package_name: test-project\n", "")
+    def test_invalid_docker_targets_and_build_paths_fail(self):
+        result, _ = self.copy_template(
+            "use_docker=true", "docker_quality_targets=[arm64-native,arm64-qemu]",
         )
-        default_recopy = self.recopy_template(destination)
-        self.assertEqual(default_recopy.returncode, 0, default_recopy.stdout)
-        self.assertEqual(
-            json.loads((destination / "package.json").read_text())["name"],
-            "test-project",
-        )
-
-        answers_file.write_text(
-            answers_file.read_text().replace(
-                "tauri_package_name: test-project",
-                "tauri_package_name: mizu-pairrank",
-            )
-        )
-        configured_recopy = self.recopy_template(destination)
-        self.assertEqual(configured_recopy.returncode, 0, configured_recopy.stdout)
-
-        package = json.loads((destination / "package.json").read_text())
-        cargo_toml = (destination / "src-tauri/Cargo.toml").read_text()
-        main_rs = (destination / "src-tauri/src/main.rs").read_text()
-        self.assertEqual(package["name"], "mizu-pairrank")
-        self.assertIn('name = "mizu-pairrank"', cargo_toml)
-        self.assertIn('name = "mizu_pairrank_lib"', cargo_toml)
-        self.assertIn("mizu_pairrank_lib::run()", main_rs)
-
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ARM64", result.stdout)
+        for name in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*"):
+            with self.subTest(name=name):
+                spec = {"images": {"extended": {"dockerfile": name}}}
+                result, _ = self.copy_template(
+                    "use_docker=true", "release_type=docker-project",
+                    "docker_version_scheme=upstream-revision",
+                    f"docker_project_build={json.dumps(spec)}",
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Dockerfile", result.stdout)
 
     def test_tauri_values_are_preserved_in_json_outputs(self) -> None:
         product_name = "Desk & App's Name"

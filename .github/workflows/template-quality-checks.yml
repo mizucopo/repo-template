@@ -127,7 +127,7 @@ jobs:
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d release_type=tauri \
             -d 'tauri_updater_targets=[x86_64-pc-windows-msvc,aarch64-apple-darwin]' \
-            -d tauri_updater_repository=owner/project -d "tauri_updater_public_key=$public_fixture" \
+            -d "tauri_updater_public_key=$public_fixture" \
             -d tauri_release_commit=tag \
             -d 'tauri_release_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,aarch64-apple-darwin]' \
             . "$RUNNER_TEMP/tauri-project"

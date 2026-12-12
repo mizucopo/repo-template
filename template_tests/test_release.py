@@ -386,7 +386,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         answers = (
             "use_docker=true",
             "release_type=docker-project",
-            "docker_project_version_scheme=upstream-revision",
+            "docker_version_scheme=upstream-revision",
         )
         release = self.install_rendered_numbering(version, *answers)
         policy_file = self.root / m.POLICY
@@ -425,7 +425,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         self.assertEqual(number_release(release, self.git, self.gh, "1")["release_sha"], numbered)
 
         self.install_rendered_numbering(
-            version, *answers, "docker_project_upstream_version_format=semver-python"
+            version, *answers[:-1], "docker_version_scheme=upstream-revision-python"
         )
         self.merge_pr(2)
         with mock.patch.object(release, "image_digest", return_value=None):
@@ -438,7 +438,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         answers = (
             "use_docker=true",
             "release_type=docker-project",
-            "docker_project_version_scheme=upstream-revision",
+            "docker_version_scheme=upstream-revision",
         )
         (self.root / "version").write_text(version + "\n")
         legacy = self.commit("source of the existing image pair")
@@ -446,8 +446,7 @@ class UpstreamDockerNumberingTest(NumberingRepository):
         self.gh.releases.append({"tag_name": version, "draft": False})
 
         release = self.install_rendered_numbering(
-            version, *answers,
-            "docker_project_upstream_version_format=semver-python",
+            version, *answers[:-1], "docker_version_scheme=upstream-revision-python",
         )
 
         with mock.patch.object(release, "image_digest", return_value=None):
@@ -978,7 +977,7 @@ class NumberMainTest(NumberingRepository):
         self.addCleanup(helper.doCleanups)
         result, project = helper.copy_template(
             "use_tauri=true", "use_rust=true", "release_type=tauri",
-            "tauri_package_name=desktop-fixture",
+            "project_name=desktop-fixture",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         policy = json.loads((project / m.POLICY).read_text())

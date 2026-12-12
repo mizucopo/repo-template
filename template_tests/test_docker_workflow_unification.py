@@ -72,8 +72,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def numbered(self):
         self.render(
             release_type="docker-project",
-            docker_project_version_scheme="upstream-revision",
-            docker_project_release_paths=["Dockerfile", "scripts/verify-version.sh"],
+            docker_version_scheme="upstream-revision",
             docker_project_build={
                 "verify_script": "scripts/verify-version.sh",
                 "images": {
@@ -111,6 +110,10 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.assertIn("prepare", release["jobs"])
         self.assertIn("promote-latest", release["jobs"])
         policy = json.loads((self.repo / ".github/release.json").read_text())
+        self.assertEqual(policy["publication"]["release_paths"], [
+            "version", "revision", "Dockerfile", ".github/release.json",
+            "scripts/verify-version.sh", ".github/docker-project-build.json",
+        ])
         self.assertEqual(policy["publication"]["latest_image"], "extended")
         self.assertNotIn("tag_source_commit", policy["publication"])
         self.assertNotIn("filter_release_push", policy["publication"])
@@ -247,15 +250,14 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def test_existing_docker_release_gates_render_without_local_workflow(self):
         self.render(
             use_rust=True, release_type="docker",
-            docker_smoke_command="example-image --version",
             docker_build_context_rules=["!tests/", "tests/**", "!tests/*.rs",
                                        "!tests/fixtures/", "!tests/fixtures/**"],
         )
         release = self.yaml("docker-release.yml")
         steps = {step.get("name"): step for step in release["jobs"]["release"]["steps"]}
         native_build = steps["Smoke test candidate image"]
-        self.assertIn("docker run --rm --network none release-check example-image --version",
-                      native_build["run"])
+        self.assertIn('docker tag "$image" release-check', native_build["run"])
+        self.assertNotIn("docker run", native_build["run"])
         self.assertNotIn("DOCKER_RELEASE_ADDITIONAL_SMOKES", str(release))
         self.assertNotIn("DOCKER_RELEASE_SMOKE_SCRIPT", str(release))
         checks = release["jobs"]["docker-release-checks"]
@@ -324,7 +326,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def test_context_for_copy_only_includes_declared_paths(self):
         self.render(
             release_type="docker",
-            docker_project_version_scheme="upstream-revision",
+            docker_version_scheme="upstream-revision",
             docker_build_context_rules=["!docker/", "docker/**", "!docker/ffmpeg.sh"],
         )
         self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
