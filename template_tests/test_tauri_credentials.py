@@ -9,7 +9,17 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 from template_tests import test_template
+
+
+WINDOWS_TESTS = {
+    "windows_oversize_preserves_existing_values",
+    "windows_partial_write_failure_keeps_legacy",
+    "windows_migration_oversize_preserves_legacy",
+    "windows_later_readback_failure_keeps_every_legacy_value",
+}
 
 
 class TauriCredentialContractTest(unittest.TestCase):
@@ -40,6 +50,11 @@ class TauriCredentialContractTest(unittest.TestCase):
                 )
                 for path in paths:
                     self.assertEqual((project / path).exists(), enabled, path)
+                saved_answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+                if enabled:
+                    self.assertEqual(saved_answers["tauri_credential_contract_platforms"], ["macos", "linux", "windows"])
+                else:
+                    self.assertNotIn("tauri_credential_contract_platforms", saved_answers)
                 if "use_tauri=true" in answers:
                     workflow = (project / ".github/workflows/tauri-quality-checks.yml").read_text()
                     self.assertEqual("python3 .github/scripts/check-credential-contract.py" in workflow, enabled)
@@ -57,15 +72,33 @@ class TauriCredentialContractTest(unittest.TestCase):
                                         str(contract.parent / "credential_contract/adapter.rs"),
                                         str(project / paths[2])], check=True)
 
+    def test_invalid_contract_platforms_are_rejected(self):
+        for platforms in ("[]", "[android]"):
+            with self.subTest(platforms=platforms):
+                result, _ = self.render("use_tauri=true", "tauri_credential_contract=true",
+                                        f"tauri_credential_contract_platforms={platforms}")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
     def test_guard_rejects_each_missing_test_and_failure(self):
-        result, project = self.render("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true")
+        for selection, count, windows_tests in (
+            ((), 32, WINDOWS_TESTS),
+            (("tauri_credential_contract_platforms=[macos]",), 28, set()),
+        ):
+            with self.subTest(selection=selection):
+                self.check_guard(selection, count, windows_tests)
+
+    def check_guard(self, selection, count, windows_tests):
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true",
+                                      "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true",
+                                      *selection)
         self.assertEqual(result.returncode, 0, result.stdout)
         script = project / ".github/scripts/check-credential-contract.py"
         tree = ast.parse(script.read_text())
         required = next(ast.literal_eval(node.value) for node in tree.body
                         if isinstance(node, ast.Assign) and any(
                             isinstance(target, ast.Name) and target.id == "REQUIRED" for target in node.targets))
-        self.assertEqual(len(required), 32)
+        self.assertEqual(len(required), count)
+        self.assertEqual(required & WINDOWS_TESTS, windows_tests)
         with tempfile.TemporaryDirectory() as tmp:
             cargo = Path(tmp) / "cargo"
             cargo.write_text('''#!/bin/sh
@@ -98,6 +131,8 @@ esac
             ("use_tauri=true", "tauri_credential_contract=true"),
             ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true"),
             ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_allow_legacy_race=true"),
+            ("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true", "tauri_credential_retired_cleanup=true",
+             "tauri_credential_contract_platforms=[macos]"),
         ):
             with self.subTest(answers=answers):
                 result, project = self.render(*answers)
@@ -154,7 +189,9 @@ esac
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_migration_is_exercised_only_on_declared_platforms(self):
-        result, project = self.render("use_tauri=true", "tauri_credential_contract=true", "tauri_credential_legacy_migration=true")
+        result, project = self.render("use_tauri=true", "tauri_credential_contract=true",
+                                      "tauri_credential_legacy_migration=true",
+                                      "tauri_credential_contract_platforms=[macos, windows]")
         self.assertEqual(result.returncode, 0, result.stdout)
         source = project / "src-tauri/tests/credential_store_contract.rs"
         adapter = source.parent / "credential_contract/adapter.rs"
@@ -172,13 +209,57 @@ esac
                            check=True, capture_output=True, text=True, timeout=60)
             return subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
 
-        for platforms in ("Platform::Macos, Platform::Linux", "Platform::Windows"):
+        for platforms in ("Platform::Macos, Platform::Windows", "Platform::Windows"):
             with self.subTest(platforms=platforms):
                 passed = run(platforms)
                 self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-        for platforms in ("", "Platform::Windows, Platform::Windows"):
+        for platforms in ("", "Platform::Windows, Platform::Windows", "Platform::Linux",
+                          "Platform::Macos, Platform::Linux"):
             with self.subTest(invalid=platforms):
                 self.assertNotEqual(run(platforms).returncode, 0)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
+    def test_selected_platforms_run_the_same_contract(self):
+        fixture = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
+        for selection, platforms, windows_tests in (
+            ("[macos]", "Platform::Macos", set()),
+            ("[linux, windows]", "Platform::Linux, Platform::Windows", {"windows_oversize_preserves_existing_values"}),
+        ):
+            with self.subTest(selection=selection):
+                result, project = self.render("use_tauri=true", "tauri_credential_contract=true",
+                                              f"tauri_credential_contract_platforms={selection}")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                source = project / "src-tauri/tests/credential_store_contract.rs"
+                adapter = source.parent / "credential_contract/adapter.rs"
+                executable = project / "contract-test"
+                if shutil.which("rustfmt"):
+                    subprocess.run(["rustfmt", "--edition", "2024", "--check", str(source)], check=True)
+                selected_only = fixture.replace("pub fn new(platform: Platform) -> Self {",
+                                                f"pub fn new(platform: Platform) -> Self {{\n"
+                                                f"        assert!([{platforms}].contains(&platform));")
+                self.assertNotEqual(selected_only, fixture)
+
+                def compile_contract(code):
+                    adapter.write_text(code)
+                    subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
+                                   check=True, capture_output=True, text=True, timeout=60)
+
+                compile_contract(selected_only)
+                listed = subprocess.run([str(executable), "--list"], check=True, capture_output=True, text=True, timeout=20)
+                names = {line.removesuffix(": test") for line in listed.stdout.splitlines() if line.endswith(": test")}
+                self.assertEqual(names & WINDOWS_TESTS, windows_tests)
+                passed = subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
+                self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+                wrong_layout = selected_only.replace(
+                    "Platform::Macos | Platform::Linux => usize::from(!self.fields.is_empty()),",
+                    "Platform::Macos | Platform::Linux => self.fields.len(),",
+                )
+                self.assertNotEqual(wrong_layout, selected_only)
+                compile_contract(wrong_layout)
+                failed = subprocess.run([str(executable), "--exact", "platform_storage_layout_and_restore"],
+                                        capture_output=True, text=True, timeout=20)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                self.assertIn("platform_storage_layout_and_restore ... FAILED", failed.stdout)
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_explicit_legacy_race_exception_is_scoped_to_old_writer(self):
