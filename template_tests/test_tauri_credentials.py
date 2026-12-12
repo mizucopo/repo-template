@@ -232,6 +232,8 @@ esac
                 source = project / "src-tauri/tests/credential_store_contract.rs"
                 adapter = source.parent / "credential_contract/adapter.rs"
                 executable = project / "contract-test"
+                if shutil.which("rustfmt"):
+                    subprocess.run(["rustfmt", "--edition", "2024", "--check", str(source)], check=True)
                 selected_only = fixture.replace("pub fn new(platform: Platform) -> Self {",
                                                 f"pub fn new(platform: Platform) -> Self {{\n"
                                                 f"        assert!([{platforms}].contains(&platform));")
