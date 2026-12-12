@@ -148,58 +148,6 @@ use_tauri:
     Tauri と Chrome Extension は package.json と src/ を共有するため、同時には利用できません。
     {% endif %}
 
-tauri_credential_contract:
-  type: bool
-  default: false
-  when: "{{ use_tauri }}"
-  help: "永続認証情報の保管・移行テストを必須にする"
-  validator: >-
-    {% if tauri_credential_contract and not use_tauri %}
-    認証情報テストには use_tauri=true が必要です。
-    {% endif %}
-
-tauri_credential_contract_platforms:
-  type: str
-  multiselect: true
-  choices: [macos, linux, windows]
-  default: [macos, linux, windows]
-  when: "{{ use_tauri and tauri_credential_contract }}"
-  help: "認証情報の契約テストを適用する OS（既定は全 OS）"
-  validator: >-
-    {% if not tauri_credential_contract_platforms %}
-    認証情報の契約テストの対象 OS を一つ以上選択してください。
-    {% endif %}
-
-tauri_credential_legacy_migration:
-  type: bool
-  default: false
-  when: "{{ use_tauri and tauri_credential_contract }}"
-  help: "アプリ・OS ごとに明示承認された旧資格情報の移行を検証する（通常は無効）"
-  validator: >-
-    {% if tauri_credential_legacy_migration and not (use_tauri and tauri_credential_contract) %}
-    旧資格情報の移行テストには tauri_credential_contract=true が必要です。
-    {% endif %}
-
-tauri_credential_allow_legacy_race:
-  type: bool
-  default: false
-  when: "{{ use_tauri and tauri_credential_contract and tauri_credential_legacy_migration }}"
-  help: "明示的に承認された旧版との同時更新による値の消失を許容する"
-  validator: >-
-    {% if tauri_credential_allow_legacy_race and not (use_tauri and tauri_credential_contract and tauri_credential_legacy_migration) %}
-    旧版との競合の許容には旧資格情報の移行テストが必要です。
-    {% endif %}
-
-tauri_credential_retired_cleanup:
-  type: bool
-  default: false
-  when: "{{ use_tauri and tauri_credential_contract }}"
-  help: "完全廃止した資格情報の猶予付き整理テストを必須にする"
-  validator: >-
-    {% if tauri_credential_retired_cleanup and not (use_tauri and tauri_credential_contract) %}
-    廃止項目の整理テストには tauri_credential_contract=true が必要です。
-    {% endif %}
-
 use_version_management:
   type: bool
   default: true
