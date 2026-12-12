@@ -26,8 +26,18 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 
 ## 規約を統一した版へ更新する
 
+### 旧版で先に確認すること
+
+共通ポリシーの検査では、更新前の回答でも新しいテンプレートを生成します。次の構成に該当する場合は、まず現行版で `copier update --trust --defaults --vcs-ref=:current: -d OPTION=VALUE` を使い、関連ファイルの移動や修正と合わせて先にマージしてください。
+
+- ECR の `aws_account_id` が旧既定値の 10 桁なら、公開先の 12 桁の ID に直します。`aws_region` も従来のホスト名と照合します。
+- Rust の公開用スクリプト（`rust_release_verify_existing_script`）は `tests/` または `.github/scripts/` 配下の Python ファイルにそろえます。PR 用（`rust_native_pr_packaged_smoke`）と異なる場合は両方の検証を統合します。`use_native_pr_hook=true` と公開用スクリプトを併用している場合は、フックの処理を移してから `use_native_pr_hook=false` にします。
+- Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。
+
+### 更新差分を確認する
+
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
-- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。両者が異なる場合は更新前に検証内容を統合してください。
+- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。
 - Rust CLI は `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 

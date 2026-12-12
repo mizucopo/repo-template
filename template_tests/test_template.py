@@ -249,13 +249,14 @@ codeql_languages:
         template = self.copy_template_repository()
         config = template / "copier.yml"
         current = config.read_text()
-        old = re.sub(r"^(docker_smoke_offline|rust_packaged_smoke_script):\n(?: .+\n)+", "", current, flags=re.M)
+        old = re.sub(r"^(docker_smoke_offline|rust_packaged_smoke_script|use_native_pr_hook):\n(?: .+\n)+", "", current, flags=re.M)
         answers_template = template / "template/{{ _copier_conf.answers_file }}.jinja"
         current_answers = answers_template.read_text()
         answers_template.write_text("{{ _copier_answers | to_nice_yaml -}}\n")
         config.write_text(old + """
 use_repo_template_policy: true
 use_dependabot_github_actions: true
+use_native_pr_hook: false
 docker_quality_smoke_offline: false
 docker_release_smoke_offline: true
 rust_native_pr_packaged_smoke: ""
@@ -266,9 +267,16 @@ rust_release_verify_existing_script: tests/smoke.py
             template, "use_rust=true", "use_docker=true", "use_gh_actions_docker_release=true",
             "docker_smoke_command=app --help",
         )
+        with_hook = self.create_versioned_project(
+            template, "use_rust=true", "use_gh_actions_release=true", "use_native_pr_hook=true",
+        )
         config.write_text(current)
         answers_template.write_text(current_answers)
         self.commit_repository(template, "Use shared settings")
+        # Copier discards invalid previous values. Never silently drop a product hook.
+        conflict = self.update_versioned_project(with_hook)
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertIn("use_native_pr_hook", conflict.stdout)
         for first_update in (True, False):
             result = self.update_versioned_project(project)
             self.assertEqual(result.returncode, 0, result.stdout)
@@ -2352,7 +2360,7 @@ except m.PreparationError as exc:
             "use_aws_ecr=true",
             "aws_account_id=123456789012",
             "aws_region=ap-northeast-1",
-            "docker_registry=unused",
+            "docker_registry=123456789012.dkr.ecr.us-east-1.amazonaws.com",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)

@@ -567,7 +567,9 @@ rust_packaged_smoke_script:
   when: "{{ use_rust and not use_tauri and not rust_verified_distribution }}"
   help: "Rust の PR・公開で作成済みアーカイブを検証する Python スクリプト"
   validator: >-
-    {% if rust_packaged_smoke_script and not rust_packaged_smoke_script | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
+    {% if rust_packaged_smoke_script and use_native_pr_hook is sameas true and rust_release_verify_existing_script is defined %}
+    旧版で公開スクリプトと use_native_pr_hook の処理を統合してから更新してください。
+    {% elif rust_packaged_smoke_script and not rust_packaged_smoke_script | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
     配布検証には tests/ または .github/scripts/ 以下の Python ファイルを指定してください。
     {% endif %}
 
@@ -773,7 +775,7 @@ docker_registry:
   when: "{{ use_docker and not use_aws_ecr }}"
   help: "Docker Hub の名前空間とログインユーザー名"
   validator: >-
-    {% if not docker_registry | regex_search('^[a-z0-9][a-z0-9_-]*\Z') %}
+    {% if not use_aws_ecr and not docker_registry | regex_search('^[a-z0-9][a-z0-9_-]*\Z') %}
     Docker Hub のユーザー名を入力してください。
     {% endif %}
 
