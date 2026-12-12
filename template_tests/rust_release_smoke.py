@@ -23,7 +23,7 @@ def export_fixture(destination):
     root = Path(__file__).resolve().parents[1]
     subprocess.run([
         "copier", "copy", "--trust", "--defaults", "-d", "use_rust=true",
-        "-d", "use_gh_actions_release=true",
+        "-d", "release_type=standard",
         str(root), str(destination),
     ], check=True)
     (destination / "src/main.rs").write_text('fn main() { println!("Rust release smoke"); }\n')

@@ -1,20 +1,20 @@
 # リリースガイド
 
-バージョン管理と公開は別々に選べます。`use_version_management` は Python・Rust・Chrome 拡張・Tauri で必須です。バージョンを持たない文書や設定のリポジトリでは無効にできます。
+バージョン管理と公開は別々に選べます。空でない `project_version` は Python・Rust・Chrome 拡張・Tauri で必須です。バージョンを持たない文書や設定のリポジトリでは空欄を指定します。
 
 ## 公開方式を選ぶ
 
-公開する場合は、構成に合うワークフローを一つ選びます。
+`release_type` は既定で `none`（公開なし）です。公開する場合は以下の方式を一つ選びます。
 
 | Copier の回答 | 公開内容 |
 | --- | --- |
-| `use_gh_actions_release` | Git タグと GitHub Release |
-| `use_gh_actions_docker_release` | Docker Hub または Amazon ECR のイメージと GitHub Release |
-| `use_gh_actions_docker_project_pipeline` | プロジェクトの宣言やフックに従う単一の Docker Hub イメージと GitHub Release |
-| `use_gh_actions_chrome_extension_release` | Chrome 拡張の配布用 ZIP |
-| `use_gh_actions_tauri_build` | Tauri アプリの配布用 ZIP |
+| `release_type=standard` | Git タグと GitHub Release |
+| `release_type=docker` | Docker Hub または Amazon ECR のイメージと GitHub Release |
+| `release_type=docker-project` | プロジェクトの宣言やフックに従う単一の Docker Hub イメージと GitHub Release |
+| `release_type=chrome-extension` | Chrome 拡張の配布用 ZIP |
+| `release_type=tauri` | Tauri アプリの配布用 ZIP |
 
-Rust CLI と Tauri を併用する構成で公開する場合は `use_gh_actions_tauri_build` を選びます。公開時は両方の Cargo プロジェクトのバージョンを揃え、ZIP には Tauri アプリを収録します。
+Rust CLI と Tauri を併用する構成で公開する場合は `release_type=tauri` を選びます。公開時は両方の Cargo プロジェクトのバージョンを揃え、ZIP には Tauri アプリを収録します。
 
 ## 採番から公開まで
 
@@ -103,9 +103,9 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 ## Rust・Tauri の配布対象
 
 - **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
-- **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。`tauri_distribution_smoke=true` で、対象ランナー上で ZIP を展開し起動を検証します。製品固有の WebView 起動確認は `tauri_distribution_smoke_script` で指定します。
+- **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。全対象で ZIP を展開して起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
 - **Tauri 公式 Updater** の署名付き安定版配布は `tauri_updater_targets` で Windows x64・macOS ARM64 を選べます。既定では無効です。
-- **Homebrew Tap** への通知は `use_gh_actions_tauri_homebrew_notify` で追加できます。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。
+- **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。
 
 ## 生成先で読む文書
 

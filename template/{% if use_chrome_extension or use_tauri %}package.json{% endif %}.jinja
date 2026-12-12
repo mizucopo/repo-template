@@ -2,7 +2,7 @@
 {
 {%- if use_tauri %}
   "name": {{ tauri_package_name | tojson }},
-  "version": {{ tauri_version | tojson }},
+  "version": {{ project_version | tojson }},
   "description": {{ tauri_product_name | tojson }},
 {%- else %}
   "name": {{ project_name | tojson }},

@@ -30,7 +30,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             "author_name": "Fixture",
             "author_email": "fixture@example.invalid",
             "use_docker": True,
-            "use_version_management": True,
+            "release_type": "none",
             "docker_registry": "fixture",
             **answers,
         }
@@ -71,10 +71,9 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
 
     def numbered(self):
         self.render(
-            use_gh_actions_docker_project_pipeline=True,
+            release_type="docker-project",
             docker_project_version_scheme="upstream-revision",
             docker_project_release_paths=["Dockerfile", "scripts/verify-version.sh"],
-            docker_release_classification_job="check",
             docker_project_build={
                 "verify_script": "scripts/verify-version.sh",
                 "images": {
@@ -99,14 +98,14 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "test repository")
 
-    def test_numbered_single_image_keeps_existing_jobs_and_auto_publication(self):
+    def test_numbered_single_image_uses_shared_classification_and_publication(self):
         self.numbered()
         script = self.import_pipeline()
         quality = self.yaml("docker-project-quality-checks.yml")
         self.assertEqual(set(quality["jobs"]), {"docker-quality-checks"})
         steps = quality["jobs"]["docker-quality-checks"]["steps"]
         self.assertEqual(steps[0]["with"]["persist-credentials"], "false")
-        self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"check"})
+        self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
         release = self.yaml("docker-project-release.yml")
         self.assertEqual(release["on"], {"push": {"branches": ["main"]}, "workflow_dispatch": ""})
         self.assertIn("prepare", release["jobs"])
@@ -247,12 +246,8 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
 
     def test_existing_docker_release_gates_render_without_local_workflow(self):
         self.render(
-            use_rust=True, use_gh_actions_docker_release=True,
-            docker_smoke_offline=True,
+            use_rust=True, release_type="docker",
             docker_smoke_command="example-image --version",
-            docker_release_additional_smokes=[["example-image", "--help"],
-                                            ["example-image", '$unsafe "value"']],
-            docker_release_smoke_script="tests/docker-smoke.sh",
             docker_build_context_rules=["!tests/", "tests/**", "!tests/*.rs",
                                        "!tests/fixtures/", "!tests/fixtures/**"],
         )
@@ -261,9 +256,30 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         native_build = steps["Smoke test candidate image"]
         self.assertIn("docker run --rm --network none release-check example-image --version",
                       native_build["run"])
-        self.assertIn("bash \"./$DOCKER_RELEASE_SMOKE_SCRIPT\" release-check", native_build["run"])
-        self.assertEqual(json.loads(native_build["env"]["DOCKER_RELEASE_ADDITIONAL_SMOKES"])[1][1],
-                         '$unsafe "value"')
+        self.assertNotIn("DOCKER_RELEASE_ADDITIONAL_SMOKES", str(release))
+        self.assertNotIn("DOCKER_RELEASE_SMOKE_SCRIPT", str(release))
+        checks = release["jobs"]["docker-release-checks"]
+        self.assertEqual(checks["permissions"], {"contents": "read"})
+        self.assertEqual(checks["needs"], "prepare")
+        self.assertIn("needs.prepare.outputs.publish == 'true'", checks["if"])
+        self.assertIn("docker-release-checks", release["jobs"]["release"]["needs"])
+        self.assertNotIn("secrets.", str(checks))
+        checkout, hook = checks["steps"]
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.prepare.outputs.release_sha }}")
+        self.assertIn("needs.prepare.outputs.finalized != 'true'", hook["if"])
+        self.assertIn("hashFiles('tests/docker_release_checks.sh') != ''", hook["if"])
+        self.assertEqual(hook["run"], "bash -- tests/docker_release_checks.sh")
+        smoke = steps["Run repository Docker smoke tests"]
+        self.assertIn("steps.release-state.outputs.tag_exists != 'true'", smoke["if"])
+        self.assertIn("hashFiles('tests/docker_smoke.sh') != ''", smoke["if"])
+        self.assertLess(list(steps).index("Smoke test candidate image"),
+                        list(steps).index("Run repository Docker smoke tests"))
+        self.assertLess(list(steps).index("Run repository Docker smoke tests"),
+                        list(steps).index("Finalize Git tag and publish verified image"))
+        self.assertNotIn("continue-on-error", hook)
+        self.assertNotIn("continue-on-error", smoke)
+        self.run_smoke_script(smoke["run"])
         rust = steps["Validate Rust release"]["run"]
         self.assertIn("cargo clippy --locked", rust)
         self.assertIn("cargo test --locked", rust)
@@ -285,15 +301,34 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         subprocess.run([tool, ".github/workflows/docker-release.yml"],
                        cwd=self.repo, check=True)
 
+    def run_smoke_script(self, command):
+        script = self.repo / "tests/docker_smoke.sh"
+        script.parent.mkdir(exist_ok=True)
+        credential_names = (
+            "GH_TOKEN", "GITHUB_TOKEN", "DOCKERHUB_TOKEN", "DOCKER_TOKEN",
+            "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        )
+        script.write_text(
+            'set -eu\ntest "$#" = 1 && test "$1" = release-check || exit 1\n'
+            "compgen -e\nexit 42\n"
+        )
+        result = subprocess.run(
+            ["bash", "-e", "-c", command], cwd=self.repo, capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], **dict.fromkeys(credential_names, "do-not-pass")},
+        )
+        self.assertEqual(result.returncode, 42, result.stderr)
+        exported = set(result.stdout.splitlines())
+        self.assertIn("PATH", exported)
+        self.assertFalse(exported.intersection(credential_names))
+
     def test_context_for_copy_only_includes_declared_paths(self):
         self.render(
-            use_gh_actions_docker_release=True,
+            release_type="docker",
             docker_project_version_scheme="upstream-revision",
-            docker_release_push_only=True, docker_release_unittest=True,
             docker_build_context_rules=["!docker/", "docker/**", "!docker/ffmpeg.sh"],
         )
         self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
-        self.assertEqual(self.yaml("docker-release.yml")["on"], {"push": {"branches": ["main"]}})
+        self.assertEqual(self.yaml("docker-release.yml")["on"], {"push": {"branches": ["main"]}, "workflow_dispatch": ""})
         rules = (self.repo / ".dockerignore").read_text().splitlines()
         self.assertIn("!docker/ffmpeg.sh", rules)
         self.assertNotIn("!docker/**", rules)
@@ -313,13 +348,11 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
 
     def test_unsafe_script_or_context_is_rejected(self):
         for answers in (
-            {"docker_release_smoke_script": "../build.sh"},
             {"rust_packaged_smoke_script": ".git/test.py"},
             {"docker_build_context_rules": ["!../hidden"]},
-            {"docker_release_additional_smokes": [["", "bad"]]},
         ):
             with self.subTest(answers=answers):
-                result = self.copy(use_gh_actions_docker_release=True, use_rust=True, **answers)
+                result = self.copy(release_type="docker", use_rust=True, **answers)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get("REPO_TEMPLATE_DOCKER_ENGINE") == "1", "Docker engine opt-in")

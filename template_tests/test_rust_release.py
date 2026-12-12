@@ -326,7 +326,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
     def test_generated_normal_and_docker_releases_use_native_matrix_and_publication_barrier(self):
         for docker in (False, True):
             answers = ["use_rust=true"]
-            answers += ["use_docker=true", "use_gh_actions_docker_release=true"] if docker else ["use_gh_actions_release=true"]
+            answers += ["use_docker=true", "release_type=docker"] if docker else ["release_type=standard"]
             result, root = self.copy_template(*answers)
             self.assertEqual(result.returncode, 0, result.stdout)
             name = "docker-release.yml" if docker else "release.yml"
@@ -334,7 +334,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
             policy = json.loads((root / ".github/release.json").read_text())
             self.assertEqual(policy["publication"]["rust"]["targets"], TARGETS)
             jobs = workflow["jobs"]
-            self.assertEqual(jobs["release"]["needs"], ["prepare", "rust-builds"])
+            self.assertEqual(jobs["release"]["needs"], ["prepare", "rust-builds"] + (["docker-release-checks"] if docker else []))
             builds = jobs["rust-builds"]
             release_steps = {s.get("name"): s for s in jobs["release"]["steps"]}
             gate = release_steps["Validate Rust release"]["run"]
@@ -355,7 +355,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
 
     def test_legacy_answers_do_not_override_cli_conventions(self):
         result, root = self.copy_template(
-            "use_rust=true", "use_gh_actions_release=true",
+            "use_rust=true", "release_type=standard",
             'rust_release_targets=["x86_64-unknown-linux-gnu"]',
             "rust_cli_release_profile=default", "rust_quality_locked=false",
             "rust_quality_build_release=false", "rust_quality_unittest=false",
@@ -374,7 +374,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
         self.assertTrue((root / ".github/scripts/rust-native-pr.py").exists())
 
     def test_tauri_isolation(self):
-        result, root = self.copy_template("use_tauri=true", "use_gh_actions_tauri_build=true")
+        result, root = self.copy_template("use_tauri=true", "release_type=tauri")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("rust-builds", (root / ".github/workflows/tauri-build.yml").read_text())
         self.assertNotIn("rust", json.loads((root / ".github/release.json").read_text())["publication"])
@@ -382,7 +382,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
     def test_copier_update_preserves_targets_and_product_staging_hook(self):
         template = self.copy_template_repository()
         self.commit_repository(template, "initial template")
-        project = self.create_versioned_project(template, "use_rust=true", "use_gh_actions_release=true")
+        project = self.create_versioned_project(template, "use_rust=true", "release_type=standard")
         policy_path = project / ".github/release.json"
         policy_path.write_text(policy_path.read_text().replace(
             '"stage_command": []', '"stage_command": ["python", "scripts/package-extra.py"]'

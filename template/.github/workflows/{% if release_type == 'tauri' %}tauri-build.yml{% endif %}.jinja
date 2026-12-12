@@ -1,3 +1,4 @@
+{% set native_project_hook = 'scripts/native-release-hook.sh' -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from "includes/native_targets.yml.jinja" import native_targets -%}
 {% from 'includes/release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
@@ -119,7 +120,7 @@ jobs:
         env:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
-          RELEASE_ASSET_NAMES: "{% for platform in platforms %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
+          RELEASE_ASSET_NAMES: "{% for platform in platforms %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ platform }}.zip{{ '|' if not loop.last else '' }}{% endfor %}"
 {% if release_updater_targets %}          ZIP_PREFIX: {{ '${{ steps.metadata.outputs.zip_prefix }}' }}
           IS_PRERELEASE: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
 {% endif %}          INSPECT_DRAFT_RELEASES: "true"
@@ -157,8 +158,8 @@ jobs:
   quality:
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
-{% if tauri_release_native_hook %}      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
-{% endif %}    needs: preflight
+      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
+    needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
     permissions:
       contents: read
@@ -173,9 +174,9 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show
 
-{% include 'includes/tauri_linux_dependencies.yml.jinja' %}{% if tauri_release_native_hook %}{% set native_project_phase = 'before' -%}
+{% include 'includes/tauri_linux_dependencies.yml.jinja' %}{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}      - name: Install dependencies
+      - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
             npm ci
@@ -229,11 +230,10 @@ jobs:
           rustup target add "$RUST_TARGET"
 
 {% set tauri_matrix = true -%}
-{% set tauri_smoke_linux = 'x86_64-unknown-linux-gnu' in tauri_release_targets and (tauri_distribution_smoke or tauri_distribution_smoke_script) -%}
 {% if 'x86_64-unknown-linux-gnu' in tauri_release_targets %}{% include 'includes/tauri_linux_dependencies.yml.jinja' %}{% endif -%}
-{% if tauri_release_native_hook %}{% set native_project_phase = 'before' -%}
+{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}      - name: Install dependencies
+      - name: Install dependencies
         shell: bash
         run: |
           if [ -f package-lock.json ]; then
@@ -242,10 +242,9 @@ jobs:
             npm install
           fi
 
-{% if tauri_release_native_hook %}{% set native_project_phase = 'after' -%}
+{% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}{% set distribution_targets = tauri_release_targets -%}
-{% set distribution_smoke = tauri_distribution_smoke or tauri_distribution_smoke_script -%}
+{% set distribution_targets = tauri_release_targets -%}
 {% include 'includes/tauri_distribution.yml.jinja' %}{% if 'x86_64-pc-windows-msvc' in release_updater_targets %}{{ build_updater('Windows', 'nsis') }}{% endif %}{% if release_updater_targets %}      - name: Stage updater assets
         if: {{ updater_matrix }}
         id: updater-assets
@@ -343,7 +342,7 @@ jobs:
           IS_PRERELEASE: {{ '${{ needs.preflight.outputs.is_prerelease }}' }}
           INSPECT_DRAFT_RELEASES: "true"
         run: |
-          RELEASE_ASSET_NAMES="{% for platform in platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
+          RELEASE_ASSET_NAMES="{% for platform in platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last else '' }}{% endfor %}"
 {% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
             RELEASE_ASSET_NAMES+="{{ updater_asset_names('$ZIP_PREFIX') }}"
           fi
@@ -366,7 +365,7 @@ jobs:
               "$RELEASE_RESPONSE" > /dev/null
           }
 {% if excluded_platforms %}          reject_unselected_distribution_assets() {
-            local unselected_names="{% for platform in excluded_platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last }}{% endfor %}"
+            local unselected_names="{% for platform in excluded_platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last else '' }}{% endfor %}"
             if ! jq -e --arg names "$unselected_names" \
               '.assets as $assets | all($names | split("|")[]; . as $name | all($assets[]; .name != $name))' \
               "$RELEASE_RESPONSE" > /dev/null; then
@@ -495,7 +494,7 @@ jobs:
           python -I .github/scripts/tauri-updater.py promote "$TAG" >> "$GITHUB_OUTPUT"
 {%- else %}{{ mark_github_release_latest('${{ secrets.GITHUB_TOKEN }}') }}
 {%- endif %}
-{%- if use_gh_actions_tauri_homebrew_notify %}
+{%- if homebrew_tap_repository %}
 
   notify-homebrew:
     needs: [preflight, promote-latest]

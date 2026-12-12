@@ -76,7 +76,7 @@ class CommonNativeWorkflowTest(unittest.TestCase):
     def test_tauri_uses_one_license_manifest_for_both_platforms(self):
         paths = ["src/assets/FONT-LICENSE.txt", "src/assets/NOTICE.md"]
         root = self.copy(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
             "tauri_distribution_licenses=" + json.dumps(paths),
         )
         tauri_path, workflow = self.workflow(root, "tauri-build")
@@ -178,6 +178,6 @@ assert data['release_tag'] == '0.1.0' and (artifact / data['archive']).is_file()
         for licenses in (["../LICENSE.txt"], ["assets/LICENSE.txt", "src/license.txt"]):
             with self.subTest(licenses=licenses):
                 self.copy(
-                    "use_tauri=true", "use_gh_actions_tauri_build=true",
+                    "use_tauri=true", "release_type=tauri",
                     "tauri_distribution_licenses=" + json.dumps(licenses), ok=False,
                 )

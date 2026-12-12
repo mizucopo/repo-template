@@ -50,28 +50,28 @@ def render(root):
 
     subprocess.run([
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
-        "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
+        "-d", "use_tauri=true", "-d", "release_type=tauri",
         "-d", "tauri_release_commit=tag",
         "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
         "-d", "tauri_updater_repository=" + UPDATER_REPOSITORY,
         "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
-        "-d", "tauri_release_native_hook=true",
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
         "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',
-        "-d", "tauri_distribution_smoke_script=scripts/verify-launch.sh",
         str(Path(__file__).resolve().parents[1]), str(root),
     ], check=True)
     (root / "fixture-license.txt").write_bytes(LICENSE.encode())
     (root / "scripts").mkdir(exist_ok=True)
-    (root / "scripts/native-pr-hook.sh").write_text(
+    (root / "scripts/native-release-hook.sh").write_text(
         'set -eu\ncase "$1" in\n'
         '  before) printf "%s\\n" "$NATIVE_PR_TARGET" > prepared-target ;;\n'
-        '  after) test "$(cat prepared-target)" = "$NATIVE_PR_TARGET" ;;\n'
+        '  after) test "$(cat prepared-target)" = "$NATIVE_PR_TARGET"; mv prepared-target verified-target ;;\n'
         '  *) exit 1 ;;\nesac\n',
         encoding="utf-8", newline="\n",
     )
-    (root / "scripts/verify-launch.sh").write_text(
-        'set -eu\ntest "$1" = "$(cat prepared-target)"\ntest -s "$3"\npython scripts/verify-launch.py "$2"\n',
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests/gui-smoke.sh").write_text(
+        'set -eu\ntest "$1" = "$(cat verified-target)"\ntest -s "$3"\n'
+        'python scripts/verify-launch.py "$2"\nmv verified-target smoke-target\n',
         encoding="utf-8", newline="\n",
     )
     (root / "scripts/verify-launch.py").write_text(LAUNCH, encoding="utf-8")
@@ -80,8 +80,9 @@ def render(root):
     backend.write_text(
         '''#[tauri::command]
 fn fixture_ready() {
-    let path = std::env::var_os("TAURI_FIXTURE_READY").expect("smoke marker path");
-    std::fs::write(path, b"ready").expect("write smoke marker");
+    if let Some(path) = std::env::var_os("TAURI_FIXTURE_READY") {
+        std::fs::write(path, b"ready").expect("write smoke marker");
+    }
 }
 
 ''' + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
@@ -163,6 +164,10 @@ def build(root, target, runner_os, bash_path, scratch):
         runner_condition = f"runner.os == '{runner_os}'"
         release_condition = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'"
         enabled_conditions = {None, runner_condition}
+        if (root / "scripts/native-release-hook.sh").is_file():
+            enabled_conditions.add("hashFiles('scripts/native-release-hook.sh') != ''")
+        if (root / "tests/gui-smoke.sh").is_file():
+            enabled_conditions.add(f"{runner_condition} && hashFiles('tests/gui-smoke.sh') != ''")
         if updater:
             enabled_conditions.update({release_condition, f"{runner_condition} && {release_condition}"})
         else:
@@ -199,6 +204,7 @@ def build(root, target, runner_os, bash_path, scratch):
         if "id" in step:
             outputs[step["id"]] = output.read_text(encoding="utf-8").strip().removeprefix("path=")
 
+    assert (root / "smoke-target").read_text().strip() == target, "Expected verified WebView startup"
     archive, = (path for step_id, path in outputs.items() if step_id.endswith("-zip"))
     assert Path(archive).name == f"fixture-{platform}.zip", archive
     with ZipFile(archive) as zipped:

@@ -42,7 +42,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
   ```
 
 - 証跡付き Rust CLI 配布（旧 `rust_verified_distribution`）は廃止しました。独自のライセンス検査や配布時の処理が必要なら更新前に移行先を確認してください。追加ファイルは `.github/release.json` の `publication.rust.stage_command`、アーカイブ検証は `tests/release_smoke.py` で扱えます。
-- `scripts/native-pr-hook.sh` があると PR 検証で自動実行されます。使わないファイルは改名し、使う場合は対象 OS ごとに動作を確認します。Tauri の公開時の実行は引き続き `tauri_release_native_hook` で指定します。
+- `scripts/native-pr-hook.sh` があると PR 検証で自動実行されます。使わないファイルは改名し、使う場合は対象 OS ごとに動作を確認します。公開時には `scripts/native-release-hook.sh` があれば実行します。旧版で公開フックを有効にしていた場合は、更新前に公開用のファイルを追加してコミットします。両方で同じ準備が必要なら公開側から PR 側へ引数を渡して呼び出します。
 - Tauri の PR 対象は `tauri_release_targets` に統一されます。旧版で PR から除外していた配布対象があれば、依存ツールの準備や起動検証を追加します。公開を使わずに PR 対象を変更していた場合は、更新時に `-d 'tauri_release_targets=["aarch64-apple-darwin"]'` のように必要な対象を指定します。
 - Python は Bandit、Rust CLI と Tauri は cargo-audit を自動で実行します。既存の指摘も CI を失敗させるため、更新前に解消してください。Rust CLI と Tauri を併用している場合は、ルートと `src-tauri/` の両方で `Cargo.lock` を確認します。
 - Vitest の旧回答が `vitest_environment: jsdom` なら、DOM が必要なテストの先頭に `// @vitest-environment jsdom` を追加し、`copier update --trust --defaults --vcs-ref=:current: -d vitest_environment=node` を実行します。`jsdom` は開発依存に残します。旧版で Updater のテストが削除される場合は必要なテストを残し、同じ環境指定を付けてください。
@@ -54,7 +54,11 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - Python は `[tool.uv]` の `package = true` を使います。競合した場合は `package = true` と、`constraint-dependencies` などのプロジェクト固有の設定を両方残してください。`python-decouple-stubs` と `types-requests` は必要なプロジェクトだけ開発依存に追加し、`uv lock` で `uv.lock` を更新します。mypy で同じファイルを別名で検出する場合は、パッケージの `__init__.py` を確認してください。
 - Python は `tests/` 以下の `test_*.py` を収集し、`src` 全体のカバレッジを 80% 以上とします。`*_test.py` だけに一致するファイルは `test_*.py` に変更してください。`uv run --frozen task check` で検証します。標準 Python Release の採番先は [main の保護状態](releases.md#採番から公開まで) で決まります。
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
-- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。
+- 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。
+- Tauri の起動確認は全件で実行します。製品固有の検査は `tests/gui-smoke.sh` に移し、PR と公開で標準検査に続けて実行します。Tap の通知を停止するには `-d homebrew_tap_repository=` を指定します。
+- Docker の標準スモークは PR と公開の両方で `--network none` を使います。追加コマンドは `tests/docker_smoke.sh` に移し、旧 `docker_release_unittest` が有効なら、更新前に `tests/docker_release_checks.sh` にテストを移してコミットします。旧テストステージは `test` に統一します。品質フック `.github/scripts/docker-quality-hook.sh` は存在すれば実行します。
+- Docker Hub では `DOCKERHUB_TOKEN` だけを使います。旧名 `DOCKER_TOKEN` のみを登録している場合は、更新 PR のマージ前に新名で登録してください。外部の必須チェックと自動化は `release-classification` に合わせます。
+- ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。
 - Tauri Updater の `tests/updater.test.ts` は `src/lib/updater.ts` 向けです。独自実装に置き換えている場合は製品の実装に合わせてください。
@@ -134,7 +138,7 @@ PR では配布用 ZIP を自動で作成し、展開と起動を検証します
 | --- | --- | --- |
 | ビルド設定の検証 | Docker Buildx | `docker buildx build --check --file Dockerfile .` |
 | イメージのビルド | Docker Buildx | `docker buildx build --load --tag my-app --file Dockerfile .` |
-| 起動検証 | Docker | `docker run --rm --entrypoint sh my-app -eu -c 'my-app --help'` |
+| 起動検証 | Docker | `docker run --rm --network none --entrypoint sh my-app -eu -c 'my-app --help'` |
 
 ## CI と依存更新
 

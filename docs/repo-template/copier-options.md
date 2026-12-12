@@ -26,7 +26,7 @@
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_python` | `false` | `true` で Python アプリケーションのひな形と uv・Ruff・mypy・pytest の設定を生成します。`use_version_management=true` が必要です。 |
+| `use_python` | `false` | `true` で Python アプリケーションのひな形と uv・Ruff・mypy・pytest の設定を生成します。空でない `project_version` が必要です。 |
 | `python_version` | `3.14` | `use_python=true` で表示。`.python-version` と共通の実行環境で使う Python バージョン。 |
 
 uv はアプリケーションを editable install します。mypy はリポジトリ直下と `stubs/` を探索し、`__init__.py` でパッケージを識別します。アプリ固有の型スタブは各プロジェクトの開発依存で管理してください。
@@ -44,7 +44,7 @@ Python のテスト設定は全プロジェクト共通です。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_rust` | `false` | `true` でルートに Rust CLI のひな形と Cargo の品質チェックを生成します。`use_version_management=true` が必要です。Tauri と併用すると、CLI と `src-tauri/` を個別に検査します。 |
+| `use_rust` | `false` | `true` でルートに Rust CLI のひな形と Cargo の品質チェックを生成します。空でない `project_version` が必要です。Tauri と併用すると、CLI と `src-tauri/` を個別に検査します。 |
 | `rust_version` | `stable` | `use_rust` または `use_tauri` が有効なときに表示。`stable`、`beta`、`nightly`、または `1.85` 以上のバージョンを指定します。 |
 | `rust_quality_ffmpeg` | `false` | `use_rust=true` で表示。`true` で Linux の Rust 品質チェックに FFmpeg と ffprobe を用意します。 |
 ルートの Clippy とテストは `--locked` で実行します。`Cargo.lock` をコミットしてください。`use_python: false` の場合、Linux の品質チェックは `tests/test_*.py` があれば Python 標準の unittest も実行します。`use_python: true` の場合は Python 用の品質チェックで pytest を実行します。
@@ -55,8 +55,8 @@ Tauri を併用しない Rust CLI は、リリース時に Thin LTO と strip �
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_chrome_extension` | `false` | `true` で Manifest V3、TypeScript、ビルド・品質チェックのひな形を生成します。`use_version_management=true` が必要で、`use_tauri` とは `package.json` と `src/` を共有するため排他です。 |
-| `use_tauri` | `false` | `true` で Tauri デスクトップアプリと TypeScript・Rust の品質チェックを生成します。`use_version_management=true` が必要で、Chrome 拡張とは排他です。 |
+| `use_chrome_extension` | `false` | `true` で Manifest V3、TypeScript、ビルド・品質チェックのひな形を生成します。空でない `project_version` が必要で、`use_tauri` とは `package.json` と `src/` を共有するため排他です。 |
+| `use_tauri` | `false` | `true` で Tauri デスクトップアプリと TypeScript・Rust の品質チェックを生成します。空でない `project_version` が必要で、Chrome 拡張とは排他です。 |
 
 ### 共通の Node.js・Vitest 設定
 
@@ -89,7 +89,6 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 | `tauri_package_name` | `project_name` の値 | Tauri の Cargo パッケージ名。64 文字以内で、小文字の英字から始まる kebab-case を指定します。 |
 | `tauri_product_name` | `Test Tauri App` | アプリの表示名。`/`、`\`、`:`、`*`、`?`、`"`、`<`、`>`、縦棒は使用できません。 |
 | `tauri_identifier` | `com.example.test` | アプリの識別子。`com.example.app` のように、英数字で始まり英数字・ハイフンを含められる要素をドットで 2 個以上つなぎます。 |
-| `tauri_version` | `project_version` の値 | Tauri アプリの初期バージョン。SemVer 形式でプレリリースとビルドメタデータも指定できます。 |
 
 アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。
 
@@ -137,10 +136,8 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_version_management` | `true` | プロジェクトのバージョンを管理します。Python、Rust CLI、Chrome 拡張、Tauri では必須です。バージョンを持たない文書・設定のリポジトリでは `false` を選べます。公開は各公開ワークフローの回答で有効にします。 |
-| `project_version` | `0.1.0` | `use_version_management=true` で表示。プロジェクトの初期バージョン。先頭ゼロやプレリリース・ビルドメタデータを含まない `MAJOR.MINOR.PATCH` 形式で指定します。 |
-| `use_gh_actions_release` | `false` | バージョン管理が有効で標準 Docker Release が無効なときに表示。`true` で Git タグと GitHub Release を公開します。Rust CLI と Tauri の併用構成では使えません。 |
-| `use_gh_actions_chrome_extension_release` | `false` | Chrome 拡張とバージョン管理が有効なときに表示。`true` で配布用 ZIP を公開します。通常 Release・標準 Docker Release・プロジェクト Docker パイプラインとは排他です。 |
+| `release_type` | `none` | 公開しない場合は `none`。公開する場合は `standard`、`docker`、`docker-project`、`tauri`、`chrome-extension` のいずれかを選びます。公開に必要な言語や Docker も有効にします。 |
+| `project_version` | `0.1.0` | 初期版を `MAJOR.MINOR.PATCH` で指定。言語未選択なら空欄でバージョンなしにできます。Tauri 単独ではプレリリースとビルドメタデータも指定できます。 |
 
 ### 配布ターゲット
 
@@ -155,29 +152,23 @@ Rust CLI は以下の全4種類を対象にします。Tauri の PR と公開で
 
 ### Tauri の公開
 
-Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。
+Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。 ZIP は対象 OS で起動確認し、`tests/gui-smoke.sh` があれば追加実行します。公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_gh_actions_tauri_build` | `false` | `use_tauri=true` で表示。`true` で Tauri 配布 ZIP を GitHub Release に公開します。通常 Release・標準 Docker Release・プロジェクト Docker パイプラインとは排他です。 |
 | `tauri_release_commit` | `main` | Tauri と Tauri 公開が有効なときに表示。`main` は採番コミットを main に保存し、`tag` は公開タグが指すコミットに保存します。main への変更に PR が必須なら `tag` を選びます。 |
 | `tauri_release_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` で表示。PR 検証と公開に共通の[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。 |
-| `tauri_release_native_hook` | `false` | Tauri 公開が有効なときに表示。`true` で公開前のビルドでも `scripts/native-pr-hook.sh` を実行します。 |
-| `tauri_distribution_smoke` | `false` | Tauri と Tauri 公開が有効なときに表示。`true` で公開前に各ランナーで ZIP を展開し、プロセスが起動することを検証します。 |
-| `tauri_distribution_smoke_script` | `""` | Tauri で表示。`scripts/` または `tests/` 配下の `.sh` を指定すると、ZIP の展開後に製品固有の起動検証を実行します。 |
 | `tauri_distribution_licenses` | `[]` | Tauri で表示。ZIP や macOS バンドルに同梱するライセンス・NOTICE のリポジトリ相対 `.txt` / `.md` パスのリスト。同じファイル名は大文字・小文字の違いだけでも指定できません。 |
 | `tauri_updater_targets` | `[]` | Tauri と Tauri 公開が有効なときに表示。署名付き安定版を配布する OS を `x86_64-pc-windows-msvc` と `aarch64-apple-darwin` から選びます。重複不可で、対象は `tauri_release_targets` にも必要です。空なら無効です。 |
 | `tauri_updater_repository` | `""` | Tauri 公開で Updater 対象を選ぶと表示。安定版を公開する GitHub リポジトリを `owner/repository` 形式で指定します。 |
 | `tauri_updater_public_key` | `""` | Tauri 公開で Updater 対象を選ぶと表示。Tauri の signer が生成した Base64 の公開鍵（`.pub` の内容）を指定します。 |
-| `use_gh_actions_tauri_homebrew_notify` | `false` | Tauri と Tauri 公開が有効なときに表示。`true` で安定版公開後に別リポジトリの Tap を通知するジョブを追加します。`tauri_release_targets` に macOS ARM64 が必要で、通知の実行には GitHub の変数 `HOMEBREW_TAP_NOTIFY_ENABLED=true` も必要です。 |
-| `homebrew_tap_repository` | `""` | Tauri で公開と Homebrew 通知が有効なときに表示。通知先を前後に空白のない `owner/repository` 形式で指定します。 |
+| `homebrew_tap_repository` | `""` | `release_type=tauri` で通知先を `owner/repository` 形式で指定します。空欄なら無効です。通知には macOS ARM64 配布と GitHub App の設定が必要です。 |
 
 配布 ZIP にライセンスを添え、公開前に起動確認を行う例です。
 
 ```yaml
 use_tauri: true
-use_gh_actions_tauri_build: true
-tauri_distribution_smoke: true
+release_type: tauri
 tauri_distribution_licenses: ["licenses/NOTICE.txt"]
 ```
 
@@ -185,14 +176,13 @@ ZIP の検証と製品フックは生成先の `docs/native-distribution-configu
 
 ## Docker
 
-Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
+Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja) ルートの Compose ファイルは更新時に検出し、Dependabot の対象に含めます。
 
 ### 基本設定と依存更新
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `use_docker` | `false` | `true` で `.dockerignore` を生成し、Docker 品質チェックや公開を選べます。 |
-| `use_dependabot_docker_compose` | `false` | `true` で Docker Compose の参照イメージを Dependabot で監視します。`use_docker` の設定にかかわらず指定できます。 |
 | `docker_build_context_rules` | `[]` | `use_docker=true` で表示。既定の `.dockerignore` に追加する単行パターンのリスト。リポジトリのルートから相対で、先頭 `!` は許可、通常のパターンは除外です。絶対パスや `.`・`..`・`.git` のパス要素は不可で、既定の秘密情報除外は上書きできません。 |
 
 ルートのコンテキストに `build.rs` を含める例です。
@@ -206,31 +196,25 @@ docker_build_context_rules: ["!build.rs"]
 
 `use_docker=true` で専用パイプラインを使わない場合、PR のビルドと Dockerfile の Dependabot 更新を自動で有効にします。PR と標準公開はルートの `Dockerfile` とコンテキスト `.` を使います。
 
-以下は標準 PR 品質チェックの設定です。
+Dockerfile の `test` ステージ、`.github/scripts/docker-quality-hook.sh` は自動検出します。標準スモークは PR と公開で `--network none` を使います。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `docker_smoke_command` | `""` | ビルド後のコンテナで実行するコマンド。空なら実行を省略します。標準 Docker Release でも設定値を使います。 |
 | `docker_quality_platforms` | `[]` | `linux/amd64`、`linux/arm64` を複数選択できます。空なら Ubuntu の単一ジョブです。 |
 | `docker_quality_arm_mode` | `native` | `docker_quality_platforms` に `linux/arm64` があるときに表示。`native` は ARM64 ランナー、`qemu` は AMD64 ランナー上の QEMU を使います。 |
-| `docker_quality_test_target` | `""` | runtime イメージより先にビルドするテスト用ステージ。空なら省略します。名前は英字で始まり、以降に英数字・`_`・`.`・`-` を使えます。 |
-| `docker_smoke_offline` | `false` | `true` で PR と公開のコンテナ内スモーク（追加の argv を含む）に `--network none` を指定します。 |
-| `use_docker_quality_hook` | `false` | `true` で製品側の `.github/scripts/docker-quality-hook.sh` を `before`、`after`、`cleanup` で呼び出します。 |
 
 ### 標準 Docker Release
 
+`release_type=docker` では main への push と main からの手動実行に対応します。公開前は `tests/docker_release_checks.sh`、イメージの検証は `tests/docker_smoke.sh` を自動検出します。
+
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_gh_actions_docker_release` | `false` | Docker とバージョン管理が有効なときに表示。`true` で Docker Hub または Amazon ECR にイメージを公開し、GitHub Release を作成します。Rust CLI と Tauri の併用構成では使えません。 |
 | `docker_release_platforms` | `[]` | Docker・バージョン管理・標準 Docker Release が有効なときに表示。`linux/amd64`、`linux/arm64` から選びます。空ならランナーのネイティブアーキテクチャです。 |
-| `docker_release_push_only` | `false` | 標準 Docker Release が有効なときに表示。`true` で main への push に限定し、手動起動を外します。 |
-| `docker_release_unittest` | `false` | 標準 Docker Release が有効なときに表示。`true` で公開前に `tests/` の Python 標準 `unittest` を実行します。アプリ向け Python 設定は不要です。 |
-| `docker_release_additional_smokes` | `[]` | 標準 Docker Release が有効なときに表示。標準スモークに続けて検証用イメージで実行するコマンドの argv リスト。各コマンドに空でない単行文字列の引数を 1 件以上指定します。例は `[[my-app, --help]]` です。 |
-| `docker_release_smoke_script` | `""` | 標準 Docker Release が有効なときに表示。検証用イメージ `release-check` を受け取るリポジトリ相対の `.sh` パス。空なら省略します。絶対パス、`.`・`..`・`.git` のパス要素は指定できません。 |
 
 ### 公開先と共通の採番設定
 
-イメージ名は `project_name` と共通です。ECR のホストはアカウント ID とリージョンから決めます。`upstream-revision` はルートの `revision` を使い、未作成なら `r0` として扱います。
+イメージ名は `project_name` と共通です。ECR のホストはアカウント ID とリージョンから決めます。`upstream-revision` はルートの `revision` を使い、未作成なら `r0` として扱います。採番実績と明示的な後続 revision がない場合、初回は `r0` から未使用のタグを探します。Docker Hub の認証には GitHub Actions のシークレット `DOCKERHUB_TOKEN` を使用します。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
@@ -238,18 +222,15 @@ docker_build_context_rules: ["!build.rs"]
 | `aws_account_id` | `000000000000` | `use_aws_ecr=true` で表示。公開先の AWS アカウント ID を12桁の文字列で指定します。 |
 | `aws_region` | `us-east-1` | `use_aws_ecr=true` で表示。公開先の AWS リージョン。 |
 | `docker_registry` | `docker` | Docker Hub の名前空間とログインユーザー名。Docker を使用し、ECR を使わないときに表示します。 |
-| `use_dockerhub_legacy_token` | `false` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効で、ECR が無効なときに表示。`true` で `DOCKERHUB_TOKEN` が未設定の場合に旧 `DOCKER_TOKEN` を使います。移行期間向けです。 |
 | `docker_release_tag_prefix` | `""` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。GitHub の公開タグの接頭辞を空文字列または `v` から選びます。Docker イメージのタグには付きません。 |
-| `docker_release_classification_job` | `release-classification` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。分類ワークフローの既存チェック名に合わせて `release-classification` または `check` を選びます。 |
 | `docker_project_version_scheme` | `semver` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。`semver` はプロジェクトの SemVer を採番し、`upstream-revision` は上流版を保って revision を管理します。`upstream-revision` は Chrome 拡張や Tauri と併用できません。 |
 | `docker_project_upstream_version_format` | `semver` | 両 Docker 公開方式の `upstream-revision` で表示。`semver` は通常の上流 SemVer、`semver-python` は `3.9.6-python3.14` のような Python バリアント付き上流タグを扱います。 |
-| `docker_project_initial_revision_zero` | `false` | 両 Docker 公開方式の `upstream-revision` で表示。`true` で自動採番済みの履歴や明示的な後続 revision がなければ、初回の候補を `r0`（無サフィックス）にします。タグが使用済みなら次の未使用 revision を選びます。 |
 
 Python バリアント付きの上流タグを保つ標準 Docker Release の例です。公開先と上流版の設定は [リリースガイド](releases.md#採番から公開まで) を参照してください。
 
 ```yaml
 use_docker: true
-use_gh_actions_docker_release: true
+release_type: docker
 docker_project_version_scheme: upstream-revision
 docker_project_upstream_version_format: semver-python
 ```
@@ -258,15 +239,14 @@ docker_project_upstream_version_format: semver-python
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_gh_actions_docker_project_pipeline` | `false` | Docker とバージョン管理が有効なときに表示。`true` で製品側の宣言やフックを使って検証し、単一イメージを Docker Hub に公開し、GitHub Release を作成します。他の公開ワークフロー、標準 Docker 品質チェック、ECR とは排他で、Rust CLI と Tauri の併用構成でも使えません。 |
 | `docker_project_build` | `{}` | プロジェクト Docker パイプラインの `upstream-revision` で表示。`extended` イメージの Dockerfile・ビルド引数・スモークなどをマッピングで宣言します。空でない設定には、Python・Rust CLI・Chrome 拡張・Tauri を有効にせず、`version` ファイルを使う構成が必要です。 |
 | `docker_project_release_paths` | `[]` | プロジェクト Docker パイプラインが有効なときに表示。公開計画に含める追加ファイルのリポジトリ相対パスのリスト。glob、`.`・`..`・`.git` のパス要素は使えません。 |
 
-単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../../template/docs/%7B%25%20if%20use_gh_actions_docker_project_pipeline%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
+単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../../template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27docker-project%27%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
 
 ```yaml
 use_docker: true
-use_gh_actions_docker_project_pipeline: true
+release_type: docker-project
 docker_project_version_scheme: upstream-revision
 docker_project_release_paths: [Dockerfile]
 docker_project_build:

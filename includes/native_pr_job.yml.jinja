@@ -42,7 +42,6 @@
 
 {% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_release_targets -%}
 {% set tauri_matrix = true -%}
-{% set tauri_smoke_linux = true -%}
 {% include 'includes/tauri_linux_dependencies.yml.jinja' %}
 {% endif %}{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
@@ -80,7 +79,6 @@
 {% endif %}{% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}{% if use_tauri %}
 {% set distribution_targets = tauri_release_targets -%}
-{% set distribution_smoke = true -%}
 {% include 'includes/tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution
         uses: {{ action('actions/upload-artifact') }}
         with:

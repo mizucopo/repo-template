@@ -1,14 +1,17 @@
 """Offline Copier fixtures for shared Docker quality and publication."""
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
-DOCKER = {"use_python": False, "use_docker": True}
+DOCKER = {"use_python": False, "use_docker": True, "release_type": "none"}
 
 
 class DockerCommonizationTest(unittest.TestCase):
@@ -54,8 +57,11 @@ class DockerCommonizationTest(unittest.TestCase):
         self.assertIn("persist-credentials: false", text)
         self.assertNotIn("matrix:", text)
         self.assertNotIn("secrets.", text)
-        self.assertNotIn("--network none", text)
-        self.assertNotIn("docker-quality-hook.sh", text)
+        self.assertIn("--network none --entrypoint sh", text)
+        self.assertEqual(text.count("hashFiles('.github/scripts/docker-quality-hook.sh') != ''"), 3)
+        self.assertLess(text.index("actions/checkout@"), text.index("hashFiles("))
+        self.assertIn("if: steps.stages.outputs.test == 'true'", text)
+        self.assertIn("          target: test", text)
         self.lint(workflow)
 
     def test_multi_arch_test_target_and_hooks(self):
@@ -64,9 +70,6 @@ class DockerCommonizationTest(unittest.TestCase):
                 project = self.render(
                     docker_quality_platforms=["linux/amd64", "linux/arm64"],
                     docker_quality_arm_mode=arm,
-                    docker_quality_test_target="tests",
-                    docker_smoke_offline=True,
-                    use_docker_quality_hook=True,
                     docker_smoke_command="python --version",
                 )
                 workflow = self.workflows(project, "docker-quality-checks")
@@ -78,7 +81,11 @@ class DockerCommonizationTest(unittest.TestCase):
                 self.assertEqual(text.count("          push: false"), 2)
                 self.assertEqual(text.count('          context: "."'), 2)
                 self.assertTrue((project / ".dockerignore").is_file())
-                self.assertIn('DOCKER_TEST_TARGET: "tests"', text)
+                self.assertIn('DOCKER_TEST_IMAGE: repo-template-test:', text)
+                self.assertIn('--call=targets,format=json --quiet --platform "$DOCKER_QUALITY_PLATFORM"', text)
+                self.assertIn("if: steps.stages.outputs.test == 'true'", text)
+                self.assertIn("          target: test", text)
+                self.assertNotIn("DOCKER_TEST_TARGET", text)
                 self.assertIn("--network none --entrypoint sh", text)
                 self.assertNotIn("--network none", text.split("Run Docker smoke test")[0])
                 self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh before", text)
@@ -92,40 +99,54 @@ class DockerCommonizationTest(unittest.TestCase):
                 self.assertIn('run: test "$PLATFORM_RESULT" = success', text)
                 self.lint(workflow)
 
-    def test_docker_smoke_offline_is_shared_by_quality_and_release(self):
-        options = {
-            "use_gh_actions_docker_release": True,
-            "use_version_management": True,
-            "docker_smoke_command": "smbclient --version",
-        }
-        default = self.render(**options)
-        offline = self.render(**options, docker_smoke_offline=True)
-        no_smoke = self.render(
-            **(options | {"docker_smoke_command": ""}), docker_smoke_offline=True,
-        )
-        release = self.workflows(default, "docker-release")
-        offline_release = self.workflows(offline, "docker-release")
+    def test_buildx_detection_requires_a_named_test_stage_and_valid_output(self):
+        project = self.render()
+        quality = self.workflows(project, "docker-quality-checks")
+        job = yaml.safe_load(quality.read_text())["jobs"]["docker-quality-checks"]
+        detect = next(step for step in job["steps"] if step.get("id") == "stages")
+        self.assertEqual(detect["shell"], "bash")
+        output = project / "outputs"
+        for targets, status, expected in (
+            ('{"targets":[{"default":true}]}', 0, "test=false"),
+            ('{"targets":[{"name":"tests","description":"test"}]}', 0, "test=false"),
+            ('{"targets":[{"name":"test"},{"name":"runtime"}]}', 0, "test=true"),
+            ('{"targets":[{"name":"test"}]}', 1, None),
+            ('{}', 0, None),
+            ('', 0, None),
+        ):
+            with self.subTest(targets=targets, status=status):
+                output.write_text("")
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c",
+                     'docker() { echo "$TARGETS"; return "$STATUS"; }\n' + detect["run"]],
+                    cwd=project, capture_output=True, text=True,
+                    env={**os.environ, "TARGETS": targets, "STATUS": str(status),
+                         "DOCKERFILE_PATH": "Dockerfile", "DOCKER_BUILD_CONTEXT": ".",
+                         "GITHUB_OUTPUT": str(output)},
+                )
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text().strip(), expected)
+
+    def test_standard_smokes_always_use_an_offline_container(self):
+        project = self.render(release_type="docker", docker_smoke_command="smbclient --version")
+        no_smoke = self.render(release_type="docker")
+        release = self.workflows(project, "docker-release")
         baseline = release.read_text()
-        self.assertIn("docker_smoke_offline: false", (default / ".copier-answers.yml").read_text())
-        self.assertIn("docker_smoke_offline: true", (offline / ".copier-answers.yml").read_text())
-        command = "docker run --rm release-check smbclient --version"
+        command = "docker run --rm --network none release-check smbclient --version"
         self.assertEqual(baseline.count(command), 1)
-        self.assertNotIn("--network none", baseline)
-        self.assertEqual(
-            offline_release.read_text(),
-            baseline.replace(command, "docker run --rm --network none release-check smbclient --version"),
-        )
-        self.assertEqual(
-            self.workflows(default, "docker-quality-checks").read_text().replace(
-                "docker run --rm --entrypoint", "docker run --rm --network none --entrypoint",
-            ),
-            self.workflows(offline, "docker-quality-checks").read_text(),
+        self.assertIn(
+            "docker run --rm --network none --entrypoint sh",
+            self.workflows(project, "docker-quality-checks").read_text(),
         )
         self.assertEqual(
             self.workflows(no_smoke, "docker-release").read_text(),
             baseline.replace(f"          {command}\n", ""),
         )
-        for workflow in (release, offline_release, self.workflows(no_smoke, "docker-release")):
+        self.assertNotIn("docker_smoke_offline:", (project / ".copier-answers.yml").read_text())
+        for workflow in (release, self.workflows(no_smoke, "docker-release")):
             self.lint(workflow, queue=True)
 
     def release(self, project):
@@ -138,12 +159,13 @@ class DockerCommonizationTest(unittest.TestCase):
 
     def test_upstream_revision_defaults_to_all_merges_and_r0(self):
         project = self.render(
-            use_gh_actions_docker_project_pipeline=True,
+            release_type="docker-project",
             docker_project_version_scheme="upstream-revision",
             docker_project_release_paths=["Dockerfile", ".github/scripts/docker-image-project.sh"],
         )
         controller, policy = self.release(project)
         self.assertEqual(policy["version"]["revision_path"], "revision")
+        self.assertTrue(policy["version"]["initial_revision_zero"])
         self.assertNotIn("revision_policy", policy["version"])
         self.assertNotIn("    paths:", self.workflows(project, "docker-project-release").read_text())
         self.assertEqual(
@@ -157,11 +179,7 @@ class DockerCommonizationTest(unittest.TestCase):
         self.assertIn(".github/scripts/docker-image-project.sh", plan["release_paths"])
 
     def test_standard_docker_can_adopt_legacy_upstream_revisions(self):
-        common = {
-            "use_gh_actions_docker_release": True,
-            "use_version_management": True,
-        }
-        default = self.render(**common)
+        default = self.render(release_type="docker")
         _, default_policy = self.release(default)
         default_workflow = self.workflows(default, "docker-release").read_text()
         self.assertEqual(default_policy["version"]["scheme"], "semver")
@@ -170,9 +188,7 @@ class DockerCommonizationTest(unittest.TestCase):
         self.assertNotIn("-m unittest", default_workflow)
 
         project = self.render(
-            **common, docker_project_version_scheme="upstream-revision",
-            docker_project_initial_revision_zero=True,
-            docker_release_push_only=True, docker_release_unittest=True,
+            release_type="docker", docker_project_version_scheme="upstream-revision",
         )
         controller, policy = self.release(project)
         self.assertEqual(policy["version"]["scheme"], "upstream-revision")
@@ -182,10 +198,11 @@ class DockerCommonizationTest(unittest.TestCase):
         workflow_path = self.workflows(project, "docker-release")
         workflow = workflow_path.read_text()
         self.assertIn("    branches: [main]", workflow)
-        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
         self.assertNotIn("    paths:", workflow)
-        self.assertIn("run: python3 -B -m unittest discover -s tests -v", workflow)
-        self.assertLess(workflow.index("-m unittest"), workflow.index("push: true"))
+        self.assertNotIn("-m unittest", workflow)
+        self.assertIn("hashFiles('tests/docker_release_checks.sh')", workflow)
+        self.assertLess(workflow.index("bash -- tests/docker_release_checks.sh"), workflow.index("push: true"))
         self.assertEqual(policy["publication"]["release_paths"], ["version", "Dockerfile", "revision"])
         for revision, suffix in (("r0", ""), ("r3", "-r3")):
             plan = controller.publication(policy, "0.41.3", revision)
@@ -195,18 +212,17 @@ class DockerCommonizationTest(unittest.TestCase):
             self.assertFalse(plan["is_prerelease"])
         self.lint(workflow_path, queue=True)
 
-    def test_optional_tag_prefix_and_dockerhub_credential_migration(self):
+    def test_optional_tag_prefix_and_dockerhub_credential(self):
         project = self.render(
-            use_gh_actions_docker_release=True,
+            release_type="docker",
             docker_release_tag_prefix="v",
-            use_dockerhub_legacy_token=True,
         )
         controller, policy = self.release(project)
         plan = controller.publication(policy, "1.2.3")
         self.assertEqual(plan["release_tag"], "v1.2.3")
         self.assertEqual(plan["images"][0]["tag"], "1.2.3")
         workflow = self.workflows(project, "docker-release").read_text()
-        self.assertIn("${{ secrets.DOCKERHUB_TOKEN || secrets.DOCKER_TOKEN }}", workflow)
-        self.assertNotIn("${{ secrets.DOCKERHUB_TOKEN }}", workflow)
+        self.assertIn("${{ secrets.DOCKERHUB_TOKEN }}", workflow)
+        self.assertNotIn("secrets.DOCKER_TOKEN", workflow)
         self.assertFalse((project / "_dockerhub_auth.yml").exists())
         self.assertFalse((project / "_release_config_paths.yml").exists())

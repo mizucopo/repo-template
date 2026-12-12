@@ -21,15 +21,13 @@ RUST_DISTRIBUTION = (
     f"{WORKFLOWS}/release.yml",
     ".github/scripts/rust-native-pr.py",
 )
-RUST_CLI = ("use_rust=true", "use_gh_actions_release=true")
+RUST_CLI = ("use_rust=true", "release_type=standard")
 TARGETS = (
     "[x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, "
     "aarch64-pc-windows-msvc, aarch64-apple-darwin]"
 )
 TAURI_DISTRIBUTION = (
-    "use_tauri=true", "use_gh_actions_tauri_build=true",
-    "tauri_distribution_smoke=true",
-    "tauri_release_native_hook=true",
+    "use_tauri=true", "release_type=tauri",
     f"tauri_release_targets={TARGETS}",
 )
 
@@ -204,7 +202,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
     def test_canonical_copier_update_remains_accepted(self):
         python = self.project("python", "use_python=true")
         chrome = self.project(
-            "chrome", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
+            "chrome", "use_chrome_extension=true", "release_type=chrome-extension",
         )
         cli = self.project("rust-cli", *RUST_CLI)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
@@ -241,7 +239,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
 
     def test_switching_to_tauri_cannot_remove_managed_files(self):
         chrome = self.project(
-            "chrome", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
+            "chrome", "use_chrome_extension=true", "release_type=chrome-extension",
         )
         cli = self.project("rust-cli", *RUST_CLI)
         original_revision = git(self.canonical, "rev-parse", "HEAD")
@@ -252,10 +250,10 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
 
         for (base, head), retired, answers, key in (
             (chrome, CHROME_DISTRIBUTION, (
-                "use_chrome_extension=false", "use_gh_actions_chrome_extension_release=false",
+                "use_chrome_extension=false", "release_type=none",
             ), "package.json:devDependencies.@types/chrome"),
             (cli, RUST_DISTRIBUTION, (
-                "use_rust=false", "use_gh_actions_release=false",
+                "use_rust=false", "release_type=none",
             ), "Cargo.toml:package.edition"),
         ):
             original = git(head, "rev-parse", "HEAD")

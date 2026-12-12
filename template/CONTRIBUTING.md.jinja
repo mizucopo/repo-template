@@ -1,7 +1,7 @@
 # コントリビューション
 
 人間と AI エージェントは、この文書に従って PR を作成・確認してください。非 main branch で変更し、プロジェクトの品質コマンドでテスト・lint を実行し、PR 本文に変更内容と検証結果を記載します。
-{% if use_gh_actions_release or use_gh_actions_docker_release or use_gh_actions_chrome_extension_release or use_gh_actions_tauri_build or use_gh_actions_docker_project_pipeline %}
+{% if release_type != 'none' %}
 ## リリース分類
 
 SemVer・Chrome・upstream-revision は同じ分類ラベルで公開の可否を判断します。採番には `.github/release.json` の `version.scheme` を使います。

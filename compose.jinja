@@ -1,0 +1,9 @@
+{# Match root files only. Empty policy renders replay the observed layout. #}
+{% set root = _copier_conf.dst_path | string | replace('[', '[[]') | replace('*', '[*]') | replace('?', '[?]') -%}
+{% set files = ['compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'] -%}
+{% set found = namespace(value=false) -%}
+{% for name in files if (root ~ '/' ~ name) | fileglob -%}
+{% set found.value = true -%}
+{% endfor -%}
+{% set has_compose = found.value or ('repo_template_compose_detected' in _copier_conf.data
+    and repo_template_compose_detected is sameas true) -%}

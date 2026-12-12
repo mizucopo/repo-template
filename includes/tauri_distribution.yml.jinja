@@ -31,7 +31,7 @@
           $zipPath = Join-Path $artifactDir "$($env:ZIP_PREFIX)-$($env:ARTIFACT_PLATFORM).zip"
 {% if tauri_distribution_licenses %}          $distributionFiles = @(
             $applications[0].FullName,
-{% for path in tauri_distribution_licenses %}            {{ path | tojson }}{{ ',' if not loop.last }}
+{% for path in tauri_distribution_licenses %}            {{ path | tojson }}{{ ',' if not loop.last else '' }}
 {% endfor %}          )
           foreach ($path in $distributionFiles) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Windows distribution file: $path" }
@@ -120,10 +120,10 @@
           unzip -tq "$zip_path"
           echo "path=$zip_path" >> "$GITHUB_OUTPUT"
 
-{% endif %}{% if distribution_smoke %}      - name: {{ 'Extract Windows distribution ZIP' if tauri_distribution_smoke_script else 'Smoke test Windows distribution ZIP' }}
+{% endif %}      - name: Smoke test Windows distribution ZIP
         if: runner.os == 'Windows'
-{% if tauri_distribution_smoke_script %}        id: windows-extracted
-{% endif %}        shell: pwsh
+        id: windows-extracted
+        shell: pwsh
         timeout-minutes: 5
         env:
           ZIP_PATH: {{ '${{ steps.windows-zip.outputs.path }}' }}
@@ -132,24 +132,27 @@
           Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath $destination
           $applications = @(Get-ChildItem -LiteralPath $destination -Filter "*.exe" -File)
           if ($applications.Count -ne 1) { throw "Expected exactly one extracted Windows application." }
-{% if tauri_distribution_smoke_script %}          "path=$($applications[0].FullName)" >> $env:GITHUB_OUTPUT
+          $process = Start-Process -FilePath $applications[0].FullName -WorkingDirectory $destination -PassThru
+          try {
+            if ($process.WaitForExit(5000)) { throw "Extracted Windows application exited during startup (exit $($process.ExitCode))." }
+          } finally {
+            if (-not $process.HasExited) {
+              Stop-Process -InputObject $process -Force
+              $process.WaitForExit()
+            }
+          }
+          "path=$($applications[0].FullName)" >> $env:GITHUB_OUTPUT
 
-      - name: Smoke test Windows distribution ZIP
-        if: runner.os == 'Windows'
+      - name: Run Windows GUI smoke script
+        if: runner.os == 'Windows' && hashFiles('tests/gui-smoke.sh') != ''
         shell: bash
         timeout-minutes: 5
         env:
           ZIP_PATH: {{ '${{ steps.windows-zip.outputs.path }}' }}
           EXECUTABLE: {{ '${{ steps.windows-extracted.outputs.path }}' }}
-        run: bash {{ tauri_distribution_smoke_script | tojson }} "$RUST_TARGET" "$EXECUTABLE" "$ZIP_PATH"
-{% else %}          $process = Start-Process -FilePath $applications[0].FullName -WorkingDirectory $destination -PassThru
-          try {
-            if ($process.WaitForExit(5000)) { throw "Extracted Windows application exited during startup (exit $($process.ExitCode))." }
-          } finally {
-            if (-not $process.HasExited) { Stop-Process -InputObject $process -Force }
-          }
+        run: bash tests/gui-smoke.sh "$RUST_TARGET" "$EXECUTABLE" "$ZIP_PATH"
 
-{% endif %}      - name: Smoke test macOS distribution ZIP
+      - name: Smoke test macOS distribution ZIP
         if: runner.os == 'macOS'
         shell: bash
         timeout-minutes: 5
@@ -166,17 +169,21 @@
             exit 1
           fi
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${applications[0]}/Contents/Info.plist")"
-{% if tauri_distribution_smoke_script %}          bash {{ tauri_distribution_smoke_script | tojson }} "$RUST_TARGET" "${applications[0]}/Contents/MacOS/$executable" "$ZIP_PATH"
-{% else %}          "${applications[0]}/Contents/MacOS/$executable" &
-          app_pid=$!
-          trap 'kill -KILL "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
-          sleep 5
-          if ! kill -0 "$app_pid" 2>/dev/null; then
-            echo "::error::Extracted macOS application exited during startup."
-            exit 1
+          application="${applications[0]}/Contents/MacOS/$executable"
+          (
+            "$application" &
+            app_pid=$!
+            trap 'kill -KILL "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+            sleep 5
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              echo "::error::Extracted macOS application exited during startup."
+              exit 1
+            fi
+          )
+          if [[ -f tests/gui-smoke.sh ]]; then
+            bash tests/gui-smoke.sh "$RUST_TARGET" "$application" "$ZIP_PATH"
           fi
 
-{% endif -%}
 {% if 'x86_64-unknown-linux-gnu' in distribution_targets %}      - name: Smoke test Linux distribution ZIP
         if: runner.os == 'Linux'
         shell: bash
@@ -198,9 +205,8 @@
             echo "::error::Expected exactly one extracted Linux application."
             exit 1
           fi
-{% if tauri_distribution_smoke_script %}          dbus-run-session -- xvfb-run -a bash {{ tauri_distribution_smoke_script | tojson }} "$RUST_TARGET" "${applications[0]}" "$ZIP_PATH"
-{% else %}          cd "$destination"
           dbus-run-session -- xvfb-run -a bash -e -s -- "${applications[0]}" <<'BASH'
+          cd "$(dirname "$1")"
           "$1" &
           app_pid=$!
           trap 'kill -KILL "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
@@ -210,5 +216,7 @@
             exit 1
           fi
           BASH
+          if [[ -f tests/gui-smoke.sh ]]; then
+            dbus-run-session -- xvfb-run -a bash tests/gui-smoke.sh "$RUST_TARGET" "${applications[0]}" "$ZIP_PATH"
+          fi
 {% endif -%}
-{% endif %}{% endif -%}

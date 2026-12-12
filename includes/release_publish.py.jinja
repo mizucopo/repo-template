@@ -148,7 +148,7 @@ def release_notes(git, gh, plan, releases, supplement=""):
     )
 
 
-{% if use_gh_actions_docker_project_pipeline and docker_project_build %}def remove_legacy_docker_summary(git, plan, supplement):
+{% if release_type == 'docker-project' and docker_project_build %}def remove_legacy_docker_summary(git, plan, supplement):
     if "## " not in supplement:
         return supplement
     # Match the entire summary emitted by the legacy declarative builder,
@@ -220,7 +220,7 @@ def release_notes(git, gh, plan, releases, supplement=""):
             supplement = body[link.end() :]
         else:
             return release_notes(git, gh, plan, gh.pages("/releases"), body)
-{% if use_gh_actions_docker_project_pipeline and docker_project_build %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
+{% if release_type == 'docker-project' and docker_project_build %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
 {% endif %}    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 

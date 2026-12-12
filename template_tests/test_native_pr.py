@@ -1,11 +1,13 @@
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 import yaml
 
@@ -68,7 +70,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             with self.subTest(release=release):
                 args = ["use_rust=true"]
                 if release:
-                    args.append("use_gh_actions_release=true")
+                    args.append("release_type=standard")
                 project = self.copy(*args)
                 path = self.workflow(project, "rust")
                 workflow = yaml.safe_load(path.read_text())
@@ -119,7 +121,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
 
     def test_tauri_hooks_are_optional_on_pr_and_independent_of_publication(self):
         root = self.copy(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
+            "use_tauri=true", "release_type=tauri",
             "use_native_pr_hook=false", 'tauri_native_pr_targets=["aarch64-apple-darwin"]',
             'tauri_release_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
         )
@@ -138,16 +140,24 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             self.assertEqual([s["run"].split()[-1] for s in hooks], phases)
             for step in hooks:
                 self.assertEqual(step["if"], "hashFiles('scripts/native-pr-hook.sh') != ''")
-        self.assertNotIn("native-pr-hook.sh", (root / ".github/workflows/tauri-build.yml").read_text())
+        self.assertNotIn("native-release-hook.sh", path.read_text())
+        release = root / ".github/workflows/tauri-build.yml"
+        self.assertNotIn("native-pr-hook.sh", release.read_text())
+        release_jobs = yaml.safe_load(release.read_text())["jobs"]
+        self.assertEqual(release_jobs["quality"]["env"]["NATIVE_PR_TARGET"], "x86_64-unknown-linux-gnu")
+        for job, phases in (("quality", ["before"]), ("build", ["before", "after"])):
+            hooks = [s for s in release_jobs[job]["steps"] if "native-release-hook.sh" in s.get("run", "")]
+            self.assertEqual([s["run"] for s in hooks], [f"bash scripts/native-release-hook.sh {p}" for p in phases])
+            for step in hooks:
+                self.assertEqual(step["if"], "hashFiles('scripts/native-release-hook.sh') != ''")
+                self.assertNotIn("continue-on-error", step)
         self.lint(path)
 
     def test_tauri_pr_and_release_share_linux_packaging_and_project_checks(self):
         targets = json.dumps(list(TARGETS))
         root = self.copy(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "tauri_release_native_hook=true",
+            "use_tauri=true", "release_type=tauri",
             "tauri_release_targets=" + targets,
-            "tauri_distribution_smoke_script=scripts/check-webview.sh",
         )
         package = json.loads((root / "package.json").read_text())
         cargo = tomllib.loads((root / "src-tauri/Cargo.toml").read_text())
@@ -168,14 +178,15 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         shared_steps = (
             "Run project preflight", "Run project native verification",
             "Create Linux distribution ZIP", "Smoke test Linux distribution ZIP",
+            "Run Windows GUI smoke script",
             "Smoke test Windows distribution ZIP", "Smoke test macOS distribution ZIP",
         )
         for name in shared_steps:
             before = next(step for step in pr_job["steps"] if step["name"] == name)
             after = next(step for step in release_job["steps"] if step["name"] == name)
             if name.startswith("Run project"):
-                self.assertEqual(before.pop("if"), "hashFiles('scripts/native-pr-hook.sh') != ''")
-                self.assertNotIn("if", after)
+                before = {**before, "if": before["if"].replace("native-pr-hook", "native-release-hook"),
+                          "run": before["run"].replace("native-pr-hook", "native-release-hook")}
             self.assertEqual(before, after)
         for job in (pr_job, release_job):
             names = [step["name"] for step in job["steps"]]
@@ -183,8 +194,52 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             self.assertLess(names.index(shared_steps[0]), names.index(shared_steps[1]))
             self.assertLess(names.index(shared_steps[1]), names.index("Build Linux application"))
             self.assertLess(names.index(shared_steps[2]), names.index(shared_steps[3]))
+            steps = {step["name"]: step for step in job["steps"]}
+            self.assertIn("xvfb xauth", steps["Install Tauri Linux dependencies"]["run"])
+            for os_name in ("Linux", "macOS"):
+                run = steps[f"Smoke test {os_name} distribution ZIP"]["run"]
+                self.assertIn("[[ -f tests/gui-smoke.sh ]]", run)
+                self.assertIn('bash tests/gui-smoke.sh "$RUST_TARGET"', run)
+                self.assertIn("sleep 5", run)
+                self.assertLess(run.index("kill -0"), run.index("bash tests/gui-smoke.sh"))
+            gui = steps["Run Windows GUI smoke script"]
+            default = steps["Smoke test Windows distribution ZIP"]
+            self.assertEqual(gui["if"], "runner.os == 'Windows' && hashFiles('tests/gui-smoke.sh') != ''")
+            self.assertEqual(default["if"], "runner.os == 'Windows'")
+            self.assertLess(names.index(default["name"]), names.index(gui["name"]))
+            self.assertIn("$process.WaitForExit()", default["run"])
+            self.assertEqual(gui["run"], 'bash tests/gui-smoke.sh "$RUST_TARGET" "$EXECUTABLE" "$ZIP_PATH"')
+            self.assertIn("WaitForExit(5000)", default["run"])
         self.lint(pr)
         self.lint(release)
+
+    @unittest.skipUnless(shutil.which("unzip") and os.name == "posix", "Requires Unix unzip")
+    def test_project_gui_check_runs_after_standard_startup_and_propagates_failure(self):
+        target = "x86_64-unknown-linux-gnu"
+        root = self.copy("use_tauri=true", "release_type=tauri", f"tauri_release_targets=[{target}]")
+        workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text())
+        steps = workflow["jobs"]["build"]["steps"]
+        smoke = next(s["run"] for s in steps if s["name"] == "Smoke test Linux distribution ZIP")
+        # The fixture needs no display. Keep the generated extraction and process management.
+        command = 'dbus-run-session() { shift 3; "$@"; }\n' + smoke
+        app = root / "fixture app"
+        app.write_text('#!/bin/sh\necho "$$" > "$RUNNER_TEMP/pid"\nexec sleep 60\n')
+        app.chmod(0o755)
+        archive = root / "fixture app.zip"
+        with ZipFile(archive, "w") as zipped:
+            zipped.write(app, app.name)
+        script = root / "tests/gui-smoke.sh"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(
+            'set -eu\ntest "$1" = "$RUST_TARGET"\ntest -x "$2"\ntest "$3" = "$ZIP_PATH"\n'
+            'if kill -0 "$(cat "$RUNNER_TEMP/pid")" 2>/dev/null; then exit 24; fi\nexit 23\n'
+        )
+        result = subprocess.run(
+            ["bash", "-ec", command], cwd=root, capture_output=True, text=True, timeout=20,
+            env=dict(os.environ, RUST_TARGET=target, RUNNER_TEMP=str(root), ZIP_PATH=str(archive)),
+        )
+        self.assertEqual(result.returncode, 23, result.stdout + result.stderr)
+        self.assertTrue((root / "pid").is_file(), "Standard startup must run even with a GUI script")
 
     def test_rust_with_python_leaves_python_tests_to_the_project_environment(self):
         root = self.copy("use_rust=true", "use_python=true")
@@ -200,10 +255,9 @@ class NativePullRequestTemplateTest(unittest.TestCase):
     def test_root_rust_and_tauri_share_one_native_distribution_matrix(self):
         root = self.copy(
             "use_rust=true", "use_tauri=true",
-            "use_gh_actions_tauri_build=true",
+            "release_type=tauri",
             'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
             "rust_quality_ffmpeg=true",
-            "tauri_release_native_hook=true",
         )
         rust = self.workflow(root, "rust")
         tauri = self.workflow(root, "tauri")
@@ -252,7 +306,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
     def test_release_policy_hooks_reused_and_target_drift_rejected(self):
         root = self.copy(
             "use_rust=true",
-            "use_gh_actions_release=true",
+            "release_type=standard",
         )
         driver = self.load_driver(root)
         policy_path = root / ".github/release.json"
@@ -300,7 +354,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         template = self.helper.copy_template_repository()
         self.helper.commit_repository(template, "template")
         project = self.helper.create_versioned_project(
-            template, "use_rust=true", "use_gh_actions_release=true"
+            template, "use_rust=true", "release_type=standard"
         )
         original_job = yaml.safe_load(self.workflow(project, "rust").read_text())["jobs"]["rust-quality-checks"]
         script = project / "scripts/native-pr-hook.sh"

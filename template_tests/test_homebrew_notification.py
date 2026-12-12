@@ -19,8 +19,7 @@ class HomebrewNotificationTest(unittest.TestCase):
 
     def render(self, *extra: str):
         result, project = self.helper.copy_template(
-            "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "use_gh_actions_tauri_homebrew_notify=true",
+            "use_tauri=true", "release_type=tauri",
             "homebrew_tap_repository=example-org/homebrew-desktop", *extra,
         )
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -29,7 +28,8 @@ class HomebrewNotificationTest(unittest.TestCase):
 
     def test_notification_is_default_off(self) -> None:
         for answers in ((), ("use_tauri=true",),
-                        ("use_tauri=true", "use_gh_actions_tauri_build=true")):
+                        ("use_tauri=true", "release_type=tauri"),
+                        ("use_tauri=true", "release_type=tauri", "homebrew_tap_repository=")):
             with self.subTest(answers=answers):
                 result, project = self.helper.copy_template(*answers)
                 self.assertEqual(result.returncode, 0, result.stdout)
@@ -37,18 +37,28 @@ class HomebrewNotificationTest(unittest.TestCase):
                 if workflow.exists():
                     self.assertNotIn("notify-homebrew:", workflow.read_text())
                 self.assertFalse((project / "docs/homebrew-tap-notification.md").exists())
-                self.assertNotIn("homebrew_tap_repository:", (project / ".copier-answers.yml").read_text())
+                saved = yaml.safe_load((project / ".copier-answers.yml").read_text())
+                self.assertFalse(saved.get("homebrew_tap_repository"))
+                self.assertNotIn("use_gh_actions_tauri_homebrew_notify", saved)
 
     def test_notification_requires_tauri_distribution(self) -> None:
-        for answers in (("use_gh_actions_tauri_homebrew_notify=true",),
-                        ("use_tauri=true", "use_gh_actions_tauri_homebrew_notify=true")):
+        for answers in (("homebrew_tap_repository=owner/tap",),
+                        ("use_tauri=true", "homebrew_tap_repository=owner/tap")):
             with self.subTest(answers=answers):
                 result, project = self.helper.copy_template(*answers)
                 if result.returncode:
-                    self.assertIn("Homebrew通知には", result.stdout)
+                    self.assertIn("Homebrew", result.stdout)
                 else:
                     self.assertFalse((project / ".github/workflows/tauri-build.yml").exists())
                     self.assertFalse((project / "docs/homebrew-tap-notification.md").exists())
+
+    def test_notification_requires_a_macos_distribution(self) -> None:
+        result, _ = self.helper.copy_template(
+            "use_tauri=true", "release_type=tauri", "homebrew_tap_repository=owner/tap",
+            'tauri_release_targets=["x86_64-pc-windows-msvc"]',
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Homebrew", result.stdout)
 
     def test_generated_job_has_completion_stability_and_permission_guards(self) -> None:
         project, workflow = self.render()
@@ -96,15 +106,14 @@ class HomebrewNotificationTest(unittest.TestCase):
             self.assertIn(expected, doc)
 
     def test_destination_answers_reject_urls_paths_and_injection(self) -> None:
-        for answer in ("homebrew_tap_repository=", "homebrew_tap_repository=https://github.com/org/tap",
+        for answer in ("homebrew_tap_repository=https://github.com/org/tap",
                        "homebrew_tap_repository=org/tap/extra", "homebrew_tap_repository=org/tap\n",
                        "homebrew_tap_repository=org/tap;echo bad", "homebrew_tap_repository=org/../tap",
                        ):
             with self.subTest(answer=answer):
                 result, _ = self.helper.copy_template(
-                    "use_tauri=true", "use_gh_actions_tauri_build=true",
-                    "use_gh_actions_tauri_homebrew_notify=true",
-                    "homebrew_tap_repository=example-org/homebrew-desktop", answer,
+                    "use_tauri=true", "release_type=tauri",
+                    answer,
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("Homebrew", result.stdout)
@@ -251,19 +260,16 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
     def test_copier_update_enables_and_disables_without_losing_project_changes(self) -> None:
         template = self.helper.copy_template_repository()
         self.helper.commit_repository(template, "template with optional notification")
-        notification_answers = (
-            "use_gh_actions_tauri_homebrew_notify=true",
-            "homebrew_tap_repository=example-org/homebrew-desktop",
-        )
+        notification_answers = ("homebrew_tap_repository=example-org/homebrew-desktop",)
         for operation, answers, enabled in (
             ("enable", notification_answers, True),
             ("update saved settings", (), True),
-            ("disable", ("use_gh_actions_tauri_homebrew_notify=false",), False),
+            ("disable", ("homebrew_tap_repository=",), False),
         ):
             with self.subTest(operation=operation):
                 # Each case starts with its own clean project, even if another case fails.
                 project = self.helper.create_versioned_project(
-                    template, "use_tauri=true", "use_gh_actions_tauri_build=true",
+                    template, "use_tauri=true", "release_type=tauri",
                 )
                 path = project / ".github/workflows/tauri-build.yml"
                 customized = path.read_text()
@@ -304,7 +310,7 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                 self.assertEqual({**workflow, "jobs": existing_jobs}, customized_workflow)
                 self.assertEqual((project / "src/main.ts").read_text(), "// Existing project implementation\n")
                 saved_answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-                self.assertEqual(saved_answers["use_gh_actions_tauri_homebrew_notify"], enabled)
+                self.assertNotIn("use_gh_actions_tauri_homebrew_notify", saved_answers)
                 if enabled:
                     self.assertEqual(saved_answers["homebrew_tap_repository"], "example-org/homebrew-desktop")
                     self.assertNotIn("homebrew_tap_workflow", saved_answers)
@@ -312,7 +318,7 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                                      "update-casks.yml")
                 else:
                     self.assertEqual(path.read_text(), customized)
-                    self.assertNotIn("homebrew_tap_repository", saved_answers)
+                    self.assertFalse(saved_answers.get("homebrew_tap_repository"))
                     self.assertNotIn("homebrew_tap_workflow", saved_answers)
 
 

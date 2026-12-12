@@ -33,6 +33,51 @@ def create_canonical_template(path):
 
 
 class TemplatePolicyTests(unittest.TestCase):
+    def test_last_compose_file_retires_only_its_own_dependabot_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, head, canonical = (root / name for name in ("base", "head", "canonical"))
+            create_canonical_template(canonical)
+            base.mkdir()
+            (base / "compose.yaml").write_text("services: {}\n")
+            subprocess.run(
+                [sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks",
+                 "--defaults", "--vcs-ref", "HEAD", str(canonical), str(base)],
+                text=True, capture_output=True, check=True, timeout=120,
+            )
+            answers = base / ".copier-answers.yml"
+            content = answers.read_text().replace(str(canonical), "gh:mizucopo/repo-template")
+            answers.write_text(content)
+            git(base, "init", "--quiet")
+            record(base, "Monitor a Compose-only project")
+            git(root, "clone", "--quiet", str(base), str(head))
+            marker = "repo_template_compose_detected: true\n"
+            self.assertIn(marker, content)
+            (head / ".copier-answers.yml").write_text(content.replace(marker, ""))
+            (head / ".github/dependabot.yml").unlink()
+
+            def verify(allowed):
+                result = subprocess.run(
+                    [sys.executable, str(base / CHECKER), "--base", str(base),
+                     "--head", str(head), "--template", str(canonical)],
+                    text=True, capture_output=True, timeout=240,
+                )
+                self.assertEqual(allowed, result.returncode == 0, result.stdout + result.stderr)
+                if not allowed:
+                    self.assertIn("dependabot.yml", result.stdout + result.stderr)
+
+            record(head, "Remove only the monitoring")
+            verify(False)
+            (head / "compose.yaml").rename(head / "docker-compose.yml")
+            record(head, "Rename the file")
+            verify(False)
+            (head / "docker-compose.yml").unlink()
+            record(head, "Remove the last file and its monitoring")
+            verify(True)
+            (base / "compose.yaml").unlink()
+            record(base, "Remove the last file before updating Copier")
+            verify(True)
+
     def test_real_copier_render_and_candidate_diff(self):
         self.assertIsNotNone(shutil.which("actionlint"), "actionlint required")
         with tempfile.TemporaryDirectory() as directory:
