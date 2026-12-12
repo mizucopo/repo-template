@@ -31,7 +31,17 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 共通ポリシーの検査では、更新前の回答でも新しいテンプレートを生成します。次の構成に該当する場合は、まず現行版で `copier update --trust --defaults --vcs-ref=:current: -d OPTION=VALUE` を使い、関連ファイルの移動や修正と合わせて先にマージしてください。
 
 - ECR の `aws_account_id` が旧既定値の 10 桁なら、公開先の 12 桁の ID に直します。`aws_region` も従来のホスト名と照合します。
-- Rust の公開用スクリプト（`rust_release_verify_existing_script`）は `tests/` または `.github/scripts/` 配下の Python ファイルにそろえます。PR 用（`rust_native_pr_packaged_smoke`）と異なる場合は両方の検証を統合します。`use_native_pr_hook=true` と公開用スクリプトを併用している場合は、フックの処理を移してから `use_native_pr_hook=false` にします。
+- Rust CLI の配布検証は `tests/release_smoke.py` に統一します。旧回答に別のパスがあると更新が停止します。先にスクリプトを移動し、ファイル位置に依存するルートディレクトリの計算やドキュメントを修正します。PR 用と公開用が異なる場合は処理を統合します。導入済みの版に合わせて次のどちらかを実行し、検証が通ることを確認してマージしてください。
+
+  ```sh
+  # PR と公開を個別に設定する版
+  copier update --trust --defaults --vcs-ref=:current: -d rust_native_pr_packaged_smoke=tests/release_smoke.py -d rust_release_verify_existing_script=tests/release_smoke.py
+
+  # PR と公開の設定を統合した版
+  copier update --trust --defaults --vcs-ref=:current: -d rust_packaged_smoke_script=tests/release_smoke.py
+  ```
+
+- 証跡付き Rust CLI 配布（旧 `rust_verified_distribution`）は廃止しました。独自のライセンス検査や配布時の処理が必要なら更新前に移行先を確認してください。追加ファイルは `.github/release.json` の `publication.rust.stage_command`、アーカイブ検証は `tests/release_smoke.py` で扱えます。
 - Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。
 
 ### 更新差分を確認する
@@ -39,8 +49,8 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 - Python は `[tool.uv]` の `package = true` を使います。競合した場合は `package = true` と、`constraint-dependencies` などのプロジェクト固有の設定を両方残してください。`python-decouple-stubs` と `types-requests` は必要なプロジェクトだけ開発依存に追加し、`uv lock` で `uv.lock` を更新します。mypy で同じファイルを別名で検出する場合は、パッケージの `__init__.py` を確認してください。
 - Python は `tests/` 以下の `test_*.py` を収集し、`src` 全体のカバレッジを 80% 以上とします。`*_test.py` だけに一致するファイルは `test_*.py` に変更してください。`uv run --frozen task check` で検証します。標準 Python Release の採番先は [main の保護状態](releases.md#採番から公開まで) で決まります。
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
-- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。
-- Rust CLI は `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。
+- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。
+- ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Tauri の認証情報保管テストは、以前の回答にかかわらず macOS・Linux・Windows のすべてが対象です。`src-tauri/tests/credential_contract/adapter.rs` が新規生成された場合や、一部の OS にのみ対応している場合は、生成先の `docs/tauri-credentials.md` に従って実装してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 
@@ -75,10 +85,10 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 | --- | --- | --- |
 | ツールチェーン | rustup | `rustup show active-toolchain` |
 | 依存関係管理 | Cargo | `cargo generate-lockfile` |
-| リンター | Clippy | `cargo clippy --all-targets --all-features -- -D warnings` |
+| リンター | Clippy | `cargo clippy --locked --all-targets --all-features -- -D warnings` |
 | コード整形 | rustfmt | `cargo fmt --all --check` |
-| テスト | Cargo | `cargo test --all-targets --all-features` |
-| ビルド | Cargo | `cargo build --release` |
+| テスト | Cargo | `cargo test --locked --all-targets --all-features` |
+| ビルド | Cargo | `cargo build --release --locked` |
 
 公開用アーカイブの作成と対象 OS は [Rust・Tauri の配布対象](releases.md#rusttauri-の配布対象)を参照してください。
 

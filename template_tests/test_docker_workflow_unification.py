@@ -253,8 +253,6 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             docker_release_additional_smokes=[["example-image", "--help"],
                                             ["example-image", '$unsafe "value"']],
             docker_release_smoke_script="tests/docker-smoke.sh",
-            rust_quality_locked=True,
-            rust_packaged_smoke_script="tests/release_smoke.py",
             docker_build_context_rules=["!tests/", "tests/**", "!tests/*.rs",
                                        "!tests/fixtures/", "!tests/fixtures/**"],
         )
@@ -271,7 +269,8 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.assertIn("cargo test --locked", rust)
         native = release["jobs"]["rust-builds"]["steps"]
         verify = next(step for step in native if step.get("name") == "Verify packaged product behavior")
-        self.assertEqual(verify["env"]["RUST_RELEASE_VERIFY_SCRIPT"], "tests/release_smoke.py")
+        self.assertIn("hashFiles('tests/release_smoke.py')", verify["if"])
+        self.assertIn("python -I tests/release_smoke.py", verify["run"])
         self.assertIn('--output "$RUST_RELEASE_DIR" --verify-existing', verify["run"])
         self.assertNotIn("GH_TOKEN", verify["env"])
         self.assertLess(

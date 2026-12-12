@@ -12,7 +12,11 @@ Run the Rust quality checks from the repository root:
 {{ tools.cargo_quality('fmt') }}
 {{ tools.cargo_quality('clippy') }}
 {{ tools.cargo_quality('test') }}
-```
+{% if not use_tauri %}cargo build --release --locked
+{% endif %}{% if not use_python %}if compgen -G 'tests/test_*.py' > /dev/null; then
+  python3 -m unittest discover -s tests -p 'test_*.py' -v
+fi
+{% endif %}```
 {%- endif %}
 
 See [language configuration](../../docs/language-configuration.md) for the boundary between the shared baseline and project settings.

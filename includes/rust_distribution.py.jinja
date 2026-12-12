@@ -121,17 +121,25 @@ def build_rust_distribution(git, plan, release_sha, target, directory):
         platform.system() == system and machine == architecture,
         "Rust distribution requires a native runner for build and startup smoke",
     )
+    require(
+        (Path(git.root) / "Cargo.lock").is_file(),
+        "Commit Cargo.lock before building distributions",
+    )
     package = rust_package(git)
     metadata = json.loads(
-        run("cargo", "metadata", "--no-deps", "--format-version=1", cwd=git.root)
+        run(
+            "cargo",
+            "metadata",
+            "--locked",
+            "--no-deps",
+            "--format-version=1",
+            cwd=git.root,
+        )
     )
     entry = next(p for p in metadata["packages"] if p["name"] == package)
     targets = [t for t in entry["targets"] if "bin" in t["kind"]]
     binaries = []
     if targets:
-        # The old quality gate created an optional lock before the locked build.
-        if not (Path(git.root) / "Cargo.lock").exists():
-            run("cargo", "generate-lockfile", cwd=git.root)
         build = run(
             "cargo",
             "build",

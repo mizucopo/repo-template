@@ -63,12 +63,10 @@ class NativePullRequestTemplateTest(unittest.TestCase):
                 self.assertTrue((root / "docs/native-pr-checks.md").exists())
 
     def test_rust_target_matrix_and_release_are_consistent(self):
-        for targets, release in ((list(TARGETS)[:1], False), (list(TARGETS), True)):
-            with self.subTest(targets=targets):
-                args = [
-                    "use_rust=true",
-                    "rust_release_targets=" + json.dumps(targets),
-                ]
+        targets = list(TARGETS)
+        for release in (False, True):
+            with self.subTest(release=release):
+                args = ["use_rust=true"]
                 if release:
                     args.append("use_gh_actions_release=true")
                 project = self.copy(*args)
@@ -165,20 +163,33 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(pr)
         self.lint(release)
 
+    def test_rust_with_python_leaves_python_tests_to_the_project_environment(self):
+        root = self.copy("use_rust=true", "use_python=true")
+        rust = self.workflow(root, "rust")
+        python = self.workflow(root, "pr")
+        self.assertIn("cargo build --release --locked", rust.read_text())
+        self.assertNotIn("unittest discover", rust.read_text())
+        self.assertNotIn("unittest discover", (root / ".codex/languages/rust.md").read_text())
+        self.assertIn("uv sync --locked", python.read_text())
+        self.assertIn("uv run task check", python.read_text())
+        self.lint(rust)
+
     def test_root_rust_and_tauri_share_one_native_distribution_matrix(self):
         root = self.copy(
             "use_rust=true", "use_tauri=true",
             "use_gh_actions_tauri_build=true",
             'tauri_native_pr_targets=["x86_64-unknown-linux-gnu"]',
             'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
-            "rust_quality_ffmpeg=true", "rust_quality_unittest=true",
+            "rust_quality_ffmpeg=true",
             "use_native_pr_hook=true", "tauri_release_native_hook=true",
         )
         rust = self.workflow(root, "rust")
         tauri = self.workflow(root, "tauri")
         rust_jobs = yaml.safe_load(rust.read_text())["jobs"]
         self.assertEqual(set(rust_jobs), {"rust-quality-checks"})
-        for command in ("cargo test --all-targets --all-features", "ffmpeg",
+        self.assertTrue(rust.read_bytes().endswith(b"          fi\n"))
+        self.assertNotIn("cargo build --release", rust.read_text())
+        for command in ("cargo test --locked --all-targets --all-features", "ffmpeg",
                         "python3 -m unittest discover -s tests"):
             self.assertIn(command, rust.read_text())
         tauri_jobs = yaml.safe_load(tauri.read_text())["jobs"]
@@ -234,7 +245,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         })
         rust["targets"] = [list(TARGETS)[-1]]
         policy_path.write_text(json.dumps(policy))
-        with self.assertRaisesRegex(driver.PreparationError, "Copier answers"):
+        with self.assertRaisesRegex(driver.PreparationError, "four native PR targets"):
             driver.selected_spec(root, expected_target)
 
     def test_driver_does_not_keep_unverified_artifact_or_generate_lockfile(self):
@@ -280,7 +291,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.helper.commit_repository(project, "project-owned extensions")
         result = self.helper.update_versioned_project(project,
             "use_native_pr_hook=true",
-            "rust_release_targets=" + json.dumps(list(TARGETS)),
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         jobs = yaml.safe_load(self.workflow(project, "rust").read_text())["jobs"]

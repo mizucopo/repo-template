@@ -249,7 +249,7 @@ codeql_languages:
         template = self.copy_template_repository()
         config = template / "copier.yml"
         current = config.read_text()
-        old = re.sub(r"^(docker_smoke_offline|rust_packaged_smoke_script|use_native_pr_hook):\n(?: .+\n)+", "", current, flags=re.M)
+        old = re.sub(r"^(docker_smoke_offline|use_native_pr_hook):\n(?: .+\n)+", "", current, flags=re.M)
         answers_template = template / "template/{{ _copier_conf.answers_file }}.jinja"
         current_answers = answers_template.read_text()
         answers_template.write_text("{{ _copier_answers | to_nice_yaml -}}\n")
@@ -260,29 +260,30 @@ use_native_pr_hook: false
 docker_quality_smoke_offline: false
 docker_release_smoke_offline: true
 rust_native_pr_packaged_smoke: ""
-rust_release_verify_existing_script: tests/smoke.py
+rust_release_verify_existing_script: tests/release_smoke.py
 """)
         self.commit_repository(template, "Legacy split settings")
         project = self.create_versioned_project(
             template, "use_rust=true", "use_docker=true", "use_gh_actions_docker_release=true",
-            "docker_smoke_command=app --help",
+            "docker_smoke_command=app --help", "use_native_pr_hook=true",
         )
-        with_hook = self.create_versioned_project(
-            template, "use_rust=true", "use_gh_actions_release=true", "use_native_pr_hook=true",
+        old_path = self.create_versioned_project(
+            template, "use_rust=true", "use_gh_actions_release=true",
+            "rust_release_verify_existing_script=.github/scripts/release_smoke.py",
         )
         config.write_text(current)
         answers_template.write_text(current_answers)
         self.commit_repository(template, "Use shared settings")
-        # Copier discards invalid previous values. Never silently drop a product hook.
-        conflict = self.update_versioned_project(with_hook)
+        # Refuse an update that would silently skip a project-owned smoke test.
+        conflict = self.update_versioned_project(old_path)
         self.assertNotEqual(conflict.returncode, 0)
-        self.assertIn("use_native_pr_hook", conflict.stdout)
+        self.assertIn("tests/release_smoke.py", conflict.stdout)
         for first_update in (True, False):
             result = self.update_versioned_project(project)
             self.assertEqual(result.returncode, 0, result.stdout)
             answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
             self.assertTrue(answers["docker_smoke_offline"])
-            self.assertEqual(answers["rust_packaged_smoke_script"], "tests/smoke.py")
+            self.assertNotIn("rust_packaged_smoke_script", answers)
             self.assertNotIn("docker_release_smoke_offline", answers)
             self.assertNotIn("rust_release_verify_existing_script", answers)
             self.assertNotIn("use_dependabot_github_actions", answers)
@@ -293,8 +294,9 @@ rust_release_verify_existing_script: tests/smoke.py
             workflows = project / ".github/workflows"
             for name in ("docker-quality-checks.yml", "docker-release.yml"):
                 self.assertIn("docker run --rm --network none", (workflows / name).read_text())
-            self.assertIn("tests/smoke.py", (workflows / "docker-release.yml").read_text())
-            self.assertIn("tests/smoke.py", (project / ".github/scripts/rust-native-pr.py").read_text())
+            self.assertIn("scripts/native-pr-hook.sh before", (workflows / "rust-quality-checks.yml").read_text())
+            self.assertIn("tests/release_smoke.py", (workflows / "docker-release.yml").read_text())
+            self.assertIn("tests/release_smoke.py", (project / ".github/scripts/rust-native-pr.py").read_text())
             self.assertTrue((workflows / "repo-template-policy.yml").is_file())
             if first_update:
                 self.commit_repository(project, "Adopt shared settings")
@@ -1653,8 +1655,8 @@ rust_release_verify_existing_script: tests/smoke.py
                 ("use_python=false", "use_rust=true"),
                 (
                     "cargo fmt --all --check",
-                    "cargo clippy --all-targets --all-features -- -D warnings",
-                    "cargo test --all-targets --all-features",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                    "cargo test --locked --all-targets --all-features",
                 ),
             ),
             "tauri": (
@@ -1677,8 +1679,8 @@ rust_release_verify_existing_script: tests/smoke.py
                 (
                     "uv run --frozen task check",
                     "cargo fmt --all --check",
-                    "cargo clippy --all-targets --all-features -- -D warnings",
-                    "cargo test --all-targets --all-features",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                    "cargo test --locked --all-targets --all-features",
                     "npm run check",
                 ),
             ),
@@ -2837,8 +2839,8 @@ except m.PreparationError as exc:
         self.assertIn('channel = "1.88.0"', rust_toolchain)
         self.assertIn('println!("Hello, world!");', main_rs)
         self.assertIn("cargo fmt --all --check", rust_workflow)
-        self.assertIn("cargo clippy --all-targets --all-features", rust_workflow)
-        self.assertIn("cargo test --all-targets --all-features", rust_workflow)
+        self.assertIn("cargo clippy --locked --all-targets --all-features", rust_workflow)
+        self.assertIn("cargo test --locked --all-targets --all-features", rust_workflow)
         self.assertFalse((destination / "version").exists())
 
     def test_rust_version_source_is_used_when_no_higher_priority_runtime_exists(
@@ -3892,7 +3894,6 @@ except m.PreparationError as exc:
             "use_rust=true",
             "use_tauri=true",
             "rust_quality_ffmpeg=true",
-            "rust_quality_unittest=true",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
 
@@ -3905,7 +3906,7 @@ except m.PreparationError as exc:
         workflows = destination / ".github/workflows"
         rust_gate = (workflows / "rust-quality-checks.yml").read_text()
         self.assertIn("rust-quality-checks:", rust_gate)
-        self.assertIn("cargo test --all-targets --all-features", rust_gate)
+        self.assertIn("cargo test --locked --all-targets --all-features", rust_gate)
         self.assertIn("sudo apt-get install --yes --no-install-recommends ffmpeg", rust_gate)
         self.assertIn("python3 -m unittest discover -s tests", rust_gate)
         tauri_gate = (workflows / "tauri-quality-checks.yml").read_text()
@@ -3914,7 +3915,7 @@ except m.PreparationError as exc:
         scripts = json.loads((destination / "package.json").read_text())["scripts"]
         self.assertIn("--manifest-path src-tauri/Cargo.toml", scripts["cargo:test"])
         rust_guidance = (destination / ".codex/languages/rust.md").read_text()
-        self.assertIn("cargo test --all-targets --all-features", rust_guidance)
+        self.assertIn("cargo test --locked --all-targets --all-features", rust_guidance)
         self.assertIn("src-tauri/Cargo.toml", rust_guidance)
 
         dependabot = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
@@ -3934,7 +3935,6 @@ except m.PreparationError as exc:
             template,
             "use_rust=true",
             "rust_quality_ffmpeg=true",
-            "rust_quality_unittest=true",
         )
         rust_source = project / "src/main.rs"
         original_source = 'fn main() { println!("existing CLI"); }\n'
@@ -3948,9 +3948,11 @@ except m.PreparationError as exc:
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(rust_source.read_text(), original_source)
         original_workflow = rust_workflow.read_bytes()
-        self.assertEqual(yaml.safe_load(original_workflow)["jobs"], {
-            "rust-quality-checks": original_jobs["rust-quality-checks"],
-        })
+        updated_jobs = yaml.safe_load(original_workflow)["jobs"]
+        self.assertEqual(set(updated_jobs), {"rust-quality-checks"})
+        self.assertIn(b"cargo test --locked", original_workflow)
+        self.assertNotIn(b"cargo build --release", original_workflow)
+        self.assertNotIn("[profile.release]", (project / "Cargo.toml").read_text())
         tauri_jobs = yaml.safe_load((project / ".github/workflows/tauri-quality-checks.yml").read_text())["jobs"]
         self.assertIn("native-pr-checks", tauri_jobs)
         self.assertFalse((project / ".github/scripts/rust-native-pr.py").exists())

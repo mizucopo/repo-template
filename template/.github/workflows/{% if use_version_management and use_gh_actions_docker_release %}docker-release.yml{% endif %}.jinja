@@ -54,7 +54,7 @@ jobs:
 {% include 'includes/release_state_reader.sh.jinja' %}
 {% endfilter %}
 {% filter trim('\n') -%}
-{% with release_rust_locked_quality = rust_quality_locked %}{% include 'includes/release_validate.yml.jinja' %}{% endwith %}
+{% include 'includes/release_validate.yml.jinja' %}
 {% endfilter %}
 {% if docker_release_unittest %}
       - name: Validate project Python tests

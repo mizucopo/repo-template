@@ -26,7 +26,4 @@
 {% if use_gh_actions_docker_project_pipeline and docker_project_build -%}
 {% set release_paths = release_paths + ['.github/docker-project-build.json'] -%}
 {% endif -%}
-{% if use_rust and use_gh_actions_release and rust_verified_distribution | default({}) -%}
-{% set release_paths = release_paths + ['Cargo.lock', '.copier-answers.yml'] -%}
-{% endif -%}
 {% set release_paths = release_paths | unique | list -%}

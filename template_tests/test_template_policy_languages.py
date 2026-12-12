@@ -19,12 +19,9 @@ CHROME_DISTRIBUTION = (
 RUST_DISTRIBUTION = (
     f"{WORKFLOWS}/rust-quality-checks.yml",
     f"{WORKFLOWS}/release.yml",
-    ".github/scripts/rust-verified-distribution.py",
+    ".github/scripts/rust-native-pr.py",
 )
-VERIFIED_RUST = (
-    "use_rust=true", "use_gh_actions_release=true", "rust_quality_locked=true",
-    'rust_verified_distribution={"license_check":"scripts/check-license.sh"}',
-)
+RUST_CLI = ("use_rust=true", "use_gh_actions_release=true")
 TARGETS = (
     "[x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, "
     "aarch64-pc-windows-msvc, aarch64-apple-darwin]"
@@ -209,16 +206,16 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         chrome = self.project(
             "chrome", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
         )
-        cli = self.project("verified-cli", *VERIFIED_RUST)
+        cli = self.project("rust-cli", *RUST_CLI)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
         source = self.canonical / "template"
         pyproject = next(source.glob("*pyproject.toml*"))
         pyproject.write_text(pyproject.read_text().replace('"ruff>=0.16.2"', '"ruff>=0.17.0"'))
         tsconfig = next(source.glob("*tsconfig.json*"))
         tsconfig.write_text(tsconfig.read_text().replace('"target": "ES2022"', '"target": "ES2024"'))
-        verified_script = next(source.glob(".github/*/rust-verified-distribution.py*"))
+        native_script = next(source.glob(".github/*/rust-native-pr.py*"))
         marker = "# Canonical Rust distribution update"
-        verified_script.write_text(verified_script.read_text() + f"\n{marker}\n")
+        native_script.write_text(native_script.read_text() + f"\n{marker}\n")
         record(self.canonical, "Revise shared template files at the source")
         revision = git(self.canonical, "rev-parse", "HEAD")
 
@@ -246,7 +243,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         chrome = self.project(
             "chrome", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
         )
-        cli = self.project("verified-cli", *VERIFIED_RUST, f"rust_release_targets={TARGETS}")
+        cli = self.project("rust-cli", *RUST_CLI)
         original_revision = git(self.canonical, "rev-parse", "HEAD")
         workflow = next((self.canonical / "template" / WORKFLOWS).glob("*tauri-quality-checks*"))
         workflow.write_text(workflow.read_text() + "\n# Canonical revision update\n")
@@ -258,7 +255,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 "use_chrome_extension=false", "use_gh_actions_chrome_extension_release=false",
             ), "package.json:devDependencies.@types/chrome"),
             (cli, RUST_DISTRIBUTION, (
-                "use_rust=false", "use_gh_actions_release=false", "rust_verified_distribution={}",
+                "use_rust=false", "use_gh_actions_release=false",
             ), "Cargo.toml:package.edition"),
         ):
             original = git(head, "rev-parse", "HEAD")

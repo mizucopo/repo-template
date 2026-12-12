@@ -48,5 +48,5 @@ build context に含めても runtime image への包含は別です。Dockerfil
 - 追加の argv スモークにも PR と共通の `docker_smoke_offline` が適用されます。
 - `docker_release_additional_smokes` は同じイメージに追加で実行する argv 配列です。例えば `[[example, --help]]` は、文字列をシェル評価せずに実行します。
 - 標準 smoke だけで表現できない製品固有検証は、`docker_release_smoke_script` に repository 相対の Bash スクリプトを指定します。引数は検証済みのローカルイメージ名 `release-check` です。公開やログインは行わず、必要なネットワーク分離をそのテストで明示します。
-- Rust の Docker 公開では `rust_quality_locked` で Clippy とテストも lockfile に固定できます。共通の Rust 配布検証後に製品固有のアーカイブ smoke が必要な場合は、`rust_packaged_smoke_script` に Python スクリプトを指定します。共通ステップが `--target`、`--output`、`--verify-existing` を渡します。そのスクリプトでアーカイブの再構築は不要です。
+- Rust の Docker 公開では Clippy・テスト・リリースビルドに `--locked` を付けます。`tests/release_smoke.py` があれば、ネイティブ PR と公開で作成済みのアーカイブを検証します。
 {% endif -%}

@@ -1613,7 +1613,6 @@ def latest(git, gh, commit):
     )
     parser.add_argument("--root", default=".")
     parser.add_argument("--image-tag")
-    parser.add_argument("--verify-target-sha", action="store_true")
     parser.add_argument("--draft-response", type=Path)
     parser.add_argument("--path")
     read_mode = parser.add_mutually_exclusive_group()
@@ -1711,9 +1710,7 @@ def latest(git, gh, commit):
                     gh,
                     plan["publication"],
                     git=git,
-                    target_sha=os.environ["RELEASE_SHA"]
-                    if args.verify_target_sha or tag_oid
-                    else None,
+                    target_sha=os.environ["RELEASE_SHA"] if tag_oid else None,
                     tag_oid=tag_oid,
                 )
             }

@@ -1,11 +1,5 @@
 {% from 'includes/release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
-{% set verified = use_rust and (rust_verified_distribution | default({})) -%}
-{% if verified -%}
-{% from 'includes/rust_verified_jobs.yml.jinja' import release_job with context -%}
-{% from 'includes/rust_verified_steps.yml.jinja' import artifact_directory, artifact_download, packaging_python, license_check with context -%}
-{% from 'includes/rust_quality_steps.yml.jinja' import quality_steps with context -%}
-{% endif -%}
 name: Release
 
 on:
@@ -25,9 +19,7 @@ concurrency:
 
 jobs:
 {% include 'includes/release_prepare.yml.jinja' %}
-{% if verified %}{% if rust_verified_distribution.license_check is defined %}{{ license_check("steps.prepare.outputs.publish == 'true'") }}
-{% endif %}{{ release_job() }}
-{% elif use_rust %}{% include 'includes/release_rust_builds.yml.jinja' %}
+{% if use_rust %}{% include 'includes/release_rust_builds.yml.jinja' %}
 {% endif %}  release:
     needs: {% if use_rust %}[prepare, rust-builds]{% else %}prepare{% endif %}
     if: needs.prepare.outputs.publish == 'true'
@@ -37,8 +29,7 @@ jobs:
     env:
       RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
     steps:
-{% if verified %}{{ artifact_directory() }}
-{% endif %}      - name: Checkout numbering commit
+      - name: Checkout numbering commit
         uses: {{ action('actions/checkout') }}
         with:
           ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
@@ -57,18 +48,10 @@ jobs:
 {% filter trim | indent(width=10, first=True) -%}
 {% include 'includes/release_state_reader.sh.jinja' %}
 {% endfilter %}
-{% if verified %}
-{{ packaging_python() }}
-      - name: Install Rust toolchain
-        run: rustup show
-{{ quality_steps('Validate Rust release', 30, linux_ffmpeg=true, condition="steps.release-state.outputs.tag_exists != 'true'") }}
-{{ artifact_download() }}
-      - name: Verify complete asset set and provenance
-        run: python -I .github/scripts/rust-verified-distribution.py verify
-{% else %}{% filter trim('\n') -%}
+{% filter trim('\n') -%}
 {% include 'includes/release_validate.yml.jinja' %}
 {% endfilter %}
-{% if use_rust %}{% include 'includes/release_rust_artifacts.yml.jinja' %}{% endif %}{% endif %}      - name: Finalize verified Git tag
+{% if use_rust %}{% include 'includes/release_rust_artifacts.yml.jinja' %}{% endif %}      - name: Finalize verified Git tag
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
 {% if use_rust %}          RELEASE_VERIFIED_DIR: {{ '${{ runner.temp }}/rust-release' }}
@@ -86,17 +69,12 @@ jobs:
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
           IS_PRERELEASE: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
 {% if use_rust %}          RELEASE_DRAFT: "true"
-{% endif %}        run: python3 -I .github/scripts/release.py create{{ ' --verify-target-sha' if verified }}
+{% endif %}        run: python3 -I .github/scripts/release.py create
 
-{% if verified %}      - name: Complete immutable assets and publish verified draft
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-          RELEASE_ID: {{ '${{ steps.create-release.outputs.release_id || steps.release-state.outputs.release_id }}' }}
-        run: python -I .github/scripts/rust-verified-distribution.py publish
-{% else %}{% filter trim('\n') -%}
+{% filter trim('\n') -%}
 {% include 'includes/release_distribution.yml.jinja' %}
 {% endfilter %}
-{% endif %}
+
   promote-latest:
     needs: [prepare, release]
     if: needs.release.outputs.is_prerelease == 'false'
@@ -106,22 +84,12 @@ jobs:
     outputs:
       promoted: {{ '${{ steps.latest-state.outputs.promote_latest }}' }}
     steps:
-{% if verified %}{{ artifact_directory() }}
-{% endif %}      - name: Checkout numbering commit
+      - name: Checkout numbering commit
         uses: {{ action('actions/checkout') }}
         with:
           ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
           fetch-depth: 0
 
 {% include 'includes/release_checkout.yml.jinja' %}
-{% if verified %}{{ packaging_python() }}
-      - name: Install Rust toolchain
-        run: rustup show
-{{ artifact_download() }}
-      - name: Revalidate completed Release before Latest
-        env:
-          GH_TOKEN: {{ '${{ github.token }}' }}
-        run: python -I .github/scripts/rust-verified-distribution.py published-check
-
-{% endif %}{{ read_latest_state() }}
+{{ read_latest_state() }}
 {{ mark_github_release_latest() }}
