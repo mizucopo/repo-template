@@ -1,0 +1,30 @@
+      - name: Smoke test Linux AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          PACKAGE: {{ '${{ steps.updater-assets.outputs.package }}' }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          set -euo pipefail
+          header="$(LC_ALL=C readelf --file-header "$PACKAGE")"
+          grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64$' <<< "$header"
+{% if tauri_distribution_licenses %}          resources="$(mktemp -d "$RUNNER_TEMP/tauri-resources.XXXXXX")"
+          (cd "$resources" && "$PACKAGE" --appimage-extract 'usr/lib/*/licenses/*')
+          for license in {{ tauri_distribution_licenses | map('tojson') | join(' ') }}; do
+            cmp "$license" "$resources"/squashfs-root/usr/lib/*/licenses/"${license##*/}"
+          done
+{% endif %}          dbus-run-session -- xvfb-run -a bash -e -s -- "$PACKAGE" <<'BASH'
+          setsid "$1" &
+          app_pid=$!
+          trap 'kill -- "-$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          sleep 5
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            echo "::error::Linux AppImage exited during startup."
+            exit 1
+          fi
+          BASH
+          if [[ -f tests/gui-smoke.sh ]]; then
+            dbus-run-session -- xvfb-run -a bash tests/gui-smoke.sh "$RUST_TARGET" "$PACKAGE" "$PACKAGE"
+          fi

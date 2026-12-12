@@ -2,12 +2,13 @@
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from "includes/native_targets.yml.jinja" import native_targets -%}
 {% from 'includes/release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
-{% from "includes/tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_zip_output, tauri_updater_platforms -%}
+{% from "includes/tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_distribution_output, tauri_updater_platforms, linux_appimage, zip_targets with context -%}
 {% set release_updater_targets = tauri_updater_targets | default([]) -%}
 {% set updater_matrix = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'" -%}
+{% set package_matrix = "runner.os == 'Linux' || (" ~ updater_matrix ~ ")" if linux_appimage else updater_matrix -%}
 {% macro updater_asset_names(prefix) -%}
 {% for target, (platform, _, _, suffix) in tauri_updater_platforms.items() if target in release_updater_targets -%}
-|{{ prefix }}-{{ platform }}{{ suffix }}|{{ prefix }}-{{ platform }}{{ suffix }}.sig
+{% if suffix != '.AppImage' %}|{{ prefix }}-{{ platform }}{{ suffix }}{% endif %}|{{ prefix }}-{{ platform }}{{ suffix }}.sig
 {%- endfor -%}|latest.json
 {%- endmacro -%}
 {% macro build_updater(platform, bundle) %}      - name: Build signed {{ platform }} updater bundle
@@ -24,13 +25,19 @@
           python -I .github/scripts/tauri-updater.py config "$config"
           npm run tauri -- build --target "$RUST_TARGET" --bundles {{ bundle }} --config "$config"
 {% endmacro -%}
-{% set platforms = [] -%}
+{% set distribution_label = 'assets' if linux_appimage else 'ZIPs' -%}
+{% set zip_platforms = [] -%}
+{% set distributions = [] -%}
 {% set excluded_platforms = [] -%}
 {% for target, (platform, _) in tauri_platforms.items() -%}
-{% if target in tauri_release_targets -%}
-{% set _ = platforms.append(platform) -%}
+{% if target in zip_targets -%}
+{% set _ = zip_platforms.append(platform) -%}
+{% set _ = distributions.append(platform ~ '.zip') -%}
 {% else -%}
 {% set _ = excluded_platforms.append(platform) -%}
+{% if target in tauri_release_targets -%}
+{% set _ = distributions.append(platform ~ tauri_updater_platforms[target][3]) -%}
+{% endif -%}
 {% endif -%}
 {% endfor -%}
 {% macro checkout_numbered_release(read_only=false) %}
@@ -96,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${GITHUB_EVENT_PATH:-}" ]; then
-            echo "::error::GITHUB_EVENT_PATH is required to name Tauri distribution ZIPs."
+            echo "::error::GITHUB_EVENT_PATH is required to name Tauri distribution {{ distribution_label }}."
             exit 1
           fi
           if ! release_repository="$(
@@ -109,7 +116,7 @@ jobs:
             echo "::error::Could not read a valid push event repository.full_name."
             exit 1
           fi
-          # Preserve the original ZIP names when the same push is rerun after a rename.
+          # Preserve the original {{ 'asset' if linux_appimage else 'ZIP' }} names when the same push is rerun after a rename.
           repository_name="${release_repository#*/}"
           echo "zip_prefix=$repository_name-$VERSION" >> "$GITHUB_OUTPUT"
           is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
@@ -120,7 +127,7 @@ jobs:
         env:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
-          RELEASE_ASSET_NAMES: "{% for platform in platforms %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ platform }}.zip{{ '|' if not loop.last else '' }}{% endfor %}"
+          RELEASE_ASSET_NAMES: "{% for file in distributions %}{{ '${{ steps.metadata.outputs.zip_prefix }}' }}-{{ file }}{{ '|' if not loop.last else '' }}{% endfor %}"
 {% if release_updater_targets %}          ZIP_PREFIX: {{ '${{ steps.metadata.outputs.zip_prefix }}' }}
           IS_PRERELEASE: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
 {% endif %}          INSPECT_DRAFT_RELEASES: "true"
@@ -135,7 +142,7 @@ jobs:
       - name: Reject incomplete immutable release
         if: steps.release-state.outputs.release_exists == 'true' && steps.release-state.outputs.release_is_draft != 'true' && steps.release-state.outputs.release_asset_exists != 'true'
         run: |
-          echo "::error::GitHub Release is missing one or more Tauri distribution ZIP assets."
+          echo "::error::GitHub Release is missing one or more Tauri distribution {{ '' if linux_appimage else 'ZIP ' }}assets."
           exit 1
 
       - name: Decide whether to build
@@ -244,15 +251,17 @@ jobs:
 
 {% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% set distribution_targets = tauri_release_targets -%}
 {% include 'includes/tauri_distribution.yml.jinja' %}{% if 'x86_64-pc-windows-msvc' in release_updater_targets %}{{ build_updater('Windows', 'nsis') }}{% endif %}{% if release_updater_targets %}      - name: Stage updater assets
-        if: {{ updater_matrix }}
+        if: {{ package_matrix }}
         id: updater-assets
         shell: bash
-        run: python -I .github/scripts/tauri-updater.py stage "$RUNNER_TEMP/tauri-updater-assets"
+{% if linux_appimage %}        env:
+          STAGE: {{ "${{ needs.preflight.outputs.is_prerelease == 'true' && 'stage-unsigned-appimage' || 'stage' }}" }}
+{% endif %}        run: python -I .github/scripts/tauri-updater.py {{ '"$STAGE"' if linux_appimage else 'stage' }} "$RUNNER_TEMP/tauri-updater-assets"
 
-      - name: Upload updater package
-        if: {{ updater_matrix }}
+{% if linux_appimage %}{% include 'includes/tauri_appimage_smoke.yml.jinja' %}
+{% endif %}      - name: Upload updater package
+        if: {{ package_matrix }}
         uses: {{ action('actions/upload-artifact') }}
         with:
           name: {{ '${{ steps.updater-assets.outputs.package_name }}' }}
@@ -271,16 +280,17 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-{% endif %}      - name: Upload distribution ZIP
-        uses: {{ action('actions/upload-artifact') }}
+{% endif %}{% if zip_platforms %}      - name: Upload distribution ZIP
+{% if linux_appimage %}        if: runner.os != 'Linux'
+{% endif %}        uses: {{ action('actions/upload-artifact') }}
         with:
 {% if release_updater_targets %}          name: {{ '${{ env.ZIP_PREFIX }}-${{ matrix.platform }}.zip' }}
-{% endif %}          path: {{ tauri_zip_output(distribution_targets) }}
+{% endif %}          path: {{ tauri_distribution_output() }}
           archive: false
           overwrite: true
           if-no-files-found: error
 
-  publish:
+{% endif %}  publish:
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     permissions:
@@ -294,7 +304,7 @@ jobs:
         if: needs.preflight.outputs.is_prerelease == 'false'
         run: sudo apt-get update && sudo apt-get install -y minisign
 {% endif %}
-      - name: Download distribution ZIPs
+      - name: Download distribution {{ distribution_label }}
         if: needs.preflight.outputs.needs_artifacts == 'true'
         uses: {{ action('actions/download-artifact') }}
         with:
@@ -303,18 +313,19 @@ jobs:
           merge-multiple: true
           skip-decompress: true
 
-      - name: Verify distribution ZIPs
+      - name: Verify distribution {{ distribution_label }}
         if: needs.preflight.outputs.needs_artifacts == 'true'
         env:
           ZIP_PREFIX: {{ '${{ needs.preflight.outputs.zip_prefix }}' }}
         run: |
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
-          if [ "$(find "$artifact_dir" -maxdepth 1 -type f{% if release_updater_targets %} -name '*.zip'{% endif %} | wc -l)" -ne {{ platforms | length }} ]; then
+          if [ "$(find "$artifact_dir" -maxdepth 1 -type f{% if release_updater_targets %} -name '*.zip'{% endif %} | wc -l)" -ne {{ zip_platforms | length }} ]; then
             echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
-          for platform in {{ platforms | join(' ') }}; do
+{% if linux_appimage %}          test -s "$artifact_dir/$ZIP_PREFIX-linux-x86_64.AppImage"
+{% endif %}{% if zip_platforms %}          for platform in {{ zip_platforms | join(' ') }}; do
             zip_path="$artifact_dir/$ZIP_PREFIX-$platform.zip"
             if [ ! -s "$zip_path" ]; then
               echo "::error::Missing distribution ZIP: $zip_path"
@@ -322,7 +333,7 @@ jobs:
             fi
             unzip -tq "$zip_path"
           done
-
+{% endif %}
 {% if release_updater_targets %}      - name: Verify signed updater artifacts
         if: needs.preflight.outputs.needs_artifacts == 'true' && needs.preflight.outputs.is_prerelease == 'false'
         env:
@@ -342,7 +353,7 @@ jobs:
           IS_PRERELEASE: {{ '${{ needs.preflight.outputs.is_prerelease }}' }}
           INSPECT_DRAFT_RELEASES: "true"
         run: |
-          RELEASE_ASSET_NAMES="{% for platform in platforms %}$ZIP_PREFIX-{{ platform }}.zip{{ '|' if not loop.last else '' }}{% endfor %}"
+          RELEASE_ASSET_NAMES="{% for file in distributions %}$ZIP_PREFIX-{{ file }}{{ '|' if not loop.last else '' }}{% endfor %}"
 {% if release_updater_targets %}          if [ "$IS_PRERELEASE" = "false" ]; then
             RELEASE_ASSET_NAMES+="{{ updater_asset_names('$ZIP_PREFIX') }}"
           fi
@@ -404,7 +415,7 @@ jobs:
 
           if [ "$release_is_draft" != "true" ]; then
             if [ "$release_asset_exists" != "true" ]; then
-              echo "::error::GitHub Release is missing one or more Tauri distribution ZIP assets."
+              echo "::error::GitHub Release is missing one or more Tauri distribution {{ '' if linux_appimage else 'ZIP ' }}assets."
               exit 1
             fi
             python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
@@ -416,9 +427,17 @@ jobs:
             python -I .github/scripts/tauri-updater.py draft "$RELEASE_RESPONSE"
           fi
 {% endif %}          artifact_dir="$RUNNER_TEMP/release-assets"
-          for platform in {{ platforms | join(' ') }}; do
+{% if linux_appimage %}          for file in {{ distributions | join(' ') }}; do
+            asset_name="$ZIP_PREFIX-$file"
+            content_type=application/zip
+            if [[ "$file" == *.AppImage ]]; then
+              # Stable AppImages were uploaded with their signature by the updater.
+              if [ "$IS_PRERELEASE" = "false" ]; then continue; fi
+              content_type=application/octet-stream
+            fi
+{% else %}          for platform in {{ zip_platforms | join(' ') }}; do
             asset_name="$ZIP_PREFIX-$platform.zip"
-            if [ "$(jq -r --arg name "$asset_name" \
+{% endif %}            if [ "$(jq -r --arg name "$asset_name" \
               'any(.assets[]; .name == $name and .state == "uploaded" and
                 (.size | type == "number" and . > 0))' \
               "$RELEASE_RESPONSE")" != "true" ]; then
@@ -434,7 +453,7 @@ jobs:
               done
               asset_query="$(jq -rn --arg name "$asset_name" '$name | @uri')"
               gh api --method POST "$upload_url?name=$asset_query" \
-                -H 'Content-Type: application/zip' --input "$artifact_dir/$asset_name"
+                -H {% if linux_appimage %}"Content-Type: $content_type"{% else %}'Content-Type: application/zip'{% endif %} --input "$artifact_dir/$asset_name"
             fi
           done
 
@@ -459,7 +478,7 @@ jobs:
 
           github_release_read --path "/releases/$release_id" > "$RELEASE_RESPONSE"
           if ! verify_release_assets false; then
-            echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
+            echo "::error::GitHub Release $TAG is not published with all required Tauri {{ distribution_label }}."
             exit 1
           fi
 

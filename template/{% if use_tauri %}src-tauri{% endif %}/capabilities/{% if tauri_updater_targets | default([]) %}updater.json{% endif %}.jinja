@@ -3,7 +3,7 @@
   "identifier": "desktop-updater",
   "description": "Check and apply updates from the stable release channel",
   "windows": ["main"],
-  "platforms": [{% if 'x86_64-pc-windows-msvc' in tauri_updater_targets %}"windows"{% endif %}{% if tauri_updater_targets | length == 2 %}, {% endif %}{% if 'aarch64-apple-darwin' in tauri_updater_targets %}"macOS"{% endif %}],
+  "platforms": [{% for target, os in [('x86_64-unknown-linux-gnu', 'linux'), ('x86_64-pc-windows-msvc', 'windows'), ('aarch64-apple-darwin', 'macOS')] if target in tauri_updater_targets %}{{ os | tojson }}{{ ', ' if not loop.last }}{% endfor %}],
   "permissions": [
     "updater:allow-check",
     "updater:allow-download",

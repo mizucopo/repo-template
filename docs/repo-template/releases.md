@@ -12,9 +12,9 @@
 | `release_type=docker` | Docker Hub または Amazon ECR のイメージと GitHub Release |
 | `release_type=docker-project` | プロジェクトの宣言やフックに従う単一の Docker Hub イメージと GitHub Release |
 | `release_type=chrome-extension` | Chrome 拡張の配布用 ZIP |
-| `release_type=tauri` | Tauri アプリの配布用 ZIP |
+| `release_type=tauri` | Tauri アプリの ZIP または Linux AppImage |
 
-Rust CLI と Tauri を併用する構成で公開する場合は `release_type=tauri` を選びます。公開時は両方の Cargo プロジェクトのバージョンを揃え、ZIP には Tauri アプリを収録します。
+Rust CLI と Tauri を併用する構成で公開する場合は `release_type=tauri` を選びます。公開時は両方の Cargo プロジェクトのバージョンを揃え、Tauri アプリを配布します。
 
 ## 採番から公開まで
 
@@ -40,7 +40,7 @@ flowchart TD
     release --> pages["Releases 一覧と個別の Release ページに掲載"]
 ```
 
-SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。未定義の `release:*` ラベル、複数の分類ラベル、PR 本文の分類理由の欠落はエラーになります。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布用 ZIP を検証します。
+SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。未定義の `release:*` ラベル、複数の分類ラベル、PR 本文の分類理由の欠落はエラーになります。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布物を検証します。
 
 たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。そのコミットを検証し、成功後に同じ SHA へ `1.2.4` タグを付けて GitHub Release に掲載します。
 
@@ -103,8 +103,9 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 ## Rust・Tauri の配布対象
 
 - **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
-- **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。全対象で ZIP を展開して起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
-- **Tauri 公式 Updater** の署名付き安定版配布は `tauri_updater_targets` で Windows x64・macOS ARM64 を選べます。既定では無効です。
+- **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。各対象で配布物の起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
+- **Tauri 公式 Updater** の署名付き安定版配布は `tauri_updater_targets` で Linux x64・Windows x64・macOS ARM64 を選べます。既定では無効です。
+- **Linux x64** を `tauri_release_targets` だけに含めると従来の ZIP を配布します。両方に `x86_64-unknown-linux-gnu` を含めると、手動配布と更新で同じ `<repository>-<version>-linux-x86_64.AppImage` を使います。安定版は本体と `.sig` を検証し、`latest.json` の `linux-x86_64` に本体の URL と署名を載せます。プレリリースは本体のみで、同じ Linux ZIP はどちらにも含めません。[Tauri の更新用ビルド](https://v2.tauri.app/plugin/updater/#building)
 - **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。
 
 ## 生成先で読む文書

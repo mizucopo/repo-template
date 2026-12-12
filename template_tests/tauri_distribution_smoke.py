@@ -1,7 +1,8 @@
-"""Verify a numbered Tauri checkout, build its ZIP and wait for its WebView."""
+"""Verify a numbered Tauri checkout, packaged WebView startup and AppImage updates."""
 
 import argparse
 import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -14,10 +15,12 @@ from pathlib import Path
 from zipfile import ZipFile
 
 UPDATER_TARGETS = ("x86_64-pc-windows-msvc", "aarch64-apple-darwin")
+LINUX = "x86_64-unknown-linux-gnu"
 UPDATER_REPOSITORY = "mizucopo/test-project"
 VERSION = "0.1.1"
 LICENSE = "Public Tauri native fixture license.\n"
 LAUNCH = '''import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -26,11 +29,13 @@ from pathlib import Path
 
 with tempfile.TemporaryDirectory() as directory:
     ready = Path(directory, "ready.txt")
-    with subprocess.Popen([sys.argv[1]], env={**os.environ, "TAURI_FIXTURE_READY": str(ready)}) as app:
+    env = {**os.environ, "TAURI_FIXTURE_READY": str(ready)}
+    with subprocess.Popen([sys.argv[1]], env=env, start_new_session=sys.platform == "linux") as app:
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
-                if ready.exists() and ready.read_bytes() == b"ready":
+                if ready.exists() and (status := ready.read_text()):
+                    assert status == os.environ.get("TAURI_EXPECTED", "ready"), status
                     break
                 if app.poll() is not None:
                     raise RuntimeError(f"Packaged Tauri app exited with {app.returncode}")
@@ -39,11 +44,38 @@ with tempfile.TemporaryDirectory() as directory:
                 raise RuntimeError("Packaged Tauri WebView did not invoke the readiness command")
         finally:
             if app.poll() is None:
-                app.kill()
+                if sys.platform == "linux":
+                    os.killpg(app.pid, signal.SIGTERM)
+                else:
+                    app.kill()
+'''
+
+APPIMAGE_READY = '''#[tauri::command]
+fn fixture_ready(app: tauri::AppHandle) {
+    use tauri_plugin_updater::{Error, UpdaterExt};
+    let version = &app.package_info().version;
+    let status = if let Ok(path) = std::env::var("TAURI_MANIFEST") {
+        let manifest = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let update = app.updater().unwrap().restore_update(manifest).unwrap().unwrap();
+        let bytes = std::fs::read(std::env::var("TAURI_PACKAGE").unwrap()).unwrap();
+        match update.install(bytes) {
+            Ok(()) => format!("{version}:installed"),
+            Err(Error::Minisign(_)) => format!("{version}:bad-signature"),
+            Err(Error::SignedVersionMismatch { .. }) => format!("{version}:bad-version"),
+            Err(error) => panic!("Unexpected updater error: {error}"),
+        }
+    } else {
+        version.to_string()
+    };
+    if let Some(path) = std::env::var_os("TAURI_FIXTURE_READY") {
+        std::fs::write(path, status).unwrap();
+    }
+}
+
 '''
 
 
-def render(root):
+def render(root, appimage=False):
     import yaml
 
     from rust_release_smoke import NATIVE_TARGETS
@@ -52,9 +84,9 @@ def render(root):
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "release_type=tauri",
         "-d", "tauri_release_commit=tag",
-        "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
+        "-d", "tauri_updater_targets=" + json.dumps([LINUX] if appimage else UPDATER_TARGETS),
         "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
-        "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
+        "-d", "tauri_release_targets=" + json.dumps([LINUX] if appimage else NATIVE_TARGETS),
         "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',
         str(Path(__file__).resolve().parents[1]), str(root),
     ], check=True)
@@ -77,14 +109,14 @@ def render(root):
 
     backend = root / "src-tauri/src/lib.rs"
     backend.write_text(
-        '''#[tauri::command]
+        (APPIMAGE_READY if appimage else '''#[tauri::command]
 fn fixture_ready() {
     if let Some(path) = std::env::var_os("TAURI_FIXTURE_READY") {
         std::fs::write(path, b"ready").expect("write smoke marker");
     }
 }
 
-''' + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
+''') + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
         encoding="utf-8",
     )
     workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
@@ -92,6 +124,9 @@ fn fixture_ready() {
     shutil.copy2(__file__, root / "tauri_distribution_smoke.py")
 
     frontend = root / "src/main.ts"
+    if appimage:
+        # Exercise the real updater with local release bytes, without querying GitHub.
+        frontend.write_text(frontend.read_text().replace("startUpdater(() => false);", "void startUpdater;"))
     with frontend.open("a", encoding="utf-8") as stream:
         stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
 
@@ -127,6 +162,55 @@ def number_fixture(root, run_id):
     return git, commit
 
 
+def verify_appimage_upgrade(root, env, scratch, git, verify, package, signed_build, key):
+    plan = {"generated_version": VERSION, "publication": {"release_tag": VERSION, "is_prerelease": False}}
+    updater = verify.ReleaseUpdater(plan, "fixture")
+    manifest = updater.verify_local(package.parent)
+    linux = manifest["platforms"]["linux-x86_64"]
+    assert linux["url"] == updater.url(package.name)
+    assert linux["signature"] == Path(str(package) + ".sig").read_text()
+    git.command("checkout", "--detach", "HEAD^")
+    previous = json.loads((root / "src-tauri/tauri.conf.json").read_text())["version"]
+    subprocess.run(["bash", "-ec", signed_build], cwd=root, check=True, env={
+        **env, "VERSION": previous, "TAURI_SIGNING_PRIVATE_KEY": key.read_text().strip(),
+        "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": "",
+    })
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root / "src-tauri",
+    ))
+    bundles = Path(metadata["target_directory"]) / LINUX / "release/bundle/appimage"
+    old, = bundles.glob(f"*_{previous}_*.AppImage")
+    old_signature = Path(str(old) + ".sig")
+    verify.verify_signature(old, old_signature, updater.key, previous)
+    installed = scratch / "Installed.AppImage"
+    shutil.copy2(old, installed)
+
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").digest()
+
+    def launch(expected, update=None):
+        launch_env = {**env, "TAURI_EXPECTED": expected, "APPIMAGE_EXTRACT_AND_RUN": "1",
+                      "WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
+        if update:
+            path = scratch / "latest.json"
+            path.write_text(json.dumps(update))
+            launch_env.update(TAURI_MANIFEST=str(path), TAURI_PACKAGE=str(package))
+        subprocess.run(["dbus-run-session", "--", "xvfb-run", "-a", sys.executable,
+                        "scripts/verify-launch.py", str(installed)], cwd=root, env=launch_env,
+                       timeout=120, check=True)
+
+    wrong_pair = {**linux, "signature": old_signature.read_text()}
+    launch(previous + ":bad-signature", {**manifest, "platforms": {"linux-x86_64": wrong_pair}})
+    assert digest(installed) == digest(old)
+    launch(previous + ":bad-version", {**manifest, "version": "9.9.9"})
+    assert digest(installed) == digest(old)
+    launch(previous + ":installed", manifest)
+    assert digest(installed) == digest(package)
+    launch(VERSION)
+    print(f"Verified AppImage {previous} -> {VERSION}, including signature and version rejection")
+
+
 def build(root, target, runner_os, bash_path, scratch):
     job = json.loads((root / "native-build.json").read_text(encoding="utf-8"))
     matrix = next(item for item in job["strategy"]["matrix"]["include"] if item["target"] == target)
@@ -134,6 +218,9 @@ def build(root, target, runner_os, bash_path, scratch):
     env = {**os.environ, "RUNNER_TEMP": str(scratch), "RUST_TARGET": target,
            "NATIVE_PR_TARGET": target, "ARTIFACT_PLATFORM": platform, "ZIP_PREFIX": "fixture"}
     updater = matrix["updater"]
+    appimage = target == LINUX and updater
+    if appimage:
+        env["TAURI_EXPECTED"] = VERSION
     key = scratch / "fixture.key"
     if updater:
         subprocess.run([bash_path, "-ec", "npm install"], cwd=root, env=env, check=True)
@@ -169,6 +256,7 @@ def build(root, target, runner_os, bash_path, scratch):
             enabled_conditions.add(f"{runner_condition} && hashFiles('tests/gui-smoke.sh') != ''")
         if updater:
             enabled_conditions.update({release_condition, f"{runner_condition} && {release_condition}"})
+            enabled_conditions.add(f"runner.os == 'Linux' || ({release_condition})")
         else:
             enabled_conditions.add(f"{runner_condition} && !({release_condition})")
         if "run" not in step or condition not in enabled_conditions:
@@ -179,9 +267,11 @@ def build(root, target, runner_os, bash_path, scratch):
                 step_env[name] = key.read_text(encoding="utf-8").strip()
             elif name == "TAURI_SIGNING_PRIVATE_KEY_PASSWORD":
                 step_env[name] = ""
+            elif name == "STAGE":
+                step_env[name] = "stage"
             else:
-                ref = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.path \}\}", value)
-                step_env[name] = outputs[ref[1]] if ref else value
+                ref = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.(path|package) \}\}", value)
+                step_env[name] = outputs[ref[1]][ref[2]] if ref else value
         output = scratch / "step-output.txt"
         output.write_text("", encoding="utf-8")
         step_env["GITHUB_OUTPUT"] = str(output)
@@ -201,29 +291,35 @@ def build(root, target, runner_os, bash_path, scratch):
                 input=step["run"].encode(), cwd=root, env=step_env, check=True, timeout=2400,
             )
         if "id" in step:
-            outputs[step["id"]] = output.read_text(encoding="utf-8").strip().removeprefix("path=")
+            outputs[step["id"]] = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
     assert (root / "smoke-target").read_text().strip() == target, "Expected verified WebView startup"
-    archive, = (path for step_id, path in outputs.items() if step_id.endswith("-zip"))
-    assert Path(archive).name == f"fixture-{platform}.zip", archive
-    with ZipFile(archive) as zipped:
-        assert zipped.testzip() is None
-        license_path, = [name for name in zipped.namelist() if name.endswith("fixture-license.txt")]
-        assert zipped.read(license_path) == LICENSE.encode()
     if updater:
         spec = importlib.util.spec_from_file_location("updater", root / ".github/scripts/tauri-updater.py")
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
         name = verify.asset_name("fixture", target)
         assets = scratch / "tauri-updater-assets"
-        assert (assets / name).stat().st_size > 0
+        package = Path(outputs["updater-assets"]["package"])
+        assert package == assets / name and package.stat().st_size > 0
+        if appimage:
+            assert not any(step_id.endswith("-zip") for step_id in outputs)
+            signed_build = next(s["run"] for s in job["steps"] if s["name"] == "Build signed Linux updater bundle")
+            verify_appimage_upgrade(root, env, scratch, git, verify, package, signed_build, key)
+            return
         pubkey = base64.b64decode(config["plugins"]["updater"]["pubkey"])
         if shutil.which("minisign"):
-            verify.verify_signature(assets / name, assets / (name + ".sig"), pubkey, VERSION)
+            verify.verify_signature(package, assets / (name + ".sig"), pubkey, VERSION)
         else:
             signature = base64.b64decode((assets / (name + ".sig")).read_bytes(), validate=True)
             assert f"\tversion:{VERSION}".encode() in signature.splitlines()[2]
-    if target == "x86_64-unknown-linux-gnu":
+    archive, = (fields["path"] for step_id, fields in outputs.items() if step_id.endswith("-zip"))
+    assert Path(archive).name == f"fixture-{platform}.zip", archive
+    with ZipFile(archive) as zipped:
+        assert zipped.testzip() is None
+        license_path, = [name for name in zipped.namelist() if name.endswith("fixture-license.txt")]
+        assert zipped.read(license_path) == LICENSE.encode()
+    if target == LINUX:
         subprocess.run([bash_path, "-ec", "npm run test:run"], cwd=root, env=env, check=True)
     print(f"{target}: native ZIP, license and extracted WebView startup verified")
 
@@ -231,12 +327,13 @@ def build(root, target, runner_os, bash_path, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path)
+    parser.add_argument("--appimage", action="store_true")
     parser.add_argument("--target")
     parser.add_argument("--bash", default="bash")
     parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"))
     args = parser.parse_args()
     if args.export:
-        render(args.export)
+        render(args.export, args.appimage)
         return
     if not args.target or not args.runner_os:
         parser.error("native smoke requires --target and --runner-os")

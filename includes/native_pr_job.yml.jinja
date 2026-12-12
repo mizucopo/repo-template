@@ -1,6 +1,6 @@
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from 'includes/native_targets.yml.jinja' import native_targets -%}
-{% from 'includes/tauri_platforms.jinja' import tauri_platforms, tauri_runner_overrides, tauri_zip_output %}  native-pr-checks:
+{% from 'includes/tauri_platforms.jinja' import tauri_platforms, tauri_runner_overrides, tauri_distribution_output, linux_appimage, zip_targets with context %}  native-pr-checks:
     strategy:
       fail-fast: false
       matrix:
@@ -78,11 +78,16 @@
           overwrite: true
 {% endif %}{% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}{% if use_tauri %}
-{% set distribution_targets = tauri_release_targets -%}
-{% include 'includes/tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution
+{% include 'includes/tauri_distribution.yml.jinja' %}{% if linux_appimage %}      - name: Stage Linux AppImage
+        if: runner.os == 'Linux'
+        id: updater-assets
+        run: python3 -I .github/scripts/tauri-updater.py stage-unsigned-appimage "$RUNNER_TEMP/tauri-artifacts"
+
+{% include 'includes/tauri_appimage_smoke.yml.jinja' %}
+{% endif %}      - name: Retain verified Tauri PR distribution
         uses: {{ action('actions/upload-artifact') }}
         with:
-          path: {{ tauri_zip_output(distribution_targets) }}
+          path: {{ tauri_distribution_output(pr=true) }}
           archive: false
           if-no-files-found: error
 {% endif -%}

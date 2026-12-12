@@ -126,7 +126,7 @@ jobs:
           public_fixture="$(printf '%s' 'untrusted comment: minisign public key: CodeQL fixture' | base64 -w0)"
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d release_type=tauri \
-            -d 'tauri_updater_targets=[x86_64-pc-windows-msvc,aarch64-apple-darwin]' \
+            -d 'tauri_updater_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-apple-darwin]' \
             -d "tauri_updater_public_key=$public_fixture" \
             -d tauri_release_commit=tag \
             -d 'tauri_release_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,aarch64-apple-darwin]' \
@@ -239,7 +239,8 @@ jobs:
       - name: Export the generated Tauri fixture
         run: |
           python -m pip install "copier==$COPIER_VERSION"
-          python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture"
+          python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture/zip"
+          python template_tests/tauri_distribution_smoke.py --appimage --export "$RUNNER_TEMP/tauri-distribution-fixture/appimage"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tauri-distribution-fixture
@@ -278,13 +279,24 @@ jobs:
         with:
           python-version: "3.14"
       - name: Verify numbered checkout, build the ZIP and check WebView startup
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/zip
         env:
           TAURI_TARGET: ${{ matrix.target || 'aarch64-apple-darwin' }}
         shell: bash
         run: |
           bash_path="$BASH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/tauri-target"
+          fi
           if [[ "$RUNNER_OS" == Windows ]]; then
             bash_path="$(cygpath -w "$bash_path")"
           fi
           python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS" --bash "$bash_path"
+      - name: Verify signed AppImage upgrade and rejection of invalid updates
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/appimage
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/tauri-target
+        run: |
+          sudo apt-get install -y minisign
+          python tauri_distribution_smoke.py --target x86_64-unknown-linux-gnu --runner-os Linux
