@@ -1,8 +1,14 @@
 """Require and execute the product's credential contract, including ignored tests."""
+import json
+from pathlib import Path
 import subprocess  # nosec B404
 
 # Run the fixed Cargo test command on the runner without a shell.
-COMMAND = ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--test", "credential_store_contract"]
+MANIFEST = Path("src-tauri/Cargo.toml")
+CONTRACT = MANIFEST.parent / "tests/credential_contract/contract.rs"
+TARGET = "credential_store_contract"
+STORES = {"keyring", "keyring-core", "secret-service", "security-framework", "tauri-plugin-stronghold"}
+COMMAND = ["cargo", "test", "--manifest-path", str(MANIFEST), "--test", TARGET]
 REQUIRED = {
     "platform_storage_layout_and_restore",
     "application_and_storage_areas_remain_separate",
@@ -15,8 +21,31 @@ REQUIRED = {
 }
 
 
+def requires_contract():
+    # Cargo resolves dependency aliases, workspace inheritance and target-specific
+    # tables without needing to download dependencies or run a build script.
+    result = subprocess.run(  # nosec B603
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(MANIFEST)],
+        check=True, stdout=subprocess.PIPE, text=True,
+    )
+    packages = json.loads(result.stdout)["packages"]
+    app = next((p for p in packages if Path(p["manifest_path"]).resolve() == MANIFEST.resolve()), None)
+    if app is None:
+        raise SystemExit(f"Cannot identify Tauri package in {MANIFEST}")
+    stores = any(d["kind"] is None and d["name"] in STORES for d in app["dependencies"])
+    tests = [t for t in app["targets"] if "test" in t["kind"] and t["name"] == TARGET]
+    if not stores and not tests:
+        return False
+    if len(tests) != 1 or Path(tests[0]["src_path"]).resolve() != CONTRACT.resolve():
+        raise SystemExit(f"Register {TARGET} at {CONTRACT} as described in docs/tauri-credentials.md")
+    return True
+
+
 def main():
-    listed = subprocess.run([*COMMAND, "--", "--list"], check=True, capture_output=True, text=True)  # nosec B603
+    if not requires_contract():
+        print("No credential storage dependency or contract target detected.")
+        return
+    listed = subprocess.run([*COMMAND, "--", "--list"], check=True, stdout=subprocess.PIPE, text=True)  # nosec B603
     tests = {line.removesuffix(": test") for line in listed.stdout.splitlines() if line.endswith(": test")}
     missing = REQUIRED - tests
     if missing:
