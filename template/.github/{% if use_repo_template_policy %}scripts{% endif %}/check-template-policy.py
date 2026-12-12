@@ -184,8 +184,9 @@ def sha_at(repo, name):
 
 def ancestor(repo, earlier, later):
     run = git_result(repo, "merge-base", "--is-ancestor", earlier, later, check=False)
-    if run.returncode:
+    if run.returncode == 1:
         raise PolicyViolation("template commit must advance on canonical main, not a separate branch")
+    run.check_returncode()
 
 
 def render(repo, rev, values, dest):
@@ -404,7 +405,8 @@ def main():
         check(args.base, args.head, args.template, args.head_commit)
     except (OSError, ValueError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as exc:
         print(f"Template policy: {exc}", file=sys.stderr)
-        return 1 if isinstance(exc, PolicyViolation) else 2
+        # Reserve 3 for confirmed violations. Python itself can exit with 1 or 2.
+        return 3 if isinstance(exc, PolicyViolation) else 2
     print("Template policy: no unapproved managed changes")
     return 0
 

@@ -86,7 +86,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             "--head", str(head), "--template", str(self.canonical),
         )
         output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, int(bool(failures)), output)
+        self.assertEqual(result.returncode, 3 if failures else 0, output)
         for failure in failures:
             self.assertIn(failure, output)
 

@@ -166,7 +166,7 @@ jobs:
             check_pr "$number" "$head" || result=$?
             case "$result" in
               0) echo "Passed." >> "$GITHUB_STEP_SUMMARY" ;;
-              1) echo "Policy violation. See the job log for details." >> "$GITHUB_STEP_SUMMARY" ;;
+              3) echo "Policy violation. See the job log for details." >> "$GITHUB_STEP_SUMMARY" ;;
               *)
                 echo "::error::PR #$number not checked. $reason"
                 echo "Not checked. $reason" >> "$GITHUB_STEP_SUMMARY"

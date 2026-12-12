@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -291,10 +292,19 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                     self.assertIn("PR #18 not checked. Base or head changed", retry.stdout)
                     self.assertNotIn("no unapproved managed changes", retry.stdout)
 
-        # The check itself may finish after the PR has advanced.
+        # Neither a Git error nor Python's generic failure proves a policy violation.
+        policy = runpy.run_path(str(self.trusted / CHECKER))
+        with self.assertRaises(subprocess.CalledProcessError):
+            policy["ancestor"](canonical, "HEAD", "missing-commit")
         checker = self.root / "python"
-        checker.write_text(f"#!/bin/sh\ngit -C pull-source update-ref refs/pull/17/head {renamed_head}\n")
+        checker.write_text("#!/bin/sh\nexit 1\n")
         checker.chmod(0o755)
+        failed = check((17, head))
+        self.assertNotEqual(0, failed.returncode)
+        self.assertIn("PR #17 not checked. The policy checker could not complete", failed.stdout)
+
+        # The check itself may finish after the PR has advanced.
+        checker.write_text(f"#!/bin/sh\ngit -C pull-source update-ref refs/pull/17/head {renamed_head}\n")
         changed = check((17, head))
         self.assertNotEqual(0, changed.returncode)
         self.assertIn("PR #17 not checked. Base or head changed during the check", changed.stdout)
