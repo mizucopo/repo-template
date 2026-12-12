@@ -16,7 +16,7 @@ upstream version and any revision suffix. The pipeline also promotes a stable
 publication to `latest`. The optional `docker_release_tag_prefix=v` applies to
 the Git tag only.
 
-PR quality hooks do not receive Docker Hub credentials.
+The PR classification job is `release-classification`. Use this name in required checks and external automation. PR quality hooks do not receive Docker Hub credentials.
 
 ## Declarative build with automatic numbering
 
@@ -26,7 +26,6 @@ numbered checkout and frozen plan, without changing numbering, main push,
 manual dispatch, immutable tags, recovery, or the stable Latest promotion.
 
 ```yaml
-docker_release_classification_job: check # Optional: preserve a legacy check name.
 docker_project_release_paths: [Dockerfile, scripts/verify-image-inputs.sh]
 docker_project_build:
   shellcheck: true
