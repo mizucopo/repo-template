@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from enum import Enum
@@ -3524,6 +3525,17 @@ except m.PreparationError as exc:
         cargo = mock_bin / "cargo"
         cargo.write_text('#!/bin/sh\nprintf \'%s\\n\' "$TEST_CARGO_METADATA"\n')
         cargo.chmod(0o755)
+        if sys.platform == "linux":
+            # Ubuntu PR runners lack ditto. Exercise the same app selection and ZIP layout.
+            ditto = mock_bin / "ditto"
+            ditto.write_text(
+                '#!/bin/sh -e\n'
+                'test "$#" -eq 5\n'
+                'test "$1 $2 $3" = "-c -k --keepParent"\n'
+                'cd "${4%/*}"\n'
+                'exec zip -qry "$5" "${4##*/}"\n'
+            )
+            ditto.chmod(0o755)
         result = self.run_process(
             ["bash", "-e", "-o", "pipefail"],
             project,
@@ -3554,6 +3566,17 @@ except m.PreparationError as exc:
         files = [path for path in files if path.is_file()]
         self.assertEqual(len(files), 1, files)
         return files[0]
+
+    def unpack_tauri_app(self, project: Path, artifact: Path) -> Path:
+        extracted = project / "extracted"
+        extracted.mkdir()
+        if sys.platform == "linux":
+            command = ["unzip", "-q", str(artifact), "-d", str(extracted)]
+        else:
+            command = ["ditto", "-x", "-k", str(artifact), str(extracted)]
+        unpacked = self.run_process(command, project)
+        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        return extracted
 
     def test_tauri_macos_artifact_supports_glob_characters_in_app_names(self) -> None:
         result, project = self.copy_template(
@@ -3597,12 +3620,7 @@ except m.PreparationError as exc:
         )
         self.assertEqual(prepared.returncode, 0, prepared.stdout)
         artifact = self.uploaded_tauri_artifact(output)
-        extracted = project / "extracted-custom-target"
-        extracted.mkdir()
-        unpacked = self.run_process(
-            ["ditto", "-x", "-k", str(artifact), str(extracted)], project
-        )
-        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        extracted = self.unpack_tauri_app(project, artifact)
         self.assertEqual(
             (extracted / "Custom App.app/application").read_bytes(),
             b"configured output",
@@ -3644,12 +3662,7 @@ except m.PreparationError as exc:
         self.assertEqual(prepared.returncode, 0, prepared.stdout)
         artifact = self.uploaded_tauri_artifact(output)
         self.assertEqual(artifact.name, "test-project-0.1.0-macos-arm64.zip")
-        extracted = project / "extracted"
-        extracted.mkdir()
-        unpacked = self.run_process(
-            ["ditto", "-x", "-k", str(artifact), str(extracted)], project
-        )
-        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        extracted = self.unpack_tauri_app(project, artifact)
         extracted_app = extracted / app.name
         actual_executable = extracted_app / executable.relative_to(app)
         self.assertEqual(actual_executable.read_bytes(), executable.read_bytes())

@@ -47,6 +47,8 @@ PR と main は同じ `template_tests/test_*.py` を自動収集します。[実
 
 repo-template 本体の PR では、`template-quality-checks` が Ubuntu の回帰テスト全 4 ジョブの成功を確認します。
 
+Tauri の macOS 配布テストでは、Ubuntu 上でテスト用の `zip` と `unzip` を使い、アプリの選択、ZIP 内の配置、実行権限、シンボリックリンクを検証します。macOS の回帰テストと実際の配布では `ditto` を使います。
+
 CI では、Rust CLI を併用し、タグへの採番と起動検証を有効にした Tauri 配布ワークフローを生成し、Actions 用 CodeQL で解析します。
 
 ### マージ後の配布確認が失敗した場合
