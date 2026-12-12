@@ -29,13 +29,12 @@
 } %}
 
 {# Only dependencies generated for this root package are maintained upstream. #}
-{% macro npm_managed_dependencies(chrome, tauri, coverage, environment) -%}
-  {%- set optional = ["@types/chrome", "@vitest/coverage-v8", "jsdom", "vite"] -%}
-  {%- set selected = ["@types/node"] -%}
+{% macro npm_managed_dependencies(chrome, tauri, updater) -%}
+  {%- set optional = ["@types/chrome", "jsdom", "vite"] -%}
+  {%- set selected = ["@types/node", "@vitest/coverage-v8"] -%}
   {%- if chrome %}{% set selected = selected + ["@types/chrome"] %}{% endif -%}
   {%- if tauri %}{% set selected = selected + ["vite"] %}{% endif -%}
-  {%- if coverage %}{% set selected = selected + ["@vitest/coverage-v8"] %}{% endif -%}
-  {%- if environment == "jsdom" %}{% set selected = selected + ["jsdom"] %}{% endif -%}
+  {%- if updater %}{% set selected = selected + ["jsdom"] %}{% endif -%}
   {{- (selected + (npm_dev_tools.keys() | reject("in", optional) | list)) | sort | join(",") -}}
 {%- endmacro %}
 

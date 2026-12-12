@@ -67,7 +67,8 @@ CONFIG = {
                                                "typescript", "vite", "vitest")),
     ),
 }
-EXACT = {CHECKER, WORKFLOW, DEPENDABOT, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
+EXACT = {CHECKER, WORKFLOW, DEPENDABOT, ".node-version", ".python-version", ".oxlintrc.json",
+         ".prettierrc.json", "vitest.config.ts"}
 SUPPORTED_KEYS = {f"{name}:{'.'.join(key)}" for name, keys in CONFIG.items() for key in keys}
 SOURCES = {
     "https://github.com/mizucopo/repo-template.git",
@@ -76,9 +77,6 @@ SOURCES = {
     "ssh://git@github.com/mizucopo/repo-template.git",
     "gh:mizucopo/repo-template",
 }
-
-# Vitest settings are rendered from validated Node profile answers.
-EXACT.add("vitest.config.ts")
 
 
 class PolicyViolation(ValueError):

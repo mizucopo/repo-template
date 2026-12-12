@@ -52,7 +52,6 @@ def render(root):
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "use_gh_actions_tauri_build=true",
         "-d", "tauri_release_commit=tag",
-        "-d", "vitest_environment=jsdom",
         "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
         "-d", "tauri_updater_repository=" + UPDATER_REPOSITORY,
         "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),

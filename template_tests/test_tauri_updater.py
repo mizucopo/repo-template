@@ -45,6 +45,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertFalse((project / ".github/scripts/tauri-updater.py").exists())
         self.assertFalse((project / "docs/tauri-updater.md").exists())
         self.assertFalse((project / "src/lib/updater.ts").exists())
+        self.assertFalse((project / "tests/updater.test.ts").exists())
         workflow = (project / ".github/workflows/tauri-build.yml").read_text()
         self.assertNotIn("TAURI_SIGNING", workflow)
         self.assertIn("notify-homebrew:", workflow)
@@ -57,6 +58,11 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
             f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((project / "tests/updater.test.ts").read_text().startswith(
+            "// @vitest-environment jsdom\n"
+        ))
+        self.assertIn("jsdom", json.loads((project / "package.json").read_text())["devDependencies"])
+        self.assertIn('dependency-name: "jsdom"', (project / ".github/dependabot.yml").read_text())
         release = yaml.safe_load((project / ".github/workflows/tauri-build.yml").read_text())
         jobs = release["jobs"]
         targets = jobs["build"]["strategy"]["matrix"]["include"]
