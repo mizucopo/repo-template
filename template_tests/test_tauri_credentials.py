@@ -20,6 +20,7 @@ ADAPTER = "src-tauri/tests/credential_contract/adapter.rs"
 GUIDE = "docs/tauri-credentials.md"
 WORKFLOW = ".github/workflows/tauri-quality-checks.yml"
 CREDENTIAL_FILES = (GUARD, CONTRACT, ADAPTER, GUIDE)
+TEST_BINARY = "contract-test"
 
 
 class TauriCredentialContractTest(unittest.TestCase):
@@ -43,18 +44,19 @@ class TauriCredentialContractTest(unittest.TestCase):
                 project = self.render(*answers)
                 for path in (*CREDENTIAL_FILES, WORKFLOW):
                     self.assertEqual((project / path).is_file(), enabled, path)
-                if enabled:
-                    workflow = yaml.safe_load((project / WORKFLOW).read_text())
-                    job = workflow["jobs"]["tauri-quality-checks"]
-                    self.assertEqual(job["runs-on"], "ubuntu-latest")
-                    self.assertIn(f"python3 {GUARD}", [step.get("run") for step in job["steps"]])
-                    self.assertIn(
-                        "[Platform::Macos, Platform::Linux, Platform::Windows]",
-                        (project / CONTRACT).read_text(),
-                    )
-                    if shutil.which("rustfmt"):
-                        sources = [str(project / path) for path in (CONTRACT, ADAPTER)]
-                        subprocess.run(["rustfmt", "--edition", "2024", "--check", *sources], check=True)
+                if not enabled:
+                    continue
+                workflow = yaml.safe_load((project / WORKFLOW).read_text())
+                job = workflow["jobs"]["tauri-quality-checks"]
+                self.assertEqual(job["runs-on"], "ubuntu-latest")
+                self.assertIn(f"python3 {GUARD}", [step.get("run") for step in job["steps"]])
+                self.assertIn(
+                    "[Platform::Macos, Platform::Linux, Platform::Windows]",
+                    (project / CONTRACT).read_text(),
+                )
+                if shutil.which("rustfmt"):
+                    sources = [str(project / path) for path in (CONTRACT, ADAPTER)]
+                    subprocess.run(["rustfmt", "--edition", "2024", "--check", *sources], check=True)
 
     def test_removed_options_cannot_change_the_contract(self):
         default = self.render("use_tauri=true")
@@ -117,20 +119,24 @@ esac
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def run_contract(self, project, *args):
+        executable = project / TEST_BINARY
+        subprocess.run(
+            ["rustc", "--edition", "2024", "--test", str(project / CONTRACT), "-o", str(executable)],
+            check=True, capture_output=True, text=True, timeout=60,
+        )
+        return subprocess.run([str(executable), *args], capture_output=True, text=True, timeout=20)
+
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_unapproved_legacy_store_access_is_rejected(self):
         project = self.render("use_tauri=true")
-        source = project / CONTRACT
         adapter = project / ADAPTER
         fixture = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
-        executable = project / "contract-test"
         test_name = "unapproved_legacy_store_is_untouched"
 
         def run(code):
             adapter.write_text(code)
-            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
-                           check=True, capture_output=True, text=True, timeout=60)
-            return subprocess.run([str(executable), "--exact", test_name], capture_output=True, text=True, timeout=20)
+            return self.run_contract(project, "--exact", test_name)
 
         passed = run(fixture)
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
@@ -153,16 +159,9 @@ esac
     @unittest.skipUnless(shutil.which("rustc"), "rustc is required")
     def test_generated_contract_exercises_platforms_and_failure_paths(self):
         project = self.render("use_tauri=true")
-        source = project / CONTRACT
         adapter = project / ADAPTER
-        executable = project / "contract-test"
 
-        def compile_and_run():
-            subprocess.run(["rustc", "--edition", "2024", "--test", str(source), "-o", str(executable)],
-                           check=True, capture_output=True, text=True, timeout=60)
-            return subprocess.run([str(executable)], capture_output=True, text=True, timeout=20)
-
-        starter = compile_and_run()
+        starter = self.run_contract(project)
         self.assertNotEqual(starter.returncode, 0, starter.stdout)
         self.assertIn("connect the application and fake store", starter.stdout)
         good = (Path(__file__).parent / "fixtures/tauri_credentials/adapter.rs").read_text()
@@ -175,14 +174,14 @@ esac
             good.replace("Err(()) => Err(()),", "Err(()) => { self.fallback_uses += 1; Ok(fallback.into()) },"),
         )
         adapter.write_text(good)
-        passed = compile_and_run()
+        passed = self.run_contract(project)
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-        listed = subprocess.run([str(executable), "--list"], check=True, capture_output=True, text=True, timeout=20)
+        listed = subprocess.run([str(project / TEST_BINARY), "--list"], check=True, capture_output=True, text=True, timeout=20)
         names = {line.removesuffix(": test") for line in listed.stdout.splitlines() if line.endswith(": test")}
         self.assertEqual(names, runpy.run_path(str(project / GUARD))["REQUIRED"])
         for mutant in mutations:
             with self.subTest(mutant=mutant):
                 self.assertNotEqual(mutant, good, "mutation did not alter fixture")
                 adapter.write_text(mutant)
-                failed = compile_and_run()
+                failed = self.run_contract(project)
                 self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
