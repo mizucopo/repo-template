@@ -1,0 +1,49 @@
+{% from "includes/action_pins.yml.jinja" import action %}  rust-builds:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: {{ '${{ fromJSON(needs.prepare.outputs.rust_matrix) }}' }}
+    runs-on: {{ '${{ matrix.runner }}' }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+      RUST_RELEASE_TARGET: {{ '${{ matrix.target }}' }}
+    steps:
+      - name: Checkout numbering commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+          fetch-depth: 0
+      - name: Set up Python for Rust packaging
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version: "3.14"
+      - name: Install Rust toolchain
+        run: rustup show
+      - name: Build, archive and smoke Rust distribution
+        if: needs.prepare.outputs.finalized != 'true'
+        env:
+          RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python -I .github/scripts/release.py rust-build
+{% if rust_release_verify_existing_script | default('') %}      - name: Verify packaged product behavior
+        if: needs.prepare.outputs.finalized != 'true'
+        env:
+          RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
+          RUST_RELEASE_VERIFY_SCRIPT: {{ rust_release_verify_existing_script | tojson }}
+        run: python -I "./$RUST_RELEASE_VERIFY_SCRIPT" --target "$RUST_RELEASE_TARGET" --output "$RUST_RELEASE_DIR" --verify-existing
+{% endif %}      - name: Retain verified Rust distribution
+        if: needs.prepare.outputs.finalized != 'true'
+        uses: {{ action('actions/upload-artifact') }}
+        with:
+          name: {{ "${{ format('rust-release-{0}', matrix.target) }}" }}
+          path: {{ '${{ runner.temp }}/rust-release/${{ matrix.target }}' }}
+          if-no-files-found: error
+          overwrite: true

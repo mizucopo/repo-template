@@ -80,7 +80,7 @@ rust_verified_distribution:
   compatibility: standard
 ```
 
-`compatibility` は `standard` または `linux-glibc-2.35-macos-14-static-msvc` です。`license_check`、`setup_posix`、`stage`、`smoke_archive` は `scripts/` 配下の `.sh`、`setup_windows` は `.ps1`、`verify_artifacts` は `.py` を指定します。`windows_test` は Cargo のテストターゲット名、`windows_arm_repeat` は `target` と `name` を持つマッピングです。引数や証跡の検査手順は生成先の `docs/native-distribution-configuration.md` にあります。 [Rust・Tauri の共通品質・配布設定のテンプレート](../%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
+`compatibility` は `standard` または `linux-glibc-2.35-macos-14-static-msvc` です。`license_check`、`setup_posix`、`stage`、`smoke_archive` は `scripts/` 配下の `.sh`、`setup_windows` は `.ps1`、`verify_artifacts` は `.py` を指定します。`windows_test` は Cargo のテストターゲット名、`windows_arm_repeat` は `target` と `name` を持つマッピングです。引数や証跡の検査手順は生成先の `docs/native-distribution-configuration.md` にあります。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
 
 ## Chrome 拡張と Tauri
 
@@ -126,7 +126,7 @@ rust_verified_distribution:
 | `tauri_credential_allow_legacy_race` | `false` | 認証情報の検証と旧資格情報の移行が有効なときに表示。旧版との同時更新で値が失われる挙動を明示承認済みの場合に限り `true` を選びます。 |
 | `tauri_credential_retired_cleanup` | `false` | `tauri_credential_contract=true` で表示。`true` で完全に廃止した資格情報を猶予期間後に整理するテストを必須にします。 |
 
-アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。認証情報のテスト手順は生成先の `docs/tauri-credentials.md` にあります。 [Tauri 認証情報の検証ガイドのテンプレート](../%7B%25%20if%20use_tauri%20and%20tauri_credential_contract%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
+アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。認証情報のテスト手順は生成先の `docs/tauri-credentials.md` にあります。 [Tauri 認証情報の検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_tauri%20and%20tauri_credential_contract%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
 
 ## CI・セキュリティ・依存更新
 
@@ -139,7 +139,7 @@ rust_verified_distribution:
 | `tauri_native_pr_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` かつネイティブ PR が有効なときに表示。[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。既存の Linux 品質チェックも実行します。 |
 | `tauri_native_pr_distribution` | `false` | `use_tauri=true` かつネイティブ PR が有効なときに表示。`true` で対象ランナー上の Tauri ZIP 作成・展開・起動検証を追加します。 |
 
-Rust CLI では `rust_release_targets` で対象を選びます。生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../%7B%25%20if%20use_gh_actions_native_pr%20%7C%20default%28false%29%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
+Rust CLI では `rust_release_targets` で対象を選びます。生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_gh_actions_native_pr%20%7C%20default%28false%29%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
 ### セキュリティ検査と共通ポリシー
 
@@ -159,6 +159,8 @@ Rust CLI では `rust_release_targets` で対象を選びます。生成先の `
 | --- | --- | --- |
 | `use_dependabot_github_actions` | 下記の条件で決定 | `true` で GitHub Actions の依存を週次で更新する設定を追加します。 |
 | `dependabot_root_npm_group_exclude_patterns` | `[]` | Chrome 拡張または Tauri で表示。ルート npm の `minor-and-patch` グループから外す依存名・パターンを文字列リストで指定します。例は `["pdfmake"]` です。空文字列や前後に空白がある値は使えません。 |
+
+共通ポリシーが有効なとき、[共通 Action 一覧](../../includes/action_pins.yml.jinja) にある依存のバージョン更新は repo-template で行い、Copier で配布します。Dependabot の除外は依存名単位なので、独自ワークフローで同名の Action を使う場合も対象です。独自の参照は Copier 更新時に併せて確認してください。
 
 `use_dependabot_github_actions` は、次のいずれかが有効なら既定で `true`、それ以外は `false` です。
 
@@ -220,11 +222,11 @@ tauri_distribution_smoke: true
 tauri_distribution_licenses: ["licenses/NOTICE.txt"]
 ```
 
-ZIP の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
+ZIP の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20%28use_tauri%20and%20%28use_gh_actions_tauri_build%20or%20tauri_native_pr_distribution%29%29%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
 
 ## Docker
 
-Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
+Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
 
 ### 基本設定と依存更新
 
@@ -310,7 +312,7 @@ docker_project_upstream_version_format: semver-python
 | `docker_project_build` | `{}` | プロジェクト Docker パイプラインの `upstream-revision` で表示。`extended` イメージの Dockerfile・ビルド引数・スモークなどをマッピングで宣言します。空でない設定には、Python・Rust CLI・Chrome 拡張・Tauri を有効にせず、`version` ファイルを使う構成が必要です。 |
 | `docker_project_release_paths` | `[]` | プロジェクト Docker パイプラインが有効なときに表示。公開計画に含める追加ファイルのリポジトリ相対パスのリスト。glob、`.`・`..`・`.git` のパス要素は使えません。 |
 
-単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../%7B%25%20if%20use_gh_actions_docker_project_pipeline%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
+単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../../template/docs/%7B%25%20if%20use_gh_actions_docker_project_pipeline%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
 
 ```yaml
 use_docker: true

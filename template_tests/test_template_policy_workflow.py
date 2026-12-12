@@ -9,33 +9,17 @@ from pathlib import Path
 
 import yaml
 
-REPO = Path(__file__).resolve().parents[1]
-WORKFLOW = ".github/workflows/repo-template-policy.yml"
+from template_tests.template_source import REPO_ROOT
+from template_tests.test_template_policy import CHECKER, WORKFLOW, create_canonical_template, git, record
+
 PR_TARGET = ".github/workflows/repo-template-policy-target.yml"
-CHECKER = ".github/scripts/check-template-policy.py"
 
 
-def git(repo, *args):
-    return subprocess.check_output(
-        ["git", "-C", str(repo), *args],
-        text=True, stderr=subprocess.STDOUT, timeout=30,
-    ).strip()
-
-
-def record(repo, message):
-    git(repo, "add", "--all")
-    git(
-        repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-        "commit", "-m", message,
-    )
-    return git(repo, "rev-parse", "HEAD")
-
-
-def render(dest, *answers):
+def render(dest, *answers, template=REPO_ROOT):
     subprocess.run(
         [sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks",
          "--defaults", "--vcs-ref", "HEAD", *sum((["-d", value] for value in answers), []),
-         str(REPO), str(dest)],
+         str(template), str(dest)],
         text=True, capture_output=True, check=True, timeout=120,
     )
     return yaml.load((dest / WORKFLOW).read_text(), Loader=yaml.BaseLoader)
@@ -184,10 +168,12 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual("", output.read_text())
 
     def test_advisory_fetches_and_validates_exact_merge_without_checkout(self):
-        standard = render(self.trusted, "use_repo_template_policy=true")
+        canonical = self.root / "canonical-template"
+        create_canonical_template(canonical)
+        standard = render(self.trusted, "use_repo_template_policy=true", template=canonical)
         steps = standard["jobs"]["repo-template-policy"]["steps"]
         answers = self.trusted / ".copier-answers.yml"
-        answers.write_text(answers.read_text().replace(str(REPO), "gh:mizucopo/repo-template"))
+        answers.write_text(answers.read_text().replace(str(canonical), "gh:mizucopo/repo-template"))
         git(self.trusted, "init", "--quiet", "-b", "main")
         stale_base = record(self.trusted, "Install common policy")
         source = self.root / "pull-source"
@@ -208,10 +194,12 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "merge", "--no-ff", "topic", "-m", "Simulate current GitHub merge ref")
         merge = git(source, "rev-parse", "HEAD")
+        git(source, "update-ref", "refs/heads/main", base)
+        for number in (17, 18, 21):
+            git(source, "update-ref", f"refs/pull/{number}/head", head)
         git(source, "update-ref", "refs/pull/17/merge", merge)
         git(source, "update-ref", "refs/pull/18/merge", stale_merge)
         git(self.trusted, "remote", "add", "origin", source.as_uri())
-        git(self.root, "clone", "--quiet", "--no-local", str(REPO), "canonical-template")
         env = {
             **os.environ,
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
@@ -221,6 +209,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
             "GITHUB_SERVER_URL": "https://github.com",
             "GITHUB_REPOSITORY": "example/project",
+            "GITHUB_REF": "refs/heads/main",
         }
 
         def step_result(step, **overrides):
@@ -255,9 +244,10 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
             git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "merge", "--no-ff", changed_head, "-m", "Simulate unapproved GitHub merge ref")
             git(source, "update-ref", f"refs/pull/{number}/merge", "HEAD")
+            git(source, "update-ref", f"refs/pull/{number}/head", changed_head)
         self.assertFalse((source / PR_TARGET).exists())
         # The base workflow examines the merge candidate even when its copy of the trigger is gone.
-        rejected = check((19, renamed_head), (20, removed_head), (17, head))
+        rejected = check((19, renamed_head), (20, removed_head), (18, head), (17, head))
         self.assertNotEqual(0, rejected.returncode)
         self.assertEqual(2, rejected.stderr.count("unapproved local changes"))
         self.assertEqual(2, rejected.stderr.count(PR_TARGET))
@@ -266,19 +256,48 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         summary = (self.root / "summary").read_text()
         self.assertIn(f"/pull/19) at `{renamed_head}`", summary)
         self.assertIn(f"/pull/20) at `{removed_head}`", summary)
-        self.assertEqual(2, summary.count("Failed. See the job log for details."))
+        self.assertEqual(2, summary.count("Policy violation."))
+        self.assertEqual(1, summary.count("Not checked."))
+        self.assertIn("stale after 3 attempts", summary)
+        self.assertTrue(summary.rstrip().endswith("Passed."))
 
         wrong_source = check((17, base))
         self.assertNotEqual(0, wrong_source.returncode)
-        self.assertIn("does not match the selected base and head", wrong_source.stdout)
-        wrong_base = check((18, head))
-        self.assertNotEqual(0, wrong_base.returncode)
-        self.assertIn("does not match the selected base and head", wrong_base.stdout)
+        self.assertIn("PR #17 not checked. Base or head changed", wrong_source.stdout)
         invalid_base = step_result(steps[0], POLICY_BASE_SHA="")
         self.assertNotEqual(0, invalid_base.returncode)
         missing_ref = check((21, head))
         self.assertNotEqual(0, missing_ref.returncode)
-        self.assertIn("Could not read the proposed merge for PR #21", missing_ref.stdout)
+        self.assertIn("PR #21 not checked. Merge candidate unavailable", missing_ref.stdout)
+
+        # Change the remote between fetches without relying on real-time races.
+        pause = self.root / "sleep"
+        env["PATH"] = str(self.root) + os.pathsep + env["PATH"]
+        for ref, replacement in (
+            ("refs/heads/main", stale_base),
+            ("refs/pull/18/head", renamed_head),
+            ("refs/pull/18/merge", merge),
+        ):
+            with self.subTest(ref=ref):
+                original = git(source, "rev-parse", ref)
+                pause.write_text(f"#!/bin/sh\ngit -C pull-source update-ref {ref} {replacement}\n")
+                pause.chmod(0o755)
+                retry = check((18, head))
+                git(source, "update-ref", ref, original)
+                if ref.endswith("/merge"):
+                    self.assertEqual(0, retry.returncode, retry.stdout + retry.stderr)
+                else:
+                    self.assertNotEqual(0, retry.returncode)
+                    self.assertIn("PR #18 not checked. Base or head changed", retry.stdout)
+                    self.assertNotIn("no unapproved managed changes", retry.stdout)
+
+        # The check itself may finish after the PR has advanced.
+        checker = self.root / "python"
+        checker.write_text(f"#!/bin/sh\ngit -C pull-source update-ref refs/pull/17/head {renamed_head}\n")
+        checker.chmod(0o755)
+        changed = check((17, head))
+        self.assertNotEqual(0, changed.returncode)
+        self.assertIn("PR #17 not checked. Base or head changed during the check", changed.stdout)
 
         (self.trusted / CHECKER).unlink()
         without_policy = record(self.trusted, "Represent pre-adoption base")

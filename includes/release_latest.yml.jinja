@@ -1,0 +1,42 @@
+{% from 'includes/action_pins.yml.jinja' import action -%}
+{% from 'includes/dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
+{% macro read_latest_state(name='Check newest completed release') %}      - name: {{ name }}
+        id: latest-state
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python3 -I .github/scripts/release.py latest
+{%- endmacro %}
+
+{% macro publish_latest_image(login_username, aws_region=none, auth_separator='') %}      - name: Set up Docker Buildx
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        uses: {{ action('docker/setup-buildx-action') }}
+{{ auth_separator }}{% if aws_region is not none %}      - name: Configure AWS credentials
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        uses: {{ action('aws-actions/configure-aws-credentials') }}
+        with:
+          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
+          aws-region: {{ aws_region }}
+      - name: Login to Amazon ECR
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        uses: {{ action('aws-actions/amazon-ecr-login') }}
+{% else %}      - name: Login to Docker Hub
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        uses: {{ action('docker/login-action') }}
+        with:
+          username: {{ login_username | tojson }}
+          password: {{ dockerhub_token() }}
+{% endif %}{{ auth_separator }}      - name: Publish latest image
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        env:
+          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
+          TAG: {{ '${{ steps.latest-state.outputs.image_tag }}' }}
+        run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"
+{%- endmacro %}
+
+{% macro mark_github_release_latest(token='${{ github.token }}') %}      - name: Mark GitHub Release as latest
+        if: steps.latest-state.outputs.promote_latest == 'true'
+        env:
+          GH_TOKEN: {{ token }}
+          TAG: {{ '${{ steps.latest-state.outputs.release_tag }}' }}
+        run: gh release edit "$TAG" --latest
+{%- endmacro %}

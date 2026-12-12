@@ -1,0 +1,37 @@
+{% from "includes/action_pins.yml.jinja" import action -%}
+{% from 'includes/dockerhub_auth.yml.jinja' import dockerhub_token with context %}  cleanup-image-owners:
+    needs: [prepare, release, promote-latest]
+    if: {{ '${{' }} !cancelled() && needs.prepare.outputs.publish == 'true' && needs.release.result == 'success' && (needs.promote-latest.result == 'success' || needs.promote-latest.result == 'skipped') {{ '}}' }}
+    permissions:
+      contents: write
+      actions: read
+{% if use_aws_ecr %}      id-token: write
+{% endif %}    runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+{% if not use_aws_ecr %}      DOCKERHUB_USERNAME: {{ (docker_project_login_username if use_gh_actions_docker_project_pipeline else docker_login_username) | tojson }}
+      DOCKERHUB_TOKEN: {{ dockerhub_token() }}
+{% endif %}    steps:
+      - name: Checkout numbering commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+          fetch-depth: 0
+
+{% include 'includes/release_checkout.yml.jinja' %}{% if use_aws_ecr %}
+      - name: Configure AWS credentials
+        uses: {{ action('aws-actions/configure-aws-credentials') }}
+        with:
+          role-to-assume: {{ '${{ secrets.AWS_ROLE_ARN }}' }}
+          aws-region: {{ aws_region }}
+{% endif %}
+{% if use_rust and not use_gh_actions_docker_project_pipeline %}      - name: Download verified Rust distributions
+        uses: {{ action('actions/download-artifact') }}
+        with:
+          pattern: rust-release-*
+          path: {{ '${{ runner.temp }}/rust-release' }}
+{% endif %}      - name: Retain image digests and remove completed ownership markers
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+{% if use_rust and not use_gh_actions_docker_project_pipeline %}          RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
+{% endif %}        run: python3 -I .github/scripts/release.py image-owner-complete

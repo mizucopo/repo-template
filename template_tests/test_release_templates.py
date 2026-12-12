@@ -518,7 +518,7 @@ class ReleaseTemplateTest(unittest.TestCase):
                         )
 
     def test_copier_update_migrates_upstream_classification_without_resetting_project(self):
-        script_path = next(test_template.REPO_ROOT.glob(".github/*scripts*/release.py.jinja"))
+        script_path = next(test_template.TEMPLATE.glob(".github/*scripts*/release.py.jinja"))
         current_script = script_path.read_text()
         rendered = self.render(
             "use_python=false", "use_docker=true",
@@ -528,7 +528,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         # The former upstream-revision classification command exited without a PR event.
         previous_script = "#!/usr/bin/env python3\n"
         template, template_script = self.helper.create_versioned_template(
-            str(script_path.relative_to(test_template.REPO_ROOT)), previous_script
+            str(script_path.relative_to(test_template.TEMPLATE)), previous_script
         )
         project = self.helper.create_versioned_project(
             template, "use_python=false", "use_docker=true",
@@ -590,7 +590,7 @@ class ReleaseTemplateTest(unittest.TestCase):
         self.assertFalse(list(project.rglob("*.rej")))
 
     def test_copier_update_preserves_project_owned_release_policy(self):
-        current_guide = (test_template.REPO_ROOT / "CONTRIBUTING.md.jinja").read_text()
+        current_guide = (test_template.TEMPLATE / "CONTRIBUTING.md.jinja").read_text()
         previous_guide = (
             current_guide.rsplit("{% else %}", 1)[0]
             + "{% else %}\n"

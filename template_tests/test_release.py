@@ -3179,7 +3179,7 @@ else:
         result = number_release(m, self.git, self.gh, "19")
         image = "image-" + result["release_tag"]
         owner = next(
-            ROOT.joinpath(".github").rglob("manage-docker-image-owner.sh.jinja")
+            test_template.TEMPLATE.joinpath(".github").rglob("manage-docker-image-owner.sh.jinja")
         )
         env = {**os.environ, "RELEASE_SHA": result["release_sha"]}
         for action in ["record", "record", "verify"]:

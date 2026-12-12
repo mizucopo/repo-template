@@ -1,0 +1,453 @@
+{% from "includes/tauri_platforms.jinja" import tauri_platforms -%}
+TAURI_RECEIPT = "Repo-Template-Tauri-Distribution"
+TAURI_WORKFLOW = ".github/workflows/tauri-build.yml"
+TAURI_GRACE_SECONDS = 3600
+TAURI_RETRY_MAX_AGE = 29 * 86400
+HOSTED_RUNNER_UNACQUIRED = (
+    "The job was not acquired by Runner of type hosted even after multiple attempts"
+)
+TAURI_PLATFORMS = {{ tauri_platforms.values() | map(attribute=0) | list | tojson }}
+TAURI_RELEASE_PLATFORMS = {{ tauri_platforms.items() | selectattr('0', 'in', tauri_release_targets) | map(attribute='1.0') | list | tojson }}
+REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+RELEASE_ALERT_BOT = "github-actions[bot]"
+
+
+def tauri_tag_trailers(plan, version, run_id, head, event_path):
+    event = json.loads(event_path.read_text())
+    repository = event["repository"]["full_name"]
+    require(
+        isinstance(repository, str) and REPOSITORY_NAME.fullmatch(repository),
+        "Invalid Tauri event repository",
+    )
+    receipt = {
+        "repository": repository,
+        "head": head,
+        "run": run_id,
+        "platforms": TAURI_RELEASE_PLATFORMS,
+        "version": version,
+        "prerelease": plan["is_prerelease"],
+    }
+    # This annotation is pushed with the tag, even if prepare is cancelled
+    # before it emits outputs. Keep the numbering tag's subject intact.
+    return f"\n{TAURI_RECEIPT}: {canonical(receipt).decode().strip()}\n"
+
+
+def tauri_tag_annotations(git, *refs):
+    rows = git.command(
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(taggerdate:unix)%00"
+        f"%(trailers:key={TAURI_RECEIPT},valueonly,unfold)%00",
+        *(refs or ("refs/tags",)),
+    )
+    return [row for row in rows.split(b"\0\n") if row.rpartition(b"\0")[2].strip()]
+
+
+def tauri_tag_receipt(git, row, prefix="refs/tags/"):
+    ref, oid, commit, created, receipt_json = row.decode().split("\0")
+    tag = ref.removeprefix(prefix)
+    receipt = json.loads(receipt_json)
+    require(
+        SEMVER.fullmatch(tag)
+        and SHA.fullmatch(oid)
+        and SHA.fullmatch(commit)
+        and created.isdecimal()
+        and REPOSITORY_NAME.fullmatch(receipt["repository"])
+        and SHA.fullmatch(receipt["head"])
+        and re.fullmatch(r"[1-9][0-9]*", receipt["run"])
+        and receipt["version"] == tag
+        and type(receipt["prerelease"]) is bool
+        and isinstance(receipt["platforms"], list)
+        and bool(receipt["platforms"])
+        and len(set(receipt["platforms"])) == len(receipt["platforms"])
+        and set(receipt["platforms"]) <= set(TAURI_PLATFORMS),
+        f"Invalid Tauri distribution annotation on {tag!r}",
+    )
+    record = record_at(git, commit)
+    require(
+        record and record["Tag"] == tag and record["Run"] == receipt["run"]
+        and publication_at(git, commit)["is_prerelease"] == receipt["prerelease"],
+        f"Tauri tag {tag} does not match its numbering record",
+    )
+    return {
+        **receipt, "tag": tag, "oid": oid, "commit": commit, "created": int(created),
+        "source": record["Source"],
+    }
+
+
+def tauri_releases(gh):
+    releases = gh.pages("/releases")
+    require(
+        all(
+            isinstance(release.get("tag_name"), str) and release["tag_name"]
+            for release in releases
+        ),
+        "Invalid GitHub Release in Tauri release lookup",
+    )
+    return releases
+
+
+def tauri_release_state(receipt, releases):
+    tag = receipt["tag"]
+    matches = [release for release in releases if release.get("tag_name") == tag]
+    require(len(matches) <= 1, f"Multiple GitHub Releases match Tauri tag {tag}")
+    release = matches[0] if matches else None
+    uploaded = set()
+    if release is not None:
+        require(
+            type(release["draft"]) is bool
+            and type(release["prerelease"]) is bool
+            and isinstance(release["assets"], list),
+            f"Invalid GitHub Release state for {tag}",
+        )
+        uploaded = {
+            asset["name"] for asset in release["assets"]
+            if asset["state"] == "uploaded"
+            and type(asset["size"]) is int and asset["size"] > 0
+        }
+    name = receipt["repository"].split("/")[1]
+    missing = [
+        zip_name for platform in receipt["platforms"]
+        if (zip_name := f"{name}-{receipt['version']}-{platform}.zip") not in uploaded
+    ]
+    if release is None:
+        return "unpublished", missing, False
+    if release["draft"]:
+        return "draft", missing, False
+    if release["prerelease"] != receipt["prerelease"]:
+        return "published with unexpected prerelease setting", missing, True
+    return ("published with missing ZIPs" if missing else "complete"), missing, True
+
+
+def tauri_stable_successors(receipt, receipts, main_positions):
+    position = main_positions.get(receipt["source"])
+    if receipt["prerelease"] or position is None:
+        return []
+    version = version_key(receipt["version"], "semver")
+    return [
+        candidate for candidate in receipts
+        if not candidate["prerelease"]
+        and main_positions.get(candidate["source"], position) < position
+        and version_key(candidate["version"], "semver") > version
+        and set(receipt["platforms"]) <= set(candidate["platforms"])
+    ]
+
+
+def tauri_tag_unchanged(gh, receipt):
+    tag = parse.quote(receipt["tag"], safe="")
+    ref = gh.repo(f"/git/ref/tags/{tag}", missing=True)
+    return bool(
+        ref and ref["object"]["type"] == "tag" and ref["object"]["sha"] == receipt["oid"]
+    )
+
+
+def tauri_recovery_tag(gh, receipt, successors, releases):
+    for candidate in successors:
+        try:
+            if (
+                tauri_release_state(candidate, releases)[0] == "complete"
+                and tauri_tag_unchanged(gh, candidate)
+                and tauri_tag_unchanged(gh, receipt)
+            ):
+                return candidate["tag"]
+        except (PreparationError, KeyError, ValueError, TypeError):
+            # Recovery requires verifiable publication and tag identity.
+            continue
+    return None
+
+
+def tauri_fetch_successor(git, gh, tag):
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    endpoint = parse.urlsplit(server)
+    require(
+        endpoint.scheme == "https"
+        and endpoint.hostname
+        and endpoint.username is None
+        and endpoint.password is None
+        and REPOSITORY_NAME.fullmatch(gh.repository),
+        "Invalid GitHub repository endpoint for Tauri monitor",
+    )
+    url = f"{server.rstrip('/')}/{gh.repository}.git"
+    authorization = base64.b64encode(f"x-access-token:{os.environ['GH_TOKEN']}".encode()).decode()
+    main_ref = "refs/tauri-monitor/main"
+    tag_ref = f"refs/tauri-monitor/tags/{tag}"
+    # Refresh proof without changing the checkout or persisting the workflow token.
+    git.command(
+        "-c", "http.followRedirects=false", "fetch", "--no-tags", "--no-recurse-submodules",
+        url, f"+refs/heads/main:{main_ref}",
+        f"+refs/tags/{tag}:{tag_ref}",
+        env={
+            **os.environ,
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"http.{url}.extraHeader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {authorization}",
+            "GIT_TERMINAL_PROMPT": "0",
+        },
+    )
+    positions = {sha: index for index, sha in enumerate(git.ancestors(main_ref))}
+    receipts = [
+        tauri_tag_receipt(git, row, "refs/tauri-monitor/tags/")
+        for row in tauri_tag_annotations(git, tag_ref)
+    ]
+    return receipts, positions
+
+
+def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
+    successors = tauri_stable_successors(receipt, receipts, positions)
+    if tag := tauri_recovery_tag(gh, receipt, successors, releases):
+        return tag
+    if receipt["prerelease"] or receipt["source"] not in positions:
+        return None
+    # A release can become public after checkout, even if its tag and source
+    # were not available in the checked-out refs.
+    seen_tags = {r["tag"] for r in receipts if r["source"] in positions}
+    version = version_key(receipt["version"], "semver")
+    for release in releases:
+        tag = release.get("tag_name")
+        if (
+            not isinstance(tag, str) or tag in seen_tags or not SEMVER.fullmatch(tag)
+            or version_key(tag, "semver") <= version
+        ):
+            continue
+        seen_tags.add(tag)
+        try:
+            if tauri_release_state(
+                {**receipt, "tag": tag, "version": tag, "repository": gh.repository},
+                releases,
+            )[0] != "complete":
+                continue
+            refreshed, refreshed_positions = tauri_fetch_successor(git, gh, tag)
+            successors = tauri_stable_successors(receipt, refreshed, refreshed_positions)
+            if verified := tauri_recovery_tag(gh, receipt, successors, releases):
+                return verified
+        except (PreparationError, KeyError, ValueError, TypeError):
+            # Missing or malformed proof for one tag leaves other candidates and alerts eligible.
+            continue
+    return None
+
+
+def tauri_original_run(gh, receipt):
+    run_id = receipt["run"]
+    run = gh.repo(f"/actions/runs/{run_id}", missing=True)
+    if run is None:
+        return None
+    require(
+        isinstance(run, dict)
+        and run.get("id") == int(run_id)
+        and run.get("head_sha") == receipt["head"]
+        and run.get("head_branch") == "main"
+        and run.get("path") == TAURI_WORKFLOW
+        and run.get("event") in {"push", "workflow_dispatch"}
+        and isinstance(run.get("status"), str)
+        and "conclusion" in run
+        and (run["conclusion"] is None or isinstance(run["conclusion"], str))
+        and type(run.get("run_attempt")) is int
+        and run["run_attempt"] > 0,
+        f"Invalid GitHub Actions run {run_id} for Tauri release {receipt['tag']}",
+    )
+    return run
+
+
+def tauri_confirmed_runner_failure(gh, receipt):
+    allowed = {"preflight", "quality", "publish"}
+    allowed.update(f"Build {platform}" for platform in receipt["platforms"])
+    jobs = gh.pages(f"/actions/runs/{receipt['run']}/attempts/1/jobs", key="jobs")
+    failed = [job for job in jobs if job["conclusion"] not in {"success", "skipped"}]
+    if not failed or any(
+        job["name"] not in allowed
+        or job["status"] != "completed"
+        or job["conclusion"] not in {"failure", "cancelled"}
+        or job["runner_id"] != 0
+        or job["runner_name"] not in {"", None}
+        or job["steps"] != []
+        for job in failed
+    ):
+        return False
+    for job in failed:
+        check = gh.repo(f"/check-runs/{job['id']}")
+        if (
+            check["app"]["slug"] != "github-actions"
+            or check["head_sha"] != receipt["head"]
+            or check["status"] != "completed"
+            or check["conclusion"] != job["conclusion"]
+        ):
+            return False
+        failures = {
+            item["message"] for item in gh.pages(f"/check-runs/{job['id']}/annotations")
+            if item["annotation_level"] == "failure"
+        }
+        if failures != {HOSTED_RUNNER_UNACQUIRED}:
+            return False
+    return True
+
+
+def tauri_retry(gh, receipt, recovery_tag):
+    run_id, tag, commit = receipt["run"], receipt["tag"], receipt["commit"]
+    context = f"repo-template/tauri-retry/{run_id}"
+    try:
+        statuses = gh.pages(f"/commits/{commit}/statuses")
+        if any(status["context"] == context for status in statuses):
+            return False
+        if not tauri_confirmed_runner_failure(gh, receipt):
+            return False
+        if not tauri_tag_unchanged(gh, receipt):
+            return False
+    except (PreparationError, KeyError, ValueError, TypeError):
+        # Missing or ambiguous evidence leaves recovery to the maintainer.
+        return False
+    if recovery_tag(tauri_releases(gh)):
+        return False
+    try:
+        # Reserve before POST so a lost response cannot cause a second attempt.
+        gh.repo(f"/statuses/{commit}", method="POST", payload={
+            "state": "success",
+            "context": context,
+            "description": "Automatic Tauri release retry reserved",
+        })
+    except (PreparationError, KeyError, ValueError, TypeError):
+        return False
+    releases = tauri_releases(gh)
+    if tauri_release_state(receipt, releases)[2] or recovery_tag(releases):
+        return False
+    current = tauri_original_run(gh, receipt)
+    if not current or (
+        current["status"], current["conclusion"], current["run_attempt"]
+    ) != (
+        "completed", "failure", 1,
+    ):
+        return False
+    try:
+        gh.repo(f"/actions/runs/{run_id}/rerun-failed-jobs", method="POST")
+        print(f"Requested failed-job rerun for Tauri tag {tag} (run {run_id})")
+    except PreparationError:
+        print(
+            f"::warning::Could not confirm the retry request for Tauri tag "
+            f"{tag} (run {run_id})"
+        )
+    # Check the resulting attempt in the next independent scan.
+    return True
+
+
+def tauri_alert(gh, receipt, run, recovery_tag):
+    tag, run_id = receipt["tag"], receipt["run"]
+    creator = parse.quote(RELEASE_ALERT_BOT, safe="")
+    issues = gh.pages(f"/issues?state=all&creator={creator}")
+    # Distribution can recover while the Issue lookup is in progress.
+    releases = tauri_releases(gh)
+    state, missing, published = tauri_release_state(receipt, releases)
+    if state == "complete":
+        print(f"Distribution for Tauri release {tag} is complete.")
+        return
+    if not published and tauri_log_recovery(
+        receipt, state, missing, run, recovery_tag(releases)
+    ):
+        return
+
+    fingerprint = hashlib.sha256(canonical([tag, state, sorted(missing)])).hexdigest()
+    marker = f"<!-- repo-template:tauri-release-alert:{fingerprint} -->"
+    for issue in issues:
+        if issue.get("pull_request") is not None:
+            continue
+        author, body = issue["user"], issue["body"]
+        require(
+            (
+                author is None
+                or isinstance(author, dict)
+                and isinstance(author.get("login"), str)
+            )
+            and (body is None or isinstance(body, str)),
+            "Invalid GitHub Issue in Tauri release alert lookup",
+        )
+        if (
+            author
+            and author["login"] == RELEASE_ALERT_BOT
+            and marker in (body or "").splitlines()
+        ):
+            return
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    url = f"{server}/{gh.repository}/actions/runs/{run_id}"
+    missing_list = "\n".join(f"- `{name}`" for name in missing) or "- None"
+    result = run["conclusion"] if run else "unavailable"
+    gh.repo("/issues", method="POST", payload={
+        "title": f"Tauri release {tag} is {state}",
+        "body": (
+            f"Tag `{tag}` is {state}.\n\n"
+            f"Required ZIPs missing or incompletely uploaded\n{missing_list}\n\n"
+            f"Original Actions run ({result})\n{url}\n\n{marker}"
+        ),
+    })
+
+
+def monitor_tauri_releases(git, gh, now):
+    annotations = tauri_tag_annotations(git)
+    if not annotations:
+        return
+    releases = tauri_releases(gh)
+    failed = False
+    receipts = []
+    for annotation in annotations:
+        try:
+            receipts.append(tauri_tag_receipt(git, annotation))
+        except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
+            tag = annotation.partition(b"\0")[0].decode(errors="replace")
+            print(
+                f"::error::Could not check Tauri release {tag!r}: {exc}",
+                file=sys.stderr,
+            )
+            failed = True
+    # First-parent positions also cover releases whose numbering commits live only on tags.
+    main_positions = {sha: index for index, sha in enumerate(git.ancestors("HEAD"))}
+    for receipt in receipts:
+        try:
+            monitor_tauri_release(git, gh, receipt, receipts, main_positions, releases, now)
+        except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
+            print(
+                f"::error::Could not check Tauri release {receipt['tag']!r}: {exc}",
+                file=sys.stderr,
+            )
+            failed = True
+    require(not failed, "Some Tauri releases could not be checked")
+
+
+def tauri_log_recovery(receipt, state, missing, run, tag):
+    if not tag:
+        return False
+    result = f"{run['conclusion']}, attempt {run['run_attempt']}" if run else "unavailable"
+    missing_list = ", ".join(missing) or "none"
+    print(
+        f"Tauri release {receipt['tag']} is {state}; required ZIPs missing: {missing_list}. "
+        f"Original run {receipt['run']} ({result}). Distribution recovered in stable {tag}."
+    )
+    return True
+
+
+def monitor_tauri_release(git, gh, receipt, receipts, main_positions, releases, now):
+    state, missing, published = tauri_release_state(receipt, releases)
+    if state == "complete":
+        return
+    run = tauri_original_run(gh, receipt)
+    age = now - receipt["created"]
+    if not tauri_release_due(run, age):
+        return
+    def recovery_tag(releases):
+        return tauri_verified_recovery(git, gh, receipt, receipts, main_positions, releases)
+
+    if not published and tauri_log_recovery(receipt, state, missing, run, recovery_tag(releases)):
+        return
+    if (
+        not published
+        and run and run["conclusion"] == "failure" and run["run_attempt"] == 1
+        and age < TAURI_RETRY_MAX_AGE
+        and tauri_retry(gh, receipt, recovery_tag)
+    ):
+        return
+    # Recheck the run after checking for a retry or a concurrent manual recovery.
+    run = tauri_original_run(gh, receipt)
+    if not tauri_release_due(run, age):
+        return
+    tauri_alert(gh, receipt, run, recovery_tag)
+
+
+def tauri_release_due(run, age):
+    if run and run["status"] != "completed":
+        return False
+    return age >= TAURI_GRACE_SECONDS or bool(run and run["conclusion"] != "success")

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_template_policy import CHECKER, git, record
+from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = {"use_python": False, "use_chrome_extension": True}
@@ -112,7 +112,7 @@ class NodeCommonizationTest(unittest.TestCase):
 
     def test_policy_allows_declarations_but_rejects_rewritten_shared_settings(self):
         canonical = self.root / "template"
-        git(self.root, "clone", "--quiet", "--no-local", str(ROOT), str(canonical))
+        create_canonical_template(canonical)
         inputs = CHROME | {"use_repo_template_policy": True}
         base, _ = self.render("base", inputs, template=canonical)
         emitted, browser = self.render("declared", inputs | BROWSER, template=canonical)
@@ -137,7 +137,7 @@ class NodeCommonizationTest(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-I", str(base / CHECKER), "--base", str(base),
                  "--head", str(candidate), "--template", str(canonical),
-                 "--head-commit", git(candidate, "rev-parse", "HEAD").strip()],
+                 "--head-commit", git(candidate, "rev-parse", "HEAD")],
                 text=True, capture_output=True, timeout=120,
                 env={**os.environ, "COPIER_CACHE_DIR": str(self.root / "policy-cache")},
             )

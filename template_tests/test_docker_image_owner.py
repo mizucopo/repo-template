@@ -346,7 +346,7 @@ class DockerImageOwnerTest(unittest.TestCase):
         helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(helper.doCleanups)
         template = helper.copy_template_repository()
-        source_path = template / "_release_image_ownership.py.jinja"
+        source_path = template / "includes/release_image_ownership.py.jinja"
         source = source_path.read_text()
         check = '''            expected = rust_asset_checksum(git, gh, uploaded)
             require(
@@ -572,8 +572,7 @@ class DockerImageOwnerTest(unittest.TestCase):
 
 class MarkerRefTest(unittest.TestCase):
     def test_exact_ref_idempotence_and_conflicting_owner(self):
-        root = Path(__file__).resolve().parents[1]
-        helper = next(root.glob(".github/*/manage-docker-image-owner.sh.jinja"))
+        helper = next(test_template.TEMPLATE.glob(".github/*/manage-docker-image-owner.sh.jinja"))
         with tempfile.TemporaryDirectory() as directory:
             remote = Path(directory) / "remote.git"
             work = Path(directory) / "work"
@@ -633,8 +632,7 @@ class MarkerRefTest(unittest.TestCase):
                 self.assertNotEqual(owner("remove", tag).returncode, 0)
 
     def test_concurrent_ref_change_is_rejected_by_delete_lease(self):
-        root = Path(__file__).resolve().parents[1]
-        helper = next(root.glob(".github/*/manage-docker-image-owner.sh.jinja"))
+        helper = next(test_template.TEMPLATE.glob(".github/*/manage-docker-image-owner.sh.jinja"))
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory) / "work"
             remote = Path(directory) / "remote.git"

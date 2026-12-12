@@ -1,0 +1,120 @@
+{% from 'includes/action_pins.yml.jinja' import action -%}
+{% from 'includes/rust_quality_steps.yml.jinja' import quality_steps with context %}
+{% set compatibility = rust_verified_distribution.compatibility | default('standard') == 'linux-glibc-2.35-macos-14-static-msvc' %}
+{% macro artifact_directory() %}      - name: Set Rust artifact directory
+        shell: bash
+        run: printf 'RUST_RELEASE_DIR=%s\n' "$RUNNER_TEMP/rust-release" >> "$GITHUB_ENV"
+{% endmacro %}
+{% macro packaging_python() %}      - name: Set up Python for Rust packaging
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version: "3.14"
+{% endmacro %}
+{% macro artifact_download() %}      - name: Download verified Rust distributions
+        uses: {{ action('actions/download-artifact') }}
+        with:
+          pattern: rust-release-*
+          path: {{ '${{ runner.temp }}/rust-release' }}
+{% endmacro %}
+{% macro license_check(condition='') -%}
+{% if rust_verified_distribution.license_check is defined %}      - name: Check locked licenses for every distribution target
+{% if condition %}        if: {{ condition }}
+{% endif %}        env:
+          RUST_LICENSE_CHECK: {{ rust_verified_distribution.license_check | tojson }}
+        run: sh "$RUST_LICENSE_CHECK"
+{% endif %}{% endmacro %}
+{% macro native_steps(pr=false) -%}
+{{ packaging_python() }}
+      - name: Install Rust build and license components
+        run: |
+          rustup show
+          rustup target add "$RUST_RELEASE_TARGET"
+          rustup component add rust-docs rust-src
+
+      - name: Install Linux distribution tools
+        if: runner.os == 'Linux'
+{% if rust_verified_distribution.setup_posix is defined %}        env:
+          RUST_SETUP_POSIX: {{ rust_verified_distribution.setup_posix | tojson }}
+{% endif %}        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl xz-utils pkg-config zlib1g-dev jq binutils
+{% if compatibility %}          test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
+{% endif %}{% if rust_verified_distribution.setup_posix is defined %}          sh "$RUST_SETUP_POSIX" "$RUNNER_TEMP/ffmpeg"
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
+{% elif rust_quality_ffmpeg | default(false) %}          sudo apt-get install --yes --no-install-recommends ffmpeg
+{% endif %}
+      - name: Install macOS distribution tools
+        if: runner.os == 'macOS'
+{% if rust_verified_distribution.setup_posix is defined %}        env:
+          RUST_SETUP_POSIX: {{ rust_verified_distribution.setup_posix | tojson }}
+{% endif %}        run: |
+          brew install gnu-tar jq
+{% if rust_verified_distribution.setup_posix is defined %}          sh "$RUST_SETUP_POSIX" "$RUNNER_TEMP/ffmpeg"
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
+{% elif rust_quality_ffmpeg | default(false) %}          brew install ffmpeg
+{% endif %}{% if rust_verified_distribution.setup_windows is defined %}
+      - name: Install Windows distribution tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUST_SETUP_WINDOWS: {{ rust_verified_distribution.setup_windows | tojson }}
+        run: |
+          & "./$env:RUST_SETUP_WINDOWS" -Prefix (Join-Path $env:RUNNER_TEMP ffmpeg)
+{% endif %}{% if pr and rust_verified_distribution.windows_test is defined %}
+      - name: Check Windows process and distribution contracts first
+        if: runner.os == 'Windows'
+        env:
+          RUST_WINDOWS_TEST: {{ rust_verified_distribution.windows_test | tojson }}
+        run: |
+          sh tests/distribution.sh
+          cargo test --locked --test "$RUST_WINDOWS_TEST" -- --nocapture
+{% endif %}{% if pr and rust_verified_distribution.windows_arm_repeat is defined %}
+      - name: Repeat the native regression test on Windows ARM64
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        env:
+          RUST_WINDOWS_TEST_TARGET: {{ rust_verified_distribution.windows_arm_repeat.target | tojson }}
+          RUST_WINDOWS_TEST_NAME: {{ rust_verified_distribution.windows_arm_repeat.name | tojson }}
+        run: |
+          cargo test --locked --test "$RUST_WINDOWS_TEST_TARGET" "$RUST_WINDOWS_TEST_NAME" -- --exact --list | grep -F "$RUST_WINDOWS_TEST_NAME: test"
+          for attempt in 1 2 3; do
+            echo "Windows ARM64 native test $attempt/3"
+            cargo test --locked --test "$RUST_WINDOWS_TEST_TARGET" "$RUST_WINDOWS_TEST_NAME" -- --exact --nocapture
+          done
+{% endif %}
+{{ quality_steps('Run native quality gate on the distribution builder', 30, windows_nocapture=pr) }}
+{% if compatibility %}      - name: Configure distribution runtime compatibility
+        run: |
+          case "$RUST_RELEASE_TARGET" in
+            aarch64-apple-darwin) echo 'MACOSX_DEPLOYMENT_TARGET=14.0' >> "$GITHUB_ENV" ;;
+            *-pc-windows-msvc) echo 'RUSTFLAGS=-C target-feature=+crt-static' >> "$GITHUB_ENV" ;;
+          esac
+
+{% endif %}      - name: Build, archive and smoke Rust distribution
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        timeout-minutes: 40
+{% if pr %}        run: python -I .github/scripts/rust-verified-distribution.py build
+{% else %}        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python -I .github/scripts/release.py rust-build
+{% endif %}
+{% if rust_verified_distribution.smoke_archive is defined %}      - name: Run clean runtime smoke on the final archive
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        timeout-minutes: 25
+        env:
+          RUST_ARCHIVE_SMOKE: {{ rust_verified_distribution.smoke_archive | tojson }}
+        run: |
+          archive="$(python -I .github/scripts/rust-verified-distribution.py archive-path)"
+          if command -v cygpath > /dev/null 2>&1; then archive="$(cygpath -u "$archive")"; fi
+          sh "$RUST_ARCHIVE_SMOKE" "$RUST_RELEASE_TARGET" "$archive"
+
+{% endif %}      - name: Retain verified Rust distribution
+{% if not pr %}        if: needs.prepare.outputs.finalized != 'true'
+{% endif %}        uses: {{ action('actions/upload-artifact') }}
+        with:
+          name: {{ "${{ format('rust-release-{0}', matrix.target) }}" }}
+          path: {{ '${{ runner.temp }}/rust-release/${{ matrix.target }}' }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: {{ 14 if pr else 30 }}
+          overwrite: true
+{% endmacro %}

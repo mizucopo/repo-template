@@ -1,11 +1,10 @@
-"""Run the template regression suite with per-file and subprocess timings."""
+"""Run the template regression suite with per-worker and subprocess timings."""
 
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from inspect import getattr_static
 from io import StringIO
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,86 +13,51 @@ import time
 import unittest
 from unittest import mock
 
-from template_tests.pr_suite import CORE_MODULES, FULL_ONLY_CASES, REPRESENTATIVE_CASES
-
 TEST_DIRECTORY = Path(__file__).parent
 PR_SHARDS = 4
 PR_WORKERS = 2
 
 
-def pr_tests(suite):
-    tests = {}
-    for module in suite:
-        for test_class in module:
-            for test in test_class:
-                test_id = test.id()
-                if test_id in tests:
-                    raise ValueError(f"duplicate discovered test: {test_id}")
-                tests[test_id] = test
-
-    representatives = {
-        f"{class_name}.{method}"
-        for class_name, methods in REPRESENTATIVE_CASES.items()
-        for method in methods
-    }
-    core = {test_id for test_id in tests if test_id.split(".", 1)[0] in CORE_MODULES}
-    stale = CORE_MODULES - {test_id.split(".", 1)[0] for test_id in core}
-    stale |= FULL_ONLY_CASES - core
-    stale |= representatives - tests.keys()
-    if stale:
-        raise ValueError("unknown PR suite entries: " + ", ".join(sorted(stale)))
-    overlap = representatives & core
-    if overlap:
-        raise ValueError("duplicate PR suite entries: " + ", ".join(sorted(overlap)))
-    return {test_id: tests[test_id] for test_id in sorted((core - FULL_ONLY_CASES) | representatives)}
-
-
-def pr_lanes(suite, timings):
-    tests = pr_tests(suite)
-    units = {}
-    for test_id, test in tests.items():
-        cls = type(test)
-        module = sys.modules[cls.__module__]
-        if hasattr(module, "setUpModule") or hasattr(module, "tearDownModule"):
-            key = cls.__module__
-        elif (
-            getattr_static(cls, "setUpClass") is not getattr_static(unittest.TestCase, "setUpClass")
-            or getattr_static(cls, "tearDownClass") is not getattr_static(unittest.TestCase, "tearDownClass")
-        ):
-            key = test_id.rsplit(".", 1)[0]
+def test_cases(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from test_cases(item)
         else:
-            key = test_id
-        units.setdefault(key, []).append(test_id)
+            yield item
 
-    weighted = [
-        (sum(timings.get(test_id, 0.7) for test_id in ids), ids)
-        for ids in units.values()
-    ]
-    lanes = [[] for _ in range(PR_SHARDS * PR_WORKERS)]
-    totals = [0.0] * len(lanes)
-    for seconds, ids in sorted(weighted, key=lambda unit: (-unit[0], unit[1])):
-        lane = min(range(len(lanes)), key=totals.__getitem__)
-        lanes[lane].extend(ids)
-        totals[lane] += seconds
-    if not all(lanes):
+
+def fixture_group(test):
+    """Keep shared setup and teardown in one process."""
+    cls = type(test)
+    module = sys.modules[cls.__module__]
+    if hasattr(module, "setUpModule") or hasattr(module, "tearDownModule"):
+        return module
+    for hook in ("setUpClass", "tearDownClass"):
+        if getattr_static(cls, hook) is not getattr_static(unittest.TestCase, hook):
+            return cls
+    return test.id()
+
+
+def test_lanes(suite, count):
+    groups = {}
+    seen = set()
+    for test in test_cases(suite):
+        if test.id() in seen:
+            raise ValueError(f"duplicate discovered test: {test.id()}")
+        seen.add(test.id())
+        groups.setdefault(fixture_group(test), []).append(test)
+
+    lanes = [[] for _ in range(count)]
+    for group in groups.values():
+        min(lanes, key=len).extend(group)
+    return [unittest.TestSuite(lane) for lane in lanes if lane]
+
+
+def pr_shards(suite):
+    lanes = test_lanes(suite, PR_SHARDS * PR_WORKERS)
+    if len(lanes) != PR_SHARDS * PR_WORKERS:
         raise ValueError("the PR suite has an empty lane")
-    return [unittest.TestSuite(tests[test_id] for test_id in sorted(ids)) for ids in lanes]
-
-
-def test_groups(suite, jobs):
-    for module in suite:
-        tests = [test for test_class in module for test in test_class]
-        if not tests:
-            continue
-        name = tests[0].__class__.__module__
-        if name == "test_template" and jobs > 1:
-            # TemplateTest has independent method fixtures and no class/module setup.
-            for number in range(jobs):
-                shard = tests[number::jobs]
-                if shard:
-                    yield f"{name} [{number + 1}/{jobs}]", unittest.TestSuite(shard)
-        else:
-            yield name, module
+    return [lanes[index::PR_SHARDS] for index in range(PR_SHARDS)]
 
 
 def command_type(argv):
@@ -155,35 +119,32 @@ def main():
     suite = loader.discover(str(TEST_DIRECTORY), pattern="test_*.py")
     if loader.errors:
         parser.exit(1, "\n".join(loader.errors))
-    workers = args.jobs
-    if args.pr_shard or args.list_pr_shards:
-        timings = json.loads((TEST_DIRECTORY / "pr_test_timings.json").read_text(encoding="utf-8"))
-        try:
-            lanes = pr_lanes(suite, timings)
-        except ValueError as error:
-            parser.error(str(error))
-        if args.list_pr_shards:
-            for index, lane in enumerate(lanes):
-                shard = index % PR_SHARDS + 1
-                worker = index // PR_SHARDS + 1
-                for test in lane:
-                    print(f"{shard}\t{worker}\t{test.id()}")
-            return 0
-        workers = PR_WORKERS
-        groups = [
-            (f"PR shard {args.pr_shard}/{PR_SHARDS}, worker {worker}", lane)
-            for worker, lane in enumerate(lanes[args.pr_shard - 1::PR_SHARDS], 1)
-        ]
-    else:
-        groups = sorted(test_groups(suite, workers), key=lambda group: -group[1].countTestCases())
-    if not groups:
+    try:
+        if args.pr_shard or args.list_pr_shards:
+            shards = pr_shards(suite)
+            if args.list_pr_shards:
+                for shard, lanes in enumerate(shards, 1):
+                    for worker, lane in enumerate(lanes, 1):
+                        for test in lane:
+                            print(f"{shard}\t{worker}\t{test.id()}")
+                return 0
+            lanes = shards[args.pr_shard - 1]
+        else:
+            lanes = test_lanes(suite, args.jobs)
+    except ValueError as error:
+        parser.error(str(error))
+    if not lanes:
         parser.error("no template tests discovered")
 
+    workers = len(lanes)
     rows = []
     tests = skipped = failed = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
         durations = 0 if args.pr_shard else 3
-        pending = {pool.submit(run_group, group, durations): name for name, group in groups}
+        pending = {
+            pool.submit(run_group, lane, durations): f"Worker {index}"
+            for index, lane in enumerate(lanes, 1)
+        }
         for task in as_completed(pending):
             name = pending[task]
             elapsed, count, omissions, success, commands, log = task.result()
@@ -203,7 +164,7 @@ def main():
         "",
         "Subprocess timings cover direct test calls and include time waiting for those commands.",
         "",
-        "| File / worker | Tests | Skipped | Result | Time | Subprocess breakdown |",
+        "| Worker | Tests | Skipped | Result | Time | Subprocess breakdown |",
         "| --- | ---: | ---: | --- | ---: | --- |",
         *(row for _, row in sorted(rows, reverse=True)),
     ]

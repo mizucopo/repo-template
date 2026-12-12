@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from uuid import uuid4
 
 import yaml
 
@@ -132,6 +133,8 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                 calls = [call.args for call in cli.call_args_list]
                 self.assertIn(("bash", "--", "scripts/verify-version.sh", "2.3.4"), calls)
                 check = next(x for x in calls if "--check" in x)
+                self.assertNotIn("--builder", check)
+                self.assertNotIn("--builder", next(x for x in calls if "--load" in x))
                 self.assertIn("UPSTREAM_VERSION=2.3.4", check)
                 self.assertEqual(check[check.index("--platform") + 1], "linux/amd64")
                 self.assertTrue(any(x[:3] == ("docker", "run", "--rm") for x in calls))
@@ -324,6 +327,15 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("REPO_TEMPLATE_DOCKER_ENGINE") == "1", "Docker engine opt-in")
     def test_numbered_pipeline_real_docker_quality(self):
         self.numbered()
+        # Keep the fixture's build and release names in sync and isolate its local tag.
+        name = f"smoke-{uuid4().hex}"
+        for filename in ("release.json", "docker-project-build.json"):
+            path = self.repo / ".github" / filename
+            original = path.read_text()
+            self.assertIn('"extended"', original)
+            path.write_text(original.replace('"extended"', json.dumps(name)))
+        self.addCleanup(subprocess.run, ["docker", "image", "rm", f"repo-template-{name}:pr"],
+                        capture_output=True, check=False)
         subprocess.run(
             [sys.executable, ".github/scripts/docker-image-pipeline.py", "quality"],
             cwd=self.repo, env={**os.environ, "IMAGE_REPOSITORY": "fixture/example-image"},

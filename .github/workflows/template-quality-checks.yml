@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  COPIER_VERSION: "9.17.1"
+
 jobs:
   template-quality-checks:
     needs: [template-regression-tests]
@@ -47,7 +50,7 @@ jobs:
         with:
           enable-cache: false
       - name: Install Python template test tools
-        run: uv pip install --system copier==9.17.1 bandit==1.9.4
+        run: uv pip install --system "copier==$COPIER_VERSION" bandit==1.9.4
       - name: Install Minisign for updater regression tests
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -62,7 +65,7 @@ jobs:
           cache: false
       - name: Install actionlint for generated workflow checks
         run: |
-          bash .github/scripts/install-actionlint.sh "$RUNNER_TEMP/workflow-tools"
+          bash template/.github/scripts/install-actionlint.sh "$RUNNER_TEMP/workflow-tools"
           printf '%s\n' "$RUNNER_TEMP/workflow-tools" >> "$GITHUB_PATH"
       - name: Restore cargo-audit binary
         id: cargo-audit-cache
@@ -119,7 +122,7 @@ jobs:
           python-version: "3.14"
       - name: Generate Tauri release fixture
         run: |
-          python -m pip install copier==9.17.1
+          python -m pip install "copier==$COPIER_VERSION"
           public_fixture="$(printf '%s' 'untrusted comment: minisign public key: CodeQL fixture' | base64 -w0)"
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d use_gh_actions_tauri_build=true \
@@ -161,7 +164,7 @@ jobs:
           python-version: "3.14"
       - name: Export generated Rust distribution fixture
         run: |
-          python -m pip install copier==9.17.1
+          python -m pip install "copier==$COPIER_VERSION"
           python template_tests/rust_release_smoke.py --export "$RUNNER_TEMP/rust-release-fixture"
       - name: Retain generated native fixture
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -184,9 +187,11 @@ jobs:
       - name: Verify the generated Docker image and smoke tests
         env:
           REPO_TEMPLATE_DOCKER_ENGINE: "1"
+          REPO_TEMPLATE_DOCKER_TESTS: "1"
         run: |
-          python -m pip install copier==9.17.1
+          python -m pip install "copier==$COPIER_VERSION"
           python -m unittest discover -s template_tests -p 'test_docker_workflow_unification.py' -k test_numbered_pipeline_real_docker_quality
+          python -m unittest discover -s template_tests -p 'test_template.py' -k test_docker_context_policy_filters_real_build_inputs
 
   rust-release-smoke:
     name: rust-release-smoke (${{ matrix.target || 'aarch64-apple-darwin' }}, ${{ matrix.runner }})
@@ -233,7 +238,7 @@ jobs:
           python-version: "3.14"
       - name: Export the generated Tauri fixture
         run: |
-          python -m pip install copier==9.17.1
+          python -m pip install "copier==$COPIER_VERSION"
           python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

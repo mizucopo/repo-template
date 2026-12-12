@@ -1,0 +1,18 @@
+{% import 'includes/language_toolchain.jinja' as tools -%}
+# Rust guidance
+{%- if use_tauri %}
+
+Read `.codex/languages/typescript.md` for the Tauri quality gate, including Rust-only shell changes. It runs the Rust checks against `src-tauri/Cargo.toml`.
+{%- endif %}
+{%- if use_rust %}
+
+Run the Rust quality checks from the repository root:
+
+```bash
+{{ tools.cargo_quality('fmt') }}
+{{ tools.cargo_quality('clippy') }}
+{{ tools.cargo_quality('test') }}
+```
+{%- endif %}
+
+See [language configuration](../../docs/language-configuration.md) for the boundary between the shared baseline and project settings.

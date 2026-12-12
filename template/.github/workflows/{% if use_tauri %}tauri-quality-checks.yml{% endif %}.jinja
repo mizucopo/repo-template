@@ -1,0 +1,51 @@
+{% from "includes/action_pins.yml.jinja" import action -%}
+name: Tauri Quality Checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tauri-quality-checks:
+    runs-on: ubuntu-latest
+{% if use_native_pr_hook and tauri_native_pr_distribution %}    env:
+      NATIVE_PR_TARGET: x86_64-unknown-linux-gnu
+{% endif %}    steps:
+      - name: Checkout
+        uses: {{ action('actions/checkout') }}
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: {{ action('actions/setup-node') }}
+        with:
+          node-version-file: {{ '.node-version' | tojson }}
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+{% include 'includes/tauri_linux_dependencies.yml.jinja' %}
+{% if use_native_pr_hook and tauri_native_pr_distribution %}{% set native_project_phase = 'before' -%}
+{% include 'includes/native_project_hook.yml.jinja' %}
+{% endif %}      - name: Install dependencies
+        run: |
+
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+{% if tauri_credential_contract %}      - name: Verify credential storage contract
+        timeout-minutes: 20
+        run: python3 .github/scripts/check-credential-contract.py
+
+{% endif %}      - name: Run quality gate
+        timeout-minutes: 20
+        run: npm run check
+{% if use_gh_actions_native_pr | default(false) -%}
+{% filter trim('\n') %}{% include 'includes/native_pr_job.yml.jinja' %}{% endfilter %}
+{% endif -%}

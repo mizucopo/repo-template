@@ -1,0 +1,34 @@
+{% from "includes/action_pins.yml.jinja" import action_pins -%}
+{% import "includes/language_toolchain.jinja" as tools -%}
+{% macro dependency_update(ecosystem, directory, upstream_tools=[], group_exclude_patterns=[]) %}  - package-ecosystem: "{{ ecosystem }}"
+    directory: "{{ directory }}"
+    schedule:
+      interval: "weekly"
+    groups:{% if ecosystem == "github-actions" %}
+      github-actions:
+        patterns:
+          - "*"{% else %}
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"{% if group_exclude_patterns %}
+        exclude-patterns:{% for pattern in group_exclude_patterns %}
+          - {{ pattern | tojson }}{% endfor %}{% endif %}{% endif %}{% if upstream_tools %}
+    # Shared tools are updated in repo-template and distributed with Copier.
+    ignore:{% for package in upstream_tools %}
+      - dependency-name: "{{ package }}"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"{% endfor %}{% endif %}{% endmacro -%}
+{% set chrome_release_package_root = (chrome_extension_release_package_root_directory | replace("\\", "/")).rstrip("/") -%}
+version: 2
+updates:{% if use_python %}
+{{ dependency_update("uv", "/") }}{% endif %}{% if use_rust %}
+{{ dependency_update("cargo", "/") }}{% endif %}{% if use_tauri %}
+{{ dependency_update("cargo", "/src-tauri") }}{% endif %}{% if use_chrome_extension or use_tauri %}
+{{ dependency_update("npm", "/", tools.npm_managed_dependencies(use_chrome_extension, use_tauri, vitest_coverage, vitest_environment).split(","), dependabot_root_npm_group_exclude_patterns) }}{% endif %}{% if use_gh_actions_chrome_extension_release and chrome_release_package_root != "." %}
+{{ dependency_update("npm", "/" ~ chrome_release_package_root) }}{% endif %}{% if use_docker and use_dependabot_docker %}
+{{ dependency_update("docker", "/") }}{% endif %}{% if use_dependabot_docker_compose %}
+{{ dependency_update("docker-compose", "/") }}{% endif %}{% if use_dependabot_github_actions %}
+{{ dependency_update("github-actions", "/", action_pins if use_repo_template_policy else []) }}{% endif %}

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_template_policy import CHECKER, REPO, git, record
+from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
 WORKFLOWS = ".github/workflows"
@@ -41,9 +41,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.canonical = self.root / "canonical"
-        git(self.root, "clone", "--quiet", "--no-local", str(REPO), str(self.canonical))
-        # Copier refreshes named refs in its mirror. CI checks out a detached commit.
-        git(self.canonical, "switch", "-c", "canonical-fixture")
+        create_canonical_template(self.canonical)
         self.env = {
             **os.environ,
             "COPIER_CACHE_DIR": str(self.root / "copier-cache"),
@@ -176,7 +174,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         base, head = self.project("python-quality", "use_python=true")
         path = head / "pyproject.toml"
         original = path.read_text()
-        original_revision = git(head, "rev-parse", "HEAD").strip()
+        original_revision = git(head, "rev-parse", "HEAD")
         path.write_text(original.replace(
             '    "pytest-mock>=3.15.1",',
             '    "pytest-cov>=7.1.0",\n    "pytest-mock>=3.15.1",',
@@ -219,15 +217,16 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         )
         cli = self.project("verified-cli", *VERIFIED_RUST)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
-        pyproject = next(self.canonical.glob("*pyproject.toml*"))
+        source = self.canonical / "template"
+        pyproject = next(source.glob("*pyproject.toml*"))
         pyproject.write_text(pyproject.read_text().replace('"ruff>=0.16.2"', '"ruff>=0.17.0"'))
-        tsconfig = next(self.canonical.glob("*tsconfig.json*"))
+        tsconfig = next(source.glob("*tsconfig.json*"))
         tsconfig.write_text(tsconfig.read_text().replace('"target": "ES2022"', '"target": "ES2024"'))
-        verified_script = next(self.canonical.glob(".github/*/rust-verified-distribution.py*"))
+        verified_script = next(source.glob(".github/*/rust-verified-distribution.py*"))
         marker = "# Canonical Rust distribution update"
         verified_script.write_text(verified_script.read_text() + f"\n{marker}\n")
         record(self.canonical, "Revise shared template files at the source")
-        revision = git(self.canonical, "rev-parse", "HEAD").strip()
+        revision = git(self.canonical, "rev-parse", "HEAD")
 
         for (base, head), paths, changed, updated in (
             (python, (), "pyproject.toml", '"ruff>=0.17.0"'),
@@ -254,11 +253,11 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             "chrome", "use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true",
         )
         cli = self.project("verified-cli", *VERIFIED_RUST, f"rust_release_targets={TARGETS}")
-        original_revision = git(self.canonical, "rev-parse", "HEAD").strip()
-        workflow = next((self.canonical / WORKFLOWS).glob("*tauri-quality-checks*"))
+        original_revision = git(self.canonical, "rev-parse", "HEAD")
+        workflow = next((self.canonical / "template" / WORKFLOWS).glob("*tauri-quality-checks*"))
         workflow.write_text(workflow.read_text() + "\n# Canonical revision update\n")
         record(self.canonical, "Revise Tauri quality checks at the source")
-        updated_revision = git(self.canonical, "rev-parse", "HEAD").strip()
+        updated_revision = git(self.canonical, "rev-parse", "HEAD")
 
         for (base, head), retired, answers, key in (
             (chrome, CHROME_DISTRIBUTION, (
@@ -268,7 +267,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 "use_rust=false", "use_gh_actions_release=false", "rust_verified_distribution={}",
             ), "Cargo.toml:package.edition"),
         ):
-            original = git(head, "rev-parse", "HEAD").strip()
+            original = git(head, "rev-parse", "HEAD")
             arguments = [part for answer in (*answers, *TAURI_DISTRIBUTION) for part in ("-d", answer)]
             for revision in (original_revision, updated_revision):
                 with self.subTest(profile=base.name, same_revision=revision == original_revision):

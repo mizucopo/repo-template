@@ -133,7 +133,7 @@ class PythonPyprojectProfileTest(unittest.TestCase):
                 self.helper.commit_repository(root, "project manifest and lockfile")
 
                 config.write_text(current_config)
-                source = template / PYPROJECT_TEMPLATE
+                source = template / "template" / PYPROJECT_TEMPLATE
                 source.write_text(
                     source.read_text().replace("line-length = 88", "line-length = 100")
                 )

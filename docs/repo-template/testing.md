@@ -21,18 +21,19 @@ python3 -m template_tests.run_template_tests --jobs 3
 `concurrency.queue` と `cache-mode` に対応した actionlint を、固定した上流コミットからビルドします。Git と Go 1.25 以降を用意します。[actionlint PR #654](https://github.com/rhysd/actionlint/pull/654)・[actionlint PR #745](https://github.com/rhysd/actionlint/pull/745)
 
 ```sh
-bash .github/scripts/install-actionlint.sh
+bash template/.github/scripts/install-actionlint.sh
 export PATH="$PWD/.tools/bin:$PATH"
 ```
 
-ダウンロードとビルドが成功すると、リポジトリ内の `.tools/bin` にバイナリを配置します。生成先でワークフローを検証する場合も、同じスクリプトを使えます。
+ダウンロードとビルドが成功すると、リポジトリ内の `.tools/bin` にバイナリを配置します。生成先では `bash .github/scripts/install-actionlint.sh` を実行します。
 
 ### Docker のビルド入力を検証する
 
-ローカルの Docker ビルダーで、ルートとサブディレクトリのビルド入力の除外を確認します。公開テスト文字列からなる fixture を使います。ビルダーを切り替える場合は `DOCKER_CONTEXT` を指定します。
+通常の回帰テストでは次の 2 件をスキップします。Docker が利用できる環境では、ビルド入力の除外と単一イメージの起動を確認できます。後者は実行ごとに一意なローカルタグを使い、終了時に削除します。
 
 ```sh
 REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p 'test_template.py' -k filters_real_build_inputs
+REPO_TEMPLATE_DOCKER_ENGINE=1 python3 -m unittest discover -s template_tests -p 'test_docker_workflow_unification.py' -k real_docker_quality
 ```
 
 ## CI の検証範囲
@@ -42,7 +43,7 @@ REPO_TEMPLATE_DOCKER_TESTS=1 python3 -m unittest discover -s template_tests -p '
 | PR | Ubuntu の 4 ジョブで回帰テストを分担し、各ジョブで 2 プロセスを使用。Actions 用 CodeQL、Docker の実ビルド、Linux x64・Windows x64・Windows ARM64 での Rust・Tauri 配布物の起動を検証。 |
 | main への push・手動実行 | macOS で回帰テスト全件を実行。配布確認では PR の対象 OS に macOS ARM64 を加え、Rust CLI と Tauri の配布物をそれぞれビルド、展開、起動する。 |
 
-PR の回帰テストで使うモジュールと代表ケースは [pr_suite.py](../../template_tests/pr_suite.py) にあります。全件実行には公開構成の整形、共通ポリシーによる管理対象の削除拒否、Homebrew・Docker・各言語の Copier 更新の検証も含まれます。セキュリティ検査の回帰テストは公開 fixture を使い、サービスや認証情報は用意不要です。
+PR と main は同じ `template_tests/test_*.py` を自動収集します。[実行スクリプト](../../template_tests/run_template_tests.py) が、共通の初期化や後処理を持つテストをまとめて件数の少ないプロセスに割り当てます。新しいテストを一覧に登録する作業は不要です。Docker の実ビルド 2 件は専用ジョブが担当します。
 
 repo-template 本体の PR では、`template-quality-checks` が Ubuntu の回帰テスト全 4 ジョブの成功を確認します。
 
@@ -56,7 +57,7 @@ CI 通知から `Template Quality Checks` の main 実行を開き、コミッ�
 
 ## 実行時間を比較する
 
-PR のログはケース別の時間、実行サマリーはワーカー別の結果と時間、Copier などのコマンド時間を表示します。分割に偏りが出た場合は、時間のかかるケースの実測値を [pr_test_timings.json](../../template_tests/pr_test_timings.json) に反映します。
+PR のログはケース別の時間、実行サマリーはワーカー別の結果と時間、Copier などのコマンド時間を表示します。
 
 GitHub CLI が使える環境では、実行 ID と試行番号を指定して比較できます。
 
@@ -68,7 +69,7 @@ python3 template_tests/actions_timing.py 46374741783/1 46374741783/2
 
 ## 共通 Action の参照を更新する
 
-生成ワークフローでは [`_action_pins.yml.jinja`](../../_action_pins.yml.jinja) から、公式タグに対応する完全なコミット SHA とバージョン注記を出力します。採用先の Dependabot などで先に更新された場合は、公式タグと互換性を確認してから上流の固定値を更新します。テンプレート自身の CI は SHA を直接指定し、共通の固定値と一致することをテストします。
+生成ワークフローでは [includes/action_pins.yml.jinja](../../includes/action_pins.yml.jinja) から、公式タグに対応する完全なコミット SHA とバージョン注記を出力します。公式タグと互換性を確認して固定値を更新し、Copier で配布します。テンプレート自身の CI は SHA を直接指定し、共通の固定値と一致することをテストします。
 
 ## GitHub API の読み取り再試行
 

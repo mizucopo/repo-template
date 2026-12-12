@@ -1,0 +1,205 @@
+{% from 'includes/release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
+{% from "includes/action_pins.yml.jinja" import action -%}
+name: Chrome Extension Distribution Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+{% if use_aws_ecr %}  id-token: write
+{% endif %}
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+{% include 'includes/release_prepare.yml.jinja' %}
+  release:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+      VERSION: {{ '${{ needs.prepare.outputs.version }}' }}
+      PACKAGE_ROOT: {{ (chrome_extension_release_package_root_directory | replace('\\', '/')) | tojson }}
+    steps:
+      - name: Checkout numbering commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+          fetch-depth: 0
+
+{% include 'includes/release_checkout.yml.jinja' %}
+      - name: Set up Node.js
+        uses: {{ action('actions/setup-node') }}
+        with:
+          node-version-file: .node-version
+      - name: Prepare distribution metadata
+        id: release-metadata
+        env:
+          NOTES_TEMPLATE: {{ chrome_extension_release_notes | tojson }}
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+          const repository = event.repository?.full_name;
+          if (typeof repository !== "string" || repository !== repository.trim() || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+            throw new Error("Event repository.full_name must use owner/repository format.");
+          }
+          const zipName = `${repository.split("/")[1]}-${process.env.VERSION}.zip`;
+          const zipDirectory = path.join(process.env.RUNNER_TEMP, "chrome-release");
+          fs.mkdirSync(zipDirectory, { recursive: true });
+          const zipPath = path.join(zipDirectory, zipName);
+          const notesPath = path.join(process.env.RUNNER_TEMP, "release-notes.md");
+          fs.writeFileSync(notesPath, process.env.NOTES_TEMPLATE.replaceAll("{version}", process.env.VERSION));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,
+            `zip_name=${zipName}\nzip_path=${zipPath}\nrelease_notes_path=${notesPath}\n`);
+          NODE
+      - name: Inspect release state
+        id: release-state
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_ASSET_NAME: {{ '${{ steps.release-metadata.outputs.zip_name }}' }}
+          INSPECT_DRAFT_RELEASES: "true"
+        run: |
+{% filter trim | indent(width=10, first=True) -%}
+{% include 'includes/release_state_reader.sh.jinja' %}
+{% endfilter %}
+      - name: Reject incomplete public release
+        if: steps.release-state.outputs.release_exists == 'true' && steps.release-state.outputs.release_is_draft != 'true' && steps.release-state.outputs.release_asset_exists != 'true'
+        run: |
+          echo '::error::Published distribution asset is missing; refusing to overwrite the release.'
+          exit 1
+      - name: Build and validate distribution
+        if: steps.release-state.outputs.tag_exists != 'true'
+        working-directory: {{ '${{ env.PACKAGE_ROOT }}' }}
+        env:
+          ZIP_PATH: {{ '${{ steps.release-metadata.outputs.zip_path }}' }}
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run check
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const manifest = JSON.parse(fs.readFileSync("dist/manifest.json", "utf8"));
+          if (manifest.version !== process.env.VERSION) throw new Error("Distribution version differs from numbered version");
+          NODE
+          cd dist
+          zip -r "$ZIP_PATH" .
+          unzip -tq "$ZIP_PATH"
+      - name: Retain verified distribution
+        if: steps.release-state.outputs.tag_exists != 'true'
+        uses: {{ action('actions/upload-artifact') }}
+        with:
+          name: chrome-release-{{ '${{ env.RELEASE_SHA }}' }}
+          path: {{ '${{ steps.release-metadata.outputs.zip_path }}' }}
+          if-no-files-found: error
+          overwrite: true
+      - name: Restore verified distribution
+        if: steps.release-state.outputs.tag_exists == 'true' && steps.release-state.outputs.release_asset_exists != 'true'
+        uses: {{ action('actions/download-artifact') }}
+        with:
+          name: chrome-release-{{ '${{ env.RELEASE_SHA }}' }}
+          path: {{ '${{ runner.temp }}/chrome-release' }}
+      - name: Finalize verified Git tag
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          RELEASE_VERIFIED_DIR: {{ "${{ steps.release-state.outputs.release_asset_exists != 'true' && format('{0}/chrome-release', runner.temp) || '' }}" }}
+        run: python3 -I .github/scripts/release.py finalize
+      - name: Create draft
+        id: create-release
+        if: steps.release-state.outputs.release_exists != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_NOTES_PATH: {{ '${{ steps.release-metadata.outputs.release_notes_path }}' }}
+          RELEASE_DRAFT: "true"
+        run: python3 -I .github/scripts/release.py create
+      - name: Upload missing distribution
+        if: steps.release-state.outputs.release_asset_exists != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_ID: {{ '${{ steps.create-release.outputs.release_id || steps.release-state.outputs.release_id }}' }}
+          ZIP_PATH: {{ '${{ steps.release-metadata.outputs.zip_path }}' }}
+          RELEASE_ASSET_NAME: {{ '${{ steps.release-metadata.outputs.zip_name }}' }}
+          INSPECT_DRAFT_RELEASES: "true"
+        run: |
+{% filter trim | indent(width=10, first=True) -%}
+{% include 'includes/release_state_reader.sh.jinja' %}
+{% endfilter %}
+          test "$release_is_draft" = true
+          if [ "$release_asset_exists" != "true" ]; then
+            upload_url="$(jq -er '.upload_url | select(type == "string" and length > 0) | split("{")[0]' "$RELEASE_RESPONSE")"
+            asset_ids="$(jq -r --arg name "$RELEASE_ASSET_NAME" \
+              '[.assets[] | select(.name == $name) | .id] |
+               if all(.[]; type == "number" and . > 0 and floor == .)
+               then .[] else error("Invalid release asset ID") end' "$RELEASE_RESPONSE")"
+            for asset_id in $asset_ids; do
+              gh api --method DELETE "/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+            done
+            asset_query="$(jq -rn --arg name "$RELEASE_ASSET_NAME" '$name | @uri')"
+            gh api --method POST "$upload_url?name=$asset_query" \
+              -H 'Content-Type: application/zip' --input "$ZIP_PATH"
+          fi
+      - name: Verify previously published distribution
+        if: steps.release-state.outputs.release_exists == 'true' && steps.release-state.outputs.release_is_draft != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_ID: {{ '${{ steps.release-state.outputs.release_id }}' }}
+          RELEASE_ASSET_NAME: {{ '${{ steps.release-metadata.outputs.zip_name }}' }}
+          INSPECT_DRAFT_RELEASES: "true"
+        run: |
+{% filter trim | indent(width=10, first=True) -%}
+{% include 'includes/release_state_reader.sh.jinja' %}
+{% endfilter %}
+          test "$release_exists" = true
+          test "$release_is_draft" = false
+          test "$release_asset_exists" = true
+          python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
+      - name: Publish complete draft
+        if: steps.release-state.outputs.release_is_draft == 'true' || steps.release-state.outputs.release_exists != 'true'
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+          TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+          RELEASE_ID: {{ '${{ steps.create-release.outputs.release_id || steps.release-state.outputs.release_id }}' }}
+          RELEASE_ASSET_NAME: {{ '${{ steps.release-metadata.outputs.zip_name }}' }}
+          INSPECT_DRAFT_RELEASES: "true"
+        run: |
+{% filter trim | indent(width=10, first=True) -%}
+{% include 'includes/release_state_reader.sh.jinja' %}
+{% endfilter %}
+          test "$release_is_draft" = true
+          test "$release_asset_exists" = true
+          python3 -I .github/scripts/release.py verify-uploads --draft-response "$RELEASE_RESPONSE"
+          is_prerelease="$(jq -er '.publication.is_prerelease | select(type == "boolean") | tostring' "$RELEASE_PLAN_OUTPUT")"
+          notes_file="$RUNNER_TEMP/chrome-release-notes.md"
+          python3 -I .github/scripts/release.py notes --draft-response "$RELEASE_RESPONSE" > "$notes_file"
+          gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F "body=@$notes_file" \
+            -F draft=false -F prerelease="$is_prerelease" -f make_latest=false
+
+  promote-latest:
+    needs: [prepare, release]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+    outputs:
+      promoted: {{ '${{ steps.latest-state.outputs.promote_latest }}' }}
+    steps:
+      - name: Checkout numbering commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+          fetch-depth: 0
+
+{% include 'includes/release_checkout.yml.jinja' %}
+{{ read_latest_state() }}
+{{ mark_github_release_latest() }}
