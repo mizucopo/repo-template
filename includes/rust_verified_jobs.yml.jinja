@@ -1,0 +1,83 @@
+{% from 'includes/action_pins.yml.jinja' import action -%}
+{% from 'includes/native_targets.yml.jinja' import native_targets -%}
+{% from 'includes/rust_verified_steps.yml.jinja' import native_steps, artifact_directory, artifact_download, packaging_python, license_check, compatibility with context %}
+{% macro pr_jobs() -%}
+{% if rust_verified_distribution.license_check is defined %}
+  license-supplements:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ github.event.pull_request.head.sha || github.sha }}' }}
+          persist-credentials: false
+{{ license_check() }}{% endif %}
+  distribution-build:
+{% if rust_verified_distribution.license_check is defined %}    needs: license-supplements
+{% endif %}    strategy:
+      fail-fast: false
+      matrix:
+        include:
+{% for target in rust_release_targets %}          - target: {{ target }}
+            runner: {{ 'ubuntu-22.04' if compatibility and target == 'x86_64-unknown-linux-gnu' else ('macos-15' if compatibility and target == 'aarch64-apple-darwin' else native_targets[target][0]) }}
+{% endfor %}    runs-on: {{ '${{ matrix.runner }}' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST_RELEASE_TARGET: {{ '${{ matrix.target }}' }}
+      PYTHON: python
+    steps:
+{{ artifact_directory() }}
+      - name: Checkout
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ github.event.pull_request.head.sha || github.sha }}' }}
+          persist-credentials: false
+{{ native_steps(pr=true) }}
+  distribution-verify:
+    needs: distribution-build
+    runs-on: {{ 'ubuntu-22.04' if compatibility else 'ubuntu-latest' }}
+    steps:
+{{ artifact_directory() }}
+      - name: Checkout
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ github.event.pull_request.head.sha || github.sha }}' }}
+          persist-credentials: false
+{{ packaging_python() }}
+      - name: Install pinned Rust toolchain
+        run: rustup show
+{{ artifact_download() }}
+      - name: Verify complete asset set and provenance
+        run: python -I .github/scripts/rust-verified-distribution.py verify
+{% endmacro %}
+{% macro release_job() %}  rust-builds:
+    needs: prepare
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: {{ '${{ fromJSON(needs.prepare.outputs.rust_matrix) }}' }}
+    runs-on: {{ "${{ matrix.target == 'x86_64-unknown-linux-gnu' && 'ubuntu-22.04' || matrix.target == 'aarch64-apple-darwin' && 'macos-15' || matrix.runner }}" if compatibility else '${{ matrix.runner }}' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+      RUST_RELEASE_TARGET: {{ '${{ matrix.target }}' }}
+      PYTHON: python
+    steps:
+{{ artifact_directory() }}
+      - name: Checkout numbering commit
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+          fetch-depth: 0
+          persist-credentials: false
+{{ native_steps() }}{% endmacro %}

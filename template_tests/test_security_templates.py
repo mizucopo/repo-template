@@ -538,7 +538,7 @@ class BanditRunnerTest(unittest.TestCase):
         scripts = self.root / ".github/scripts"
         scripts.mkdir(parents=True)
         source = (
-            test_template.REPO_ROOT
+            test_template.TEMPLATE
             / ".github/{% if use_gh_actions_bandit %}scripts{% endif %}/run-bandit.py"
         )
         self.runner = scripts / "run-bandit.py"

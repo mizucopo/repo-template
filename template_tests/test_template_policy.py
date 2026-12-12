@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+from template_tests.template_source import copy_template_source
+
 POLICY = ".github/repo-template-policy.json"
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
@@ -15,13 +16,20 @@ CHECKER = ".github/scripts/check-template-policy.py"
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args], text=True,
-                                   stderr=subprocess.STDOUT, timeout=30)
+                                   stderr=subprocess.STDOUT, timeout=30).strip()
 
 
 def record(repo, message):
     git(repo, "add", "--all")
     git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
         "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def create_canonical_template(path):
+    copy_template_source(path)
+    git(path, "init", "--quiet", "-b", "main")
+    record(path, "Current template under test")
 
 
 class TemplatePolicyTests(unittest.TestCase):
@@ -30,7 +38,7 @@ class TemplatePolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             base, head, canonical = (root / name for name in ("base", "head", "canonical"))
-            git(root, "clone", "--quiet", "--no-local", str(REPO), str(canonical))
+            create_canonical_template(canonical)
             subprocess.run(
                 [sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks",
                  "--defaults", "--vcs-ref", "HEAD", "-d", "use_python=true",
@@ -48,7 +56,7 @@ class TemplatePolicyTests(unittest.TestCase):
             git(base, "init", "--quiet")
             record(base, "Generated application")
             git(root, "clone", "--quiet", str(base), str(head))
-            original = git(head, "rev-parse", "HEAD").strip()
+            original = git(head, "rev-parse", "HEAD")
 
             def verify(success, message=""):
                 result = subprocess.run(
@@ -116,13 +124,13 @@ class TemplatePolicyTests(unittest.TestCase):
             verify(False, WORKFLOW)
 
             git(head, "reset", "--hard", original)
-            template_path = next((canonical / ".github" / "workflows").glob(
+            template_path = next((canonical / "template/.github/workflows").glob(
                 "*pr-quality-checks.yml*"
             ))
             note = "\n# Shared upstream change\n"
             template_path.write_text(template_path.read_text() + note)
             record(canonical, "Update the canonical workflow")
-            canonical_sha = git(canonical, "rev-parse", "HEAD").strip()
+            canonical_sha = git(canonical, "rev-parse", "HEAD")
             (head / ".copier-answers.yml").write_text(
                 "\n".join(
                     f"_commit: {canonical_sha}" if line.startswith("_commit:") else line

@@ -1,54 +1,12 @@
-_templates_suffix: .jinja
+_subdirectory: template
 
 _exclude:
   - ".DS_Store"
-  - ".copierignore"
-  - "copier.yml"
-  - "CONTEXT.md"
-  - "README.md"
-  - "docs/repo-template-policy-trust.md"
-  - "docs/repo-template"
-  - "docs/repo-template/**"
-  - "repo-template.code-workspace"
-  - "template_tests"
-  - "template_tests/**"
-  - ".github/workflows/template-quality-checks.yml"
-  - "_language_toolchain"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
       or use_gh_actions_docker_quality or use_gh_actions_docker_project_pipeline
       or use_gh_actions_release or use_gh_actions_docker_release or use_gh_actions_codeql
       or use_gh_actions_bandit or use_gh_actions_cargo_audit) %}.github/scripts/install-actionlint.sh{% endif %}
-  - "_action_pins.yml"
-  - "_release_state_reader.sh"
-  - "_github_api.py"
-  - "_release_config_paths.yml"
-  - "_release_prepare.yml"
-  - "_release_checkout.yml"
-  - "_release_validate.yml"
-  - "_release_distribution.yml"
-  - "_release_latest.yml"
-  - "_release_rust_artifacts.yml"
-  - "_release_rust_builds.yml"
-  - "_release_registry.py"
-  - "_release_publish.py"
-  - "_release_image_ownership.py"
-  - "_tauri_platforms"
-  - "_tauri_distribution.yml"
-  - "_tauri_linux_dependencies.yml"
-  - "_native_project_hook.yml"
-  - "_tauri_release_monitor.py"
-  - "_native_targets.yml"
-  - "_native_pr_job.yml"
-  - "_rust_quality_steps.yml"
-  - "_rust_verified_jobs.yml"
-  - "_rust_verified_steps.yml"
-  - "_rust_packaged_pr.yml"
-  - "_rust_distribution.py"
-  - "_rust_distribution_support.py"
-  - "_docker_image_owner_cleanup.yml"
-  - "_dockerhub_auth.yml"
-  - "_docker_project_source_release.yml"
   # Preserve project-owned branding assets after their initial generation.
   - "{% if (repo_template_tauri_branding_assets_created | default(false)) %}src-tauri/icons/**{% endif %}"
   # Match the policy basename so Copier's Unicode pattern normalization cannot hide it.

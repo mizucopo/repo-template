@@ -12,11 +12,22 @@
 
 まとめて検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。同じリポジトリから既定ブランチに向けたオープン中の PR を GitHub API で列挙し、同じチェッカーで検査します。
 
-検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。候補のマージコミットは Git オブジェクトとして取り込み、第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。PR の特定、候補の取得、照合の失敗は検査の失敗として記録します。複数の PR を調べる実行では、失敗があっても別の PR の検査を続けます。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
+検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。マージ候補の第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。両ブランチの SHA が変わっていなければ、候補の取得・照合に失敗したときに 1 秒、2 秒と待ち、合計 3 回まで試します。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
 
 自動実行は **Repository Template Policy PR**、手動実行は **Repository Template Policy** の実行概要に、各 PR の番号、ヘッド SHA、検査結果を表示します。[GitHub の `pull_request_target` の仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
 
+| 表示 | 確認すること |
+| --- | --- |
+| `Passed` | 検査後も両方の SHA が一致しました。対象のヘッドが最新か確認します。 |
+| `Not checked` | マージ候補が古い、途中で SHA が変わった、取得や検査に失敗したなどの理由を確認し、最新の既定ブランチから再実行します。 |
+| `Policy violation` | ログにある管理対象の変更を確認し、必要な共通変更を上流で行ってから Copier で取り込みます。 |
+| `startup_failure` でジョブが 0 件 | 検査開始前の失敗です。実行画面の注記と、実際に起動したワークフローのパス・イベントに適用される Actions ポリシーを確認します。 |
+
+一括検査では未検査や違反があっても残りの PR を検査し、最後にジョブを失敗させます。
+
 ## 導入・更新後の確認
+
+公開リポジトリでは手順 2 までを導入・更新 PR のマージ前に確認します。旧構成の `repo-template-policy.yml` と現行の起動用ファイルはパスが異なります。
 
 1. レビュー済みの上流リビジョンから Copier で `repo-template-policy-target.yml` と `repo-template-policy.yml` を生成・更新します。移行時は旧通知の `repo-template-policy-pr.yml` と定期実行の `repo-template-policy-scheduled.yml` が削除されることを確認します。新しい検査は定義が既定ブランチに入った後に始まります。
 2. 公開リポジトリで GitHub の既定ポリシーが起動を制限する場合は、**Settings → Actions → Policies** で **Active** なポリシーを作成し、ワークフローパスを `.github/workflows/repo-template-policy-target.yml`、**Restrict events** の許可イベントを `pull_request_target` に設定します。非公開リポジトリは公開向けの既定制限の対象外です。両方で、別の既存ポリシーが該当する場合は有効なルールを確認します。[GitHub の既定ポリシー](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)・[実行イベントの制御](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution)

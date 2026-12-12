@@ -1,5 +1,4 @@
 from collections import Counter
-import json
 import os
 import subprocess
 import unittest
@@ -15,26 +14,29 @@ def quality_workflow():
 
 
 class TemplateCIRunnerTest(unittest.TestCase):
-    def test_pr_lanes_cover_the_selected_tests_once(self):
+    def test_pr_and_full_runs_cover_every_discovered_test_once(self):
         loader = unittest.TestLoader()
         suite = loader.discover(str(runner.TEST_DIRECTORY))
         self.assertFalse(loader.errors)
-        timings = json.loads((runner.TEST_DIRECTORY / "pr_test_timings.json").read_text())
-        selected = runner.pr_tests(suite)
-        lanes = runner.pr_lanes(suite, timings)
-        self.assertEqual(len(lanes), runner.PR_SHARDS * runner.PR_WORKERS)
-        self.assertTrue(all(lanes))
-        self.assertEqual(
-            Counter(test.id() for lane in lanes for test in lane),
-            Counter(selected.keys()),
-        )
-        self.assertLess(len(selected), suite.countTestCases())
+        expected = Counter(test.id() for module in suite for cls in module for test in cls)
+        self.assertEqual(len(expected), suite.countTestCases())
+        shards = runner.pr_shards(suite)
+        self.assertEqual(len(shards), runner.PR_SHARDS)
+        self.assertTrue(all(len(shard) == runner.PR_WORKERS for shard in shards))
+        pr_lanes = [lane for shard in shards for lane in shard]
+        for lanes in (pr_lanes, runner.test_lanes(suite, 3)):
+            with self.subTest(workers=len(lanes)):
+                self.assertTrue(all(lanes))
+                self.assertEqual(Counter(test.id() for lane in lanes for test in lane), expected)
+                fixture = "test_docker_project_pipeline.DockerProjectPipelineTest."
+                self.assertEqual(sum(any(test.id().startswith(fixture) for test in lane) for lane in lanes), 1)
+                numbering = "test_release.NumberMainTest."
+                self.assertGreater(sum(any(test.id().startswith(numbering) for test in lane) for lane in lanes), 1)
 
-        # These cases share one generated project from setUpClass.
-        fixture = "test_docker_project_pipeline.DockerProjectPipelineTest."
-        self.assertEqual(sum(any(test.id().startswith(fixture) for test in lane) for lane in lanes), 1)
-        numbering = "test_release.NumberMainTest."
-        self.assertGreater(sum(any(test.id().startswith(numbering) for test in lane) for lane in lanes), 1)
+    def test_duplicate_discovery_is_an_error(self):
+        test = unittest.FunctionTestCase(lambda: None)
+        with self.assertRaisesRegex(ValueError, "duplicate discovered test"):
+            runner.test_lanes(unittest.TestSuite([test, test]), 1)
 
     def test_regression_failure_survives_worker_aggregation(self):
         def fail():
@@ -46,7 +48,7 @@ class TemplateCIRunnerTest(unittest.TestCase):
         self.assertEqual((executed, skipped, success), (1, 0, False))
         self.assertIn("intentional regression", log)
 
-    def test_workflow_runs_full_suite_off_pr_and_requires_every_shard(self):
+    def test_workflow_runs_all_shards_and_requires_success(self):
         workflow = quality_workflow()
         self.assertEqual(workflow["on"], {
             "pull_request": "",
@@ -65,7 +67,8 @@ class TemplateCIRunnerTest(unittest.TestCase):
         self.assertEqual(strategy["fail-fast"], "false")
         steps = {step["name"]: step for step in regression["steps"]}
         self.assertEqual(steps["Set up uv"]["with"]["enable-cache"], "false")
-        self.assertIn("copier==9.17.1", steps["Install Python template test tools"]["run"].split())
+        self.assertRegex(workflow["env"]["COPIER_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertIn('"copier==$COPIER_VERSION"', steps["Install Python template test tools"]["run"])
         self.assertEqual(steps["Run the full regression suite"]["if"], "matrix.shard == 0")
         self.assertEqual(steps["Run the full regression suite"]["run"],
                          "python -m template_tests.run_template_tests --jobs 3")

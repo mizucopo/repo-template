@@ -2,14 +2,13 @@
 
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from template_tests.template_source import copy_template_source
 
 
 class LanguageConfigurationTest(unittest.TestCase):
@@ -17,11 +16,7 @@ class LanguageConfigurationTest(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.template = self.root / "template"
         self.project = self.root / "project"
-        shutil.copytree(
-            REPO_ROOT,
-            self.template,
-            ignore=shutil.ignore_patterns(".git", "__pycache__"),
-        )
+        copy_template_source(self.template)
         self.init_repo(self.template)
         self.commit(self.template, "Initial shared language baseline")
 
@@ -60,8 +55,7 @@ class LanguageConfigurationTest(unittest.TestCase):
             str(self.template),
             str(self.project),
         )
-        self.assertFalse((self.project / "_language_toolchain").exists())
-        self.assertFalse((self.project / "_language_toolchain.jinja").exists())
+        self.assertFalse((self.project / "includes").exists())
         self.init_repo(self.project)
         self.commit(self.project, "Generate from template")
 
@@ -119,7 +113,7 @@ class LanguageConfigurationTest(unittest.TestCase):
         build_hook = (self.project / "build.rs").read_bytes()
         self.commit(self.project, "Project version, custom dependencies and build hook")
 
-        baseline = self.template / "_language_toolchain.jinja"
+        baseline = self.template / "includes/language_toolchain.jinja"
         baseline.write_text(
             baseline.read_text().replace('["rustfmt", "clippy"]', '["clippy", "rustfmt"]')
         )
@@ -204,7 +198,7 @@ class LanguageConfigurationTest(unittest.TestCase):
             preserved_paths = {config: config.read_bytes()}
         self.commit(self.project, "Preserve product metadata, deps, lock and custom hooks")
 
-        baseline = self.template / "_language_toolchain.jinja"
+        baseline = self.template / "includes/language_toolchain.jinja"
         baseline.write_text(
             baseline.read_text().replace('"prettier --write ."', '"prettier --write src"')
         )

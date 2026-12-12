@@ -1,4 +1,0 @@
-{% import '_language_toolchain.jinja' as tools -%}
-[toolchain]
-channel = "{{ rust_version }}"
-components = {{ tools.rust_components | tojson }}

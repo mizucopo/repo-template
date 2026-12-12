@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from enum import Enum
@@ -14,8 +15,14 @@ from typing import NamedTuple
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from template_tests.template_source import REPO_ROOT, TEMPLATE, copy_template_source
+
 NPM_CACHE = Path(tempfile.gettempdir()) / "repo-template-npm-cache"
+
+
+def action_pins():
+    env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
+    return env.get_template("includes/action_pins.yml.jinja").module.action_pins
 
 
 class ManagedStarter(NamedTuple):
@@ -88,7 +95,7 @@ class TemplateTest(unittest.TestCase):
         starter_content: str,
     ) -> tuple[Path, Path]:
         template = self.copy_template_repository()
-        starter = template / starter_path
+        starter = template / "template" / starter_path
         starter.write_text(starter_content)
         self.commit_repository(template, "template v1")
         return template, starter
@@ -97,12 +104,8 @@ class TemplateTest(unittest.TestCase):
         template_root = tempfile.TemporaryDirectory()
         self.addCleanup(template_root.cleanup)
 
-        template = Path(template_root.name).resolve() / "template"
-        shutil.copytree(
-            REPO_ROOT,
-            template,
-            ignore=shutil.ignore_patterns(".git", "__pycache__"),
-        )
+        template = Path(template_root.name).resolve() / "repo"
+        copy_template_source(template)
         return template
 
     def copy_versioned_template(
@@ -163,7 +166,7 @@ class TemplateTest(unittest.TestCase):
         expected_branding: bytes | None,
     ) -> None:
         template_icon = (
-            template / "{% if use_tauri %}src-tauri{% endif %}/icons/icon.png"
+            template / "template/{% if use_tauri %}src-tauri{% endif %}/icons/icon.png"
         )
         template_icon.write_bytes(b"template branding")
         self.commit_repository(template, "template branding")
@@ -226,8 +229,9 @@ class TemplateTest(unittest.TestCase):
 
         template = self.copy_template_repository()
         config = template / "copier.yml"
-        workflow = next((template / ".github/workflows").glob("*docker-project-release.yml*"))
-        classification = next((template / ".github/workflows").glob("*release-classification.yml*"))
+        github = template / "template/.github"
+        workflow = next(github.glob("workflows/*docker-project-release.yml*"))
+        classification = next(github.glob("workflows/*release-classification.yml*"))
         former_classification = classification.with_name(
             classification.name.replace(
                 " %}release-classification",
@@ -235,7 +239,7 @@ class TemplateTest(unittest.TestCase):
                 1,
             )
         )
-        policy = next((template / ".github").glob("*release.json*"))
+        policy = next(github.glob("*release.json*"))
         current = {path: path.read_text() for path in (config, workflow, policy)}
         legacy_condition = "{% if " + legacy_answer + " %}"
         config.write_text(
@@ -330,12 +334,17 @@ class TemplateTest(unittest.TestCase):
                         '          - "patch"',
                     ]
                 )
-            if (ecosystem, directory) == ("npm", "/") and root_npm_ignored:
+            ignored = ()
+            if ecosystem == "github-actions":
+                ignored = action_pins()
+            elif (ecosystem, directory) == ("npm", "/"):
+                ignored = root_npm_ignored
+            if ignored:
                 lines.extend([
                     "    # Shared tools are updated in repo-template and distributed with Copier.",
                     "    ignore:",
                 ])
-                for dependency in root_npm_ignored:
+                for dependency in ignored:
                     lines.extend([
                         f'      - dependency-name: "{dependency}"',
                         "        update-types:",
@@ -426,7 +435,7 @@ class TemplateTest(unittest.TestCase):
                 self.assertIn("context: .", release)
 
     def test_docker_context_policy_update_preserves_project_inputs(self) -> None:
-        path = next(REPO_ROOT.glob("*/.dockerignore.jinja")).relative_to(REPO_ROOT)
+        path = next(TEMPLATE.glob("*/.dockerignore.jinja")).relative_to(REPO_ROOT)
         for context, needs_backup in (
             ("src-tauri/icons", False), ("src-tauri/icons/テストデータ", True),
             ("src-tauri/icons/café", True), ("src-tauri/icons/cafe\u0301", True),
@@ -456,7 +465,7 @@ class TemplateTest(unittest.TestCase):
                     self.assertEqual(moved.returncode, 0, moved.stdout)
                     self.commit_repository(project, "save unmanaged Unicode context policy")
                 policy_template.write_bytes(current)
-                (template / "{% if use_tauri %}src-tauri{% endif %}/icons/icon.png").write_bytes(b"changed template icon")
+                (template / "template/{% if use_tauri %}src-tauri{% endif %}/icons/icon.png").write_bytes(b"changed template icon")
                 self.commit_repository(template, "add context policy")
 
                 if needs_backup:
@@ -484,7 +493,7 @@ class TemplateTest(unittest.TestCase):
                     policy.write_text(merged + "!public.txt\n")
                     backup.unlink()
                     self.commit_repository(project, "merge saved project context input")
-                    root_template = template / "{% if use_docker %}.dockerignore{% endif %}.jinja"
+                    root_template = template / "template/{% if use_docker %}.dockerignore{% endif %}.jinja"
                     root_template.write_text(root_template.read_text() + "!template-update.txt\n")
                     self.commit_repository(template, "update managed context policy")
                     updated = self.run_process(
@@ -622,7 +631,7 @@ class TemplateTest(unittest.TestCase):
 
     def test_dockerignore_update_exposes_conflicts_with_project_inputs(self) -> None:
         path = "{% if use_docker %}.dockerignore{% endif %}.jinja"
-        current = (REPO_ROOT / path).read_text()
+        current = (TEMPLATE / path).read_text()
         previous = "# Exclude every build input unless the project explicitly allows it.\n**\n!Dockerfile\n"
         template, policy_template = self.create_versioned_template(path, previous)
         project = self.create_versioned_project(
@@ -1418,7 +1427,7 @@ class TemplateTest(unittest.TestCase):
                 project = self.create_versioned_project(template, *answers)
 
                 for starter in starters:
-                    template_starter = template / starter.template_path
+                    template_starter = template / "template" / starter.template_path
                     template_starter.write_text(
                         template_starter.read_text() + f"\n{starter.marker}\n"
                     )
@@ -1695,7 +1704,7 @@ class TemplateTest(unittest.TestCase):
 
     def test_project_guidance_template_remains_empty(self) -> None:
         self.assertEqual(
-            (REPO_ROOT / ".codex/project.md.jinja").read_bytes(),
+            (TEMPLATE / ".codex/project.md.jinja").read_bytes(),
             b"",
             "Keep the project guidance template empty for every Copier answer; "
             "put common rules in AGENTS.md and language rules in language guidance.",
@@ -1886,7 +1895,7 @@ class TemplateTest(unittest.TestCase):
                     generated_doc = destination / relative_path
                     self.assertTrue(generated_doc.is_file(), relative_path)
                     content = generated_doc.read_text()
-                    self.assertEqual(content, (REPO_ROOT / relative_path).read_text())
+                    self.assertEqual(content, (TEMPLATE / relative_path).read_text())
                     for expected in required_content:
                         self.assertIn(expected, content)
 
@@ -2752,7 +2761,7 @@ except m.PreparationError as exc:
         self.assertEqual(
             (destination / "tests/lib/extension-title.test.ts").read_text(),
             (
-                REPO_ROOT
+                TEMPLATE
                 / "{% if use_chrome_extension %}tests{% endif %}"
                 / "lib/extension-title.test.ts"
             ).read_text(),
@@ -3459,7 +3468,7 @@ except m.PreparationError as exc:
             "use_gh_actions_chrome_extension_release:\n", option_start
         )
         config_path.write_text(current_config[:option_start] + current_config[option_end:])
-        workflow_template = template / (
+        workflow_template = template / "template" / (
             ".github/workflows/"
             "{% if use_tauri and use_gh_actions_tauri_build %}"
             "tauri-build.yml{% endif %}.jinja"
@@ -3516,6 +3525,17 @@ except m.PreparationError as exc:
         cargo = mock_bin / "cargo"
         cargo.write_text('#!/bin/sh\nprintf \'%s\\n\' "$TEST_CARGO_METADATA"\n')
         cargo.chmod(0o755)
+        if sys.platform == "linux":
+            # Ubuntu PR runners lack ditto. Exercise the same app selection and ZIP layout.
+            ditto = mock_bin / "ditto"
+            ditto.write_text(
+                '#!/bin/sh -e\n'
+                'test "$#" -eq 5\n'
+                'test "$1 $2 $3" = "-c -k --keepParent"\n'
+                'cd "${4%/*}"\n'
+                'exec zip -qry "$5" "${4##*/}"\n'
+            )
+            ditto.chmod(0o755)
         result = self.run_process(
             ["bash", "-e", "-o", "pipefail"],
             project,
@@ -3546,6 +3566,17 @@ except m.PreparationError as exc:
         files = [path for path in files if path.is_file()]
         self.assertEqual(len(files), 1, files)
         return files[0]
+
+    def unpack_tauri_app(self, project: Path, artifact: Path) -> Path:
+        extracted = project / "extracted"
+        extracted.mkdir()
+        if sys.platform == "linux":
+            command = ["unzip", "-q", str(artifact), "-d", str(extracted)]
+        else:
+            command = ["ditto", "-x", "-k", str(artifact), str(extracted)]
+        unpacked = self.run_process(command, project)
+        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        return extracted
 
     def test_tauri_macos_artifact_supports_glob_characters_in_app_names(self) -> None:
         result, project = self.copy_template(
@@ -3589,12 +3620,7 @@ except m.PreparationError as exc:
         )
         self.assertEqual(prepared.returncode, 0, prepared.stdout)
         artifact = self.uploaded_tauri_artifact(output)
-        extracted = project / "extracted-custom-target"
-        extracted.mkdir()
-        unpacked = self.run_process(
-            ["ditto", "-x", "-k", str(artifact), str(extracted)], project
-        )
-        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        extracted = self.unpack_tauri_app(project, artifact)
         self.assertEqual(
             (extracted / "Custom App.app/application").read_bytes(),
             b"configured output",
@@ -3636,12 +3662,7 @@ except m.PreparationError as exc:
         self.assertEqual(prepared.returncode, 0, prepared.stdout)
         artifact = self.uploaded_tauri_artifact(output)
         self.assertEqual(artifact.name, "test-project-0.1.0-macos-arm64.zip")
-        extracted = project / "extracted"
-        extracted.mkdir()
-        unpacked = self.run_process(
-            ["ditto", "-x", "-k", str(artifact), str(extracted)], project
-        )
-        self.assertEqual(unpacked.returncode, 0, unpacked.stdout)
+        extracted = self.unpack_tauri_app(project, artifact)
         extracted_app = extracted / app.name
         actual_executable = extracted_app / executable.relative_to(app)
         self.assertEqual(actual_executable.read_bytes(), executable.read_bytes())
@@ -4057,8 +4078,7 @@ except m.PreparationError as exc:
 
 
     def test_workflow_pins_have_one_source_of_truth(self) -> None:
-        env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
-        registry = env.get_template("_action_pins.yml.jinja").module.action_pins
+        registry = action_pins()
         self.assertTrue(registry)
         for pin in registry.values():
             self.assertRegex(pin, r"^[0-9a-f]{40} # v[0-9]+(?:\.[0-9]+)*$")
@@ -4068,8 +4088,8 @@ except m.PreparationError as exc:
         # Static workflow YAML cannot import Jinja. The generated workflows and
         # their includes must, so future pins cannot drift in another copy.
         for source in [
-            *(REPO_ROOT / ".github/workflows").glob("*.jinja"),
-            *(REPO_ROOT).glob("_*.yml.jinja"),
+            *(TEMPLATE / ".github/workflows").glob("*.jinja"),
+            *(REPO_ROOT / "includes").glob("*.yml.jinja"),
         ]:
             for line in source.read_text().splitlines():
                 uses = line.strip().removeprefix("- ").removeprefix("uses: ")
@@ -4164,8 +4184,7 @@ except m.PreparationError as exc:
             ),
         }
 
-        env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
-        registry = env.get_template("_action_pins.yml.jinja").module.action_pins
+        registry = action_pins()
 
         for name, (answers, expected_workflows) in configurations.items():
             with self.subTest(name=name):
@@ -4181,7 +4200,7 @@ except m.PreparationError as exc:
                     expected_workflows,
                 )
 
-                self.assertFalse((destination / "_action_pins.yml").exists())
+                self.assertFalse((destination / "includes").exists())
                 self.assertTrue((destination / ".github/scripts/install-actionlint.sh").is_file())
                 for workflow_name in expected_workflows:
                     workflow = workflow_directory / workflow_name
@@ -4204,13 +4223,16 @@ except m.PreparationError as exc:
                     )
                     self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
-    def test_template_quality_workflow_is_not_generated(self) -> None:
+    def test_only_project_files_are_generated(self) -> None:
         result, destination = self.copy_template("use_python=false")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(
-            (destination / ".github/workflows/template-quality-checks.yml").exists()
-        )
-        self.assertFalse((destination / ".github/scripts/install-actionlint.sh").exists())
+        for name in (
+            "includes", "template", "template_tests", "copier.yml", "README.md",
+            "CONTEXT.md", "docs/repo-template", ".github/workflows/template-quality-checks.yml",
+            ".github/scripts/install-actionlint.sh",
+        ):
+            self.assertFalse((destination / name).exists(), name)
+        self.assertTrue((destination / ".gitignore").is_file())
 
     def test_rerun_timing_uses_the_attempt_start(self) -> None:
         from contextlib import redirect_stdout
@@ -4430,6 +4452,20 @@ except m.PreparationError as exc:
 
         recorded_answers = yaml.safe_load((destination / ".copier-answers.yml").read_text())
         self.assertEqual(recorded_answers["dependabot_root_npm_group_exclude_patterns"], patterns)
+
+    def test_shared_actions_follow_the_policy_without_disabling_other_updates(self):
+        for policy in (True, False):
+            with self.subTest(policy=policy):
+                result, root = self.copy_template("use_tauri=true", f"use_repo_template_policy={policy}")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                updates = yaml.safe_load((root / ".github/dependabot.yml").read_text())["updates"]
+                actions = next(item for item in updates if item["package-ecosystem"] == "github-actions")
+                self.assertEqual(actions["groups"], {"github-actions": {"patterns": ["*"]}})
+                ignored = actions.get("ignore", [])
+                self.assertEqual(
+                    {rule["dependency-name"] for rule in ignored},
+                    set(action_pins()) if policy else set(),
+                )
 
     def test_github_actions_dependabot_selection_survives_recopy(self) -> None:
         configurations = {

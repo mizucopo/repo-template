@@ -373,7 +373,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
             '"stage_command": []', '"stage_command": ["python", "scripts/package-extra.py"]'
         ))
         self.commit_repository(project, "project packaging hook")
-        (template / "README.md").write_text((template / "README.md").read_text() + "\nTemplate update fixture.\n")
+        (template / "README.md").write_text("Template update fixture.\n")
         self.commit_repository(template, "template update")
         result = self.update_versioned_project(project, "rust_release_targets=" + json.dumps(TARGETS))
         self.assertEqual(result.returncode, 0, result.stdout)
