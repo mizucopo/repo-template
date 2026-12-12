@@ -60,14 +60,15 @@ Tauri を併用しない Rust CLI は、リリース時に Thin LTO と strip �
 
 ### 共通の Node.js・Vitest 設定
 
-以下の質問は `use_chrome_extension` または `use_tauri` が有効なときに表示されます。
+`use_chrome_extension` または `use_tauri` が有効なときに表示されます。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `node_version` | `24` | `.node-version` と共通の実行環境で使う Node.js バージョン。 |
-| `vitest_environment` | `node` | `node` は Node.js 上で実行し、`jsdom` は DOM が必要なテスト向けです。 |
-| `vitest_setup_files` | `[]` | Vitest の初期化ファイルを相対パスのリストで指定します。例は `["./tests/setup.ts"]` です。JS・TS ファイルに対応し、拡張子に `c` または `m` の接頭辞も使えます。 |
-| `vitest_coverage` | `false` | `true` で V8 カバレッジと `npm run test:coverage` を追加します。 |
+
+Vitest の設定は共通です。既定の環境は Node で、DOM が必要なテストだけファイルの先頭に `// @vitest-environment jsdom` を指定し、`jsdom` を開発依存に追加します。Tauri Updater が有効な場合は専用テストと `jsdom` を生成します。
+
+`tests/setup.ts` があれば自動で読み込みます。V8 カバレッジは `npm run test:coverage` で計測でき、通常の `npm run check` では計測しません。[旧設定からの移行手順](usage.md#旧版で先に確認すること)
 
 ### Chrome 拡張の名前とバージョン
 

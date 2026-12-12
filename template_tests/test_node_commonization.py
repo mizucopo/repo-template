@@ -8,16 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
+from template_tests.test_template import NPM_CACHE
 from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 ROOT = Path(__file__).resolve().parents[1]
 CHROME = {"use_python": False, "use_chrome_extension": True}
 TAURI = {"use_python": False, "use_tauri": True}
-BROWSER = {
-    "vitest_environment": "jsdom",
-    "vitest_setup_files": ["./tests/setup.ts"],
-    "vitest_coverage": True,
-}
 
 
 class NodeCommonizationTest(unittest.TestCase):
@@ -46,54 +44,72 @@ class NodeCommonizationTest(unittest.TestCase):
             (chrome, chrome_package, "^24.19.4"),
             (tauri, tauri_package, "^26.6.6"),
         ):
-            self.assertIn('environment: "node"', (path / "vitest.config.ts").read_text())
-            self.assertNotIn("setupFiles:", (path / "vitest.config.ts").read_text())
-            self.assertNotIn("coverage:", (path / "vitest.config.ts").read_text())
-            self.assertEqual(package["devDependencies"]["@types/node"], expected_types)
-            self.assertEqual(package["devDependencies"]["vitest"], "^5.1.2")
-            self.assertNotIn("jsdom", package["devDependencies"])
-            self.assertNotIn("@vitest/coverage-v8", package["devDependencies"])
-            self.assertNotIn("test:coverage", package["scripts"])
+            config = (path / "vitest.config.ts").read_text()
+            self.assertIn('environment: "node"', config)
+            self.assertIn('globals: false', config)
+            self.assertIn('provider: "v8"', config)
+            self.assertIn('reporter: ["text", "html"]', config)
+            self.assertIn('include: ["src/**/*.ts"]', config)
+            self.assertIn('exclude: ["src/**/*.test.ts"]', config)
+            answers = yaml.safe_load((path / ".copier-answers.yml").read_text())
+            self.assertFalse(any(key.startswith("vitest_") for key in answers))
+            dev = package["devDependencies"]
+            self.assertEqual(dev["@types/node"], expected_types)
+            self.assertEqual(dev["vitest"], "^5.1.2")
+            self.assertNotIn("jsdom", dev)
+            self.assertEqual(dev["@vitest/coverage-v8"], dev["vitest"])
+            self.assertEqual(package["scripts"]["test:coverage"], "vitest run --coverage")
+            self.assertNotIn("coverage", package["scripts"]["check"])
         for tool in ("oxlint", "oxlint-tsgolint", "prettier", "typescript", "vitest"):
             self.assertEqual(chrome_package["devDependencies"][tool],
                              tauri_package["devDependencies"][tool])
         self.assertEqual((chrome / ".node-version").read_text().strip(), "24")
         self.assertEqual((tauri / ".node-version").read_text().strip(), "26")
 
-    def test_browser_and_coverage_are_opt_in_without_changing_the_gate(self):
-        _, default = self.render("default", CHROME)
-        fixture, browser = self.render("browser", CHROME | BROWSER)
-        config = (fixture / "vitest.config.ts").read_text()
-        self.assertEqual(browser["scripts"]["check"], default["scripts"]["check"])
-        self.assertEqual(browser["scripts"]["build"], default["scripts"]["build"])
-        self.assertEqual(browser["scripts"]["test:coverage"], "vitest run --coverage")
-        self.assertEqual(
-            browser["devDependencies"]["@vitest/coverage-v8"],
-            browser["devDependencies"]["vitest"],
-        )
-        self.assertIn("jsdom", browser["devDependencies"])
-        self.assertIn('environment: "jsdom"', config)
-        self.assertIn('setupFiles: ["./tests/setup.ts"]', config)
-        self.assertIn('provider: "v8"', config)
-        self.assertIn('reporter: ["text", "html"]', config)
-        self.assertIn('include: ["src/**/*.ts"]', config)
-        self.assertIn('exclude: ["src/**/*.test.ts"]', config)
-        node, coverage_only = self.render("node-coverage", CHROME | {"vitest_coverage": True})
-        self.assertIn("coverage:", (node / "vitest.config.ts").read_text())
-        self.assertNotIn("jsdom", coverage_only["devDependencies"])
-        _, dom_only = self.render("dom-only", CHROME | {"vitest_environment": "jsdom"})
-        self.assertNotIn("@vitest/coverage-v8", dom_only["devDependencies"])
+    def test_legacy_node_answers_retire_without_changing_the_shared_profile(self):
+        baseline, package = self.render("default", CHROME)
+        for index, files in enumerate(([], ["./tests/setup.ts"], ["tests/setup.ts"])):
+            with self.subTest(files=files):
+                project, updated = self.render(f"legacy-{index}", CHROME | {
+                    "vitest_environment": "node", "vitest_setup_files": files,
+                    "vitest_coverage": bool(files),
+                })
+                self.assertEqual(updated, package)
+                answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+                self.assertFalse(any(key.startswith("vitest_") for key in answers))
+                for name in ("vitest.config.ts", ".github/dependabot.yml"):
+                    self.assertEqual((project / name).read_text(), (baseline / name).read_text())
 
-    def test_setup_files_must_be_relative_source_paths(self):
-        for index, value in enumerate((
-            "./tests/setup.ts", {"file": "tests/setup.ts"}, ["../outside.ts"],
-            ["/outside.ts"], ["tests/../outside.ts"], [False], ["tests/setup.json"],
+    def test_legacy_browser_or_custom_setup_requires_migration(self):
+        for index, (answers, message) in enumerate((
+            ({"vitest_environment": "jsdom"}, "@vitest-environment jsdom"),
+            ({"vitest_setup_files": ["tests/custom.ts"]}, "tests/setup.ts"),
+            ({"vitest_setup_files": ["tests/setup.ts", "tests/mocks.ts"]}, "tests/setup.ts"),
         )):
-            with self.subTest(value=value):
-                output = self.render(
-                    f"invalid-{index}", CHROME | {"vitest_setup_files": value}, check=False,
-                )
-                self.assertIn("Vitestの初期化ファイルは", output)
+            with self.subTest(answers=answers):
+                output = self.render(f"invalid-{index}", TAURI | answers, check=False)
+                self.assertIn(message, output)
+
+    def test_vitest_discovers_project_setup_and_only_collects_coverage_on_request(self):
+        project, _ = self.render("runtime", CHROME)
+
+        def npm(*args):
+            result = subprocess.run(
+                ["npm", *args], cwd=project, capture_output=True, text=True,
+                env={**os.environ, "npm_config_cache": str(NPM_CACHE)}, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        npm("install", "--no-audit", "--no-fund", "--ignore-scripts")
+        npm("run", "test:run")
+        self.assertFalse((project / "coverage").exists())
+        (project / "tests/setup.ts").write_text('process.env.APP_SETUP = "ready";\n')
+        (project / "tests/setup.test.ts").write_text(
+            'import { expect, test } from "vitest";\n'
+            'test("setup", () => expect(process.env.APP_SETUP).toBe("ready"));\n'
+        )
+        npm("run", "test:coverage")
+        self.assertTrue((project / "coverage/index.html").is_file())
 
     def test_npm_precheck_keeps_product_check_before_shared_gate(self):
         self.assertIsNotNone(shutil.which("npm"), "npm required")
@@ -110,28 +126,25 @@ class NodeCommonizationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((fixture / "steps").read_text().splitlines(), expected)
 
-    def test_policy_allows_declarations_but_rejects_rewritten_shared_settings(self):
+    def test_policy_allows_project_jsdom_but_rejects_rewritten_shared_settings(self):
         canonical = self.root / "template"
         create_canonical_template(canonical)
-        inputs = CHROME.copy()
-        base, _ = self.render("base", inputs, template=canonical)
-        emitted, browser = self.render("declared", inputs | BROWSER, template=canonical)
-        for path in (base, emitted):
-            answers = path / ".copier-answers.yml"
-            answers.write_text(answers.read_text().replace(
-                str(canonical), "gh:mizucopo/repo-template"
-            ))
+        base, browser = self.render("base", CHROME, template=canonical)
+        answers = base / ".copier-answers.yml"
+        answers.write_text(answers.read_text().replace(
+            str(canonical), "gh:mizucopo/repo-template"
+        ))
         git(base, "init", "--quiet")
         record(base, "Generated default")
         candidate = self.root / "candidate"
         git(self.root, "clone", "--quiet", str(base), str(candidate))
-        for name in (".copier-answers.yml", "vitest.config.ts"):
-            shutil.copyfile(emitted / name, candidate / name)
+        browser["devDependencies"]["jsdom"] = "^31.0.1"
+        (candidate / "tests/setup.ts").write_text("export {};\n")
         browser.setdefault("dependencies", {})["project-runtime"] = "1.0.0"
         browser["scripts"]["precheck"] = "npm run notices:check"
         browser["scripts"]["notices:check"] = "node scripts/check-notices.mjs"
         (candidate / "package.json").write_text(json.dumps(browser))
-        record(candidate, "Declare supported profile; keep product logic local")
+        record(candidate, "Add project dependencies and setup")
 
         def check(success, message):
             result = subprocess.run(

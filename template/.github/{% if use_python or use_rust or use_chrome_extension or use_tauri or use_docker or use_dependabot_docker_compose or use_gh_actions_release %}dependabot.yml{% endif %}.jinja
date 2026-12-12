@@ -26,7 +26,7 @@ updates:{% if use_python %}
 {{ dependency_update("uv", "/") }}{% endif %}{% if use_rust %}
 {{ dependency_update("cargo", "/") }}{% endif %}{% if use_tauri %}
 {{ dependency_update("cargo", "/src-tauri") }}{% endif %}{% if use_chrome_extension or use_tauri %}
-{{ dependency_update("npm", "/", tools.npm_managed_dependencies(use_chrome_extension, use_tauri, vitest_coverage, vitest_environment).split(","), dependabot_root_npm_group_exclude_patterns) }}{% endif %}{% if use_docker and not use_gh_actions_docker_project_pipeline %}
+{{ dependency_update("npm", "/", tools.npm_managed_dependencies(use_chrome_extension, use_tauri, tauri_updater_targets | default([])).split(","), dependabot_root_npm_group_exclude_patterns) }}{% endif %}{% if use_docker and not use_gh_actions_docker_project_pipeline %}
 {{ dependency_update("docker", "/") }}{% endif %}{% if use_dependabot_docker_compose %}
 {{ dependency_update("docker-compose", "/") }}{% endif %}{% if use_python or use_rust or use_chrome_extension or use_tauri or use_docker or use_gh_actions_release %}
 {{ dependency_update("github-actions", "/", action_pins) }}{% endif %}

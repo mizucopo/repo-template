@@ -42,6 +42,8 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
   ```
 
 - 証跡付き Rust CLI 配布（旧 `rust_verified_distribution`）は廃止しました。独自のライセンス検査や配布時の処理が必要なら更新前に移行先を確認してください。追加ファイルは `.github/release.json` の `publication.rust.stage_command`、アーカイブ検証は `tests/release_smoke.py` で扱えます。
+- Vitest の旧回答が `vitest_environment: jsdom` なら、DOM が必要なテストの先頭に `// @vitest-environment jsdom` を追加し、`copier update --trust --defaults --vcs-ref=:current: -d vitest_environment=node` を実行します。`jsdom` は開発依存に残します。旧版で Updater のテストが削除される場合は必要なテストを残し、同じ環境指定を付けてください。
+- `vitest_setup_files` に独自のパスや複数のファイルがある場合、`tests/setup.ts` から必要な順に読み込み、旧版で `copier update --trust --defaults --vcs-ref=:current: -d 'vitest_setup_files=["./tests/setup.ts"]'` を実行します。旧回答が空でも、新版では `tests/setup.ts` があれば自動実行されます。共通初期化に使わないファイルは改名してください。
 - Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。
 
 ### 更新差分を確認する
@@ -51,6 +53,8 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
 - Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
+- Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。
+- Tauri Updater の `tests/updater.test.ts` は `src/lib/updater.ts` 向けです。独自実装に置き換えている場合は製品の実装に合わせてください。
 - Tauri の認証情報保管テストは、以前の回答にかかわらず macOS・Linux・Windows のすべてが対象です。`src-tauri/tests/credential_contract/adapter.rs` が新規生成された場合や、一部の OS にのみ対応している場合は、生成先の `docs/tauri-credentials.md` に従って実装してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 

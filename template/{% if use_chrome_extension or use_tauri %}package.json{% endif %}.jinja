@@ -34,9 +34,7 @@
     "tauri": "tauri",
 {%- endif %}
     "test": {{ tools.npm_scripts["test"] | tojson }},
-{%- if vitest_coverage %}
     "test:coverage": {{ tools.npm_scripts["test:coverage"] | tojson }},
-{%- endif %}
     "test:run": {{ tools.npm_scripts["test:run"] | tojson }},
     "typecheck": {{ tools.npm_scripts["typecheck"] | tojson }}
   },
@@ -55,10 +53,7 @@
     "@types/chrome": {{ tools.npm_dev_tools["@types/chrome"] | tojson }},
 {%- endif %}
     "@types/node": {{ tools.npm_node_types_for(node_version) | tojson }},
-{%- if vitest_coverage %}
-    "@vitest/coverage-v8": {{ tools.npm_dev_tools["vitest"] | tojson }},
-{%- endif %}
-{%- if vitest_environment == "jsdom" %}
+{%- if tauri_updater_targets | default([]) %}
     "jsdom": {{ tools.npm_dev_tools["jsdom"] | tojson }},
 {%- endif %}
     "oxlint": {{ tools.npm_dev_tools["oxlint"] | tojson }},
@@ -68,6 +63,7 @@
 {%- if use_tauri %}
     "vite": {{ tools.npm_dev_tools["vite"] | tojson }},
 {%- endif %}
+    "@vitest/coverage-v8": {{ tools.npm_dev_tools["vitest"] | tojson }},
     "vitest": {{ tools.npm_dev_tools["vitest"] | tojson }}
   }
 }

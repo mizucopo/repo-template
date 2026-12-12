@@ -4283,13 +4283,12 @@ except m.PreparationError as exc:
                     self.expected_dependabot_config(*expected_updates, root_npm_ignored=ignored),
                 )
 
-    def test_root_npm_excludes_only_generated_tools_with_optional_vitest(self) -> None:
+    def test_root_npm_excludes_shared_coverage_but_not_project_jsdom(self) -> None:
         for node_version in ("24", "26"):
             with self.subTest(node=node_version):
                 result, destination = self.copy_template(
                     "use_python=false", "use_tauri=true",
-                    f"node_version={node_version}", "vitest_coverage=true",
-                    "vitest_environment=jsdom",
+                    f"node_version={node_version}",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 config = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
@@ -4297,7 +4296,7 @@ except m.PreparationError as exc:
                            if (update["package-ecosystem"], update["directory"]) == ("npm", "/"))
                 names = {entry["dependency-name"] for entry in npm["ignore"]}
                 self.assertEqual(names, {
-                    "@types/node", "@vitest/coverage-v8", "jsdom", "oxlint",
+                    "@types/node", "@vitest/coverage-v8", "oxlint",
                     "oxlint-tsgolint", "prettier", "typescript", "vite", "vitest",
                 })
                 package = json.loads((destination / "package.json").read_text())

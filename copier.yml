@@ -110,37 +110,12 @@ node_version:
   default: "24"
   when: "{{ use_chrome_extension or use_tauri }}"
   help: "Node.js バージョン"
-
-vitest_environment:
-  type: str
-  choices:
-    - node
-    - jsdom
-  default: node
-  when: "{{ use_chrome_extension or use_tauri }}"
-  help: "Vitestの既定テスト環境"
-
-vitest_setup_files:
-  type: yaml
-  default: []
-  when: "{{ use_chrome_extension or use_tauri }}"
   validator: >-
-    {% if vitest_setup_files is string or vitest_setup_files is mapping or vitest_setup_files is not sequence %}
-    Vitestの初期化ファイルはプロジェクト相対パスの配列で指定してください。
-    {% else %}
-    {% for path in vitest_setup_files %}
-    {% if path is not string or not (path | regex_search('^(\./)?([A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[cm]?[jt]s$')) %}
-    Vitestの初期化ファイルはプロジェクト相対のJavaScript/TypeScriptファイルを指定してください。
+    {% if vitest_environment | default('node') != 'node' %}
+    DOM を使うテストに // @vitest-environment jsdom を指定し、jsdom を開発依存に残して旧版の回答を vitest_environment=node に更新してください。
+    {% elif vitest_setup_files | default([]) not in [[], ['tests/setup.ts'], ['./tests/setup.ts']] %}
+    Vitest の初期化処理を tests/setup.ts にまとめ、旧版の vitest_setup_files を ["./tests/setup.ts"] に更新してください。
     {% endif %}
-    {% endfor %}
-    {% endif %}
-  help: "Vitestの初期化ファイル（例: ./tests/setup.ts）"
-
-vitest_coverage:
-  type: bool
-  default: false
-  when: "{{ use_chrome_extension or use_tauri }}"
-  help: "VitestのV8カバレッジとtest:coverageの共通設定を生成する"
 
 chrome_extension_name:
   type: str
