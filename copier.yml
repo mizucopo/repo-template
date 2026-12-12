@@ -272,11 +272,12 @@ tauri_updater_targets:
   type: str
   multiselect: true
   choices:
+    - x86_64-unknown-linux-gnu
     - x86_64-pc-windows-msvc
     - aarch64-apple-darwin
   default: []
   when: "{{ release_type == 'tauri' }}"
-  help: "Tauri 公式 Updater の署名付き安定版配布を有効にする対象（既定は空）"
+  help: "Tauri 公式 Updater の署名付き安定版配布を有効にする対象（既定は空。Linux x86_64 を選ぶと ZIP から AppImage に切り替え）"
   validator: >-
     {% if tauri_updater_targets and not (release_type == 'tauri') %}
     Updater には Tauri 配布が必要です。
@@ -284,7 +285,7 @@ tauri_updater_targets:
     Updater の対象は重複なしで選択してください。
     {% endif %}
     {% for target in tauri_updater_targets if target not in tauri_release_targets %}
-    Updater の対象は Tauri ZIP 配布対象にも含めてください。
+    Updater の対象は tauri_release_targets にも含めてください。
     {% endfor %}
 
 tauri_updater_public_key:
@@ -303,7 +304,7 @@ tauri_distribution_licenses:
   type: yaml
   default: []
   when: "{{ use_tauri }}"
-  help: "Linux/Windows ZIP と macOS bundle の licenses/ に同梱するリポジトリ相対のライセンス・NOTICE ファイル"
+  help: "ZIP、AppImage、macOS バンドルに同梱するリポジトリ相対のライセンス・NOTICE ファイル"
   validator: >-
     {% if tauri_distribution_licenses is not sequence or tauri_distribution_licenses is string or tauri_distribution_licenses is mapping %}
     同梱するファイルパスをリストで指定してください。

@@ -170,6 +170,30 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.assertEqual(job["permissions"]["contents"], "write")
         self.assertEqual(job["steps"][0]["with"]["persist-credentials"], "false")
 
+    def test_linux_format_is_taken_from_each_tag_even_after_configuration_changes(self):
+        legacy = dict(self.receipt, platforms=["linux-x86_64"])
+        receipt = dict(legacy, linux_appimage=True)
+        publication = self.publication(legacy)
+        state = self.release.tauri_release_state
+        self.assertEqual(state(legacy, [publication]), ("complete", [], True))
+        package = "original-3.1.0-linux-x86_64.AppImage"
+        names = [package, package + ".sig", "latest.json"]
+        self.assertEqual(state(receipt, [publication])[1], names)
+        publication["assets"] = [{"name": n, "state": "uploaded", "size": 1} for n in names]
+        self.assertEqual(state(receipt, [publication]), ("complete", [], True))
+        self.assertEqual(state(legacy, [publication])[1], ["original-3.1.0-linux-x86_64.zip"])
+        publication["assets"] = publication["assets"][:1]
+        self.assertEqual(state(receipt, [publication])[1], names[1:])
+        publication["prerelease"] = True
+        self.assertEqual(state(dict(receipt, prerelease=True), [publication]), ("complete", [], True))
+
+    def test_zip_only_successor_does_not_resolve_a_missing_appimage(self):
+        self.receipt.update(platforms=["linux-x86_64"], linux_appimage=True)
+        successor = self.successor()
+        positions = {commit: i for i, commit in enumerate(self.main_history)}
+        candidates = [dict(successor, linux_appimage=False), successor]
+        self.assertEqual(self.release.tauri_stable_successors(self.receipt, candidates, positions), [successor])
+
     def test_cancelled_build_alerts_once_across_scans_even_if_issue_closed(self):
         self.scan()
         self.issues[0]["state"] = "closed"
@@ -364,6 +388,26 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.assertEqual(fetch.call_args.args[-1], "3.1.1")
         self.assertEqual(self.writes, [f"/statuses/{self.receipt['commit']}"])
         self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+
+    def test_appimage_successor_after_checkout_recovers_zip_only_when_tag_confirms_format(self):
+        self.receipt["platforms"].append("linux-x86_64")
+        successor = dict(self.successor(), repository=self.repository)
+        publication = self.publication(successor)
+        package = "renamed-3.1.1-linux-x86_64.AppImage"
+        publication["assets"][-1:] = [
+            {"name": name, "state": "uploaded", "size": 42}
+            for name in (package, package + ".sig", "latest.json")
+        ]
+        self.releases = [publication]
+        self.fetched_receipts = [successor]
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.writes.clear()
+        self.fetched_receipts = [dict(successor, linux_appimage=True)]
+        with redirect_stdout(io.StringIO()) as log:
+            self.scan()
+        self.assertIn("Distribution recovered in stable 3.1.1", log.getvalue())
+        self.assertEqual(self.writes, [])
 
     def test_unavailable_newer_tag_keeps_old_alert_or_recovers_through_other_tag(self):
         successor = {**self.successor(), "repository": self.repository}

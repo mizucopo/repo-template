@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import sys
@@ -162,9 +163,10 @@ if args[0] == "api":
         url = urlparse(endpoint)
         release_id = int(url.path.split("/")[-2])
         release = next(r for r in state["releases"] if r["id"] == release_id)
-        if method != "POST" or not release["draft"] or "Content-Type: application/zip" not in args:
-            reject("Only draft ZIP assets may be uploaded")
         asset_path = Path(args[args.index("--input") + 1])
+        content_type = "application/octet-stream" if asset_path.suffix == ".AppImage" else "application/zip"
+        if method != "POST" or not release["draft"] or "Content-Type: " + content_type not in args:
+            reject("Invalid draft distribution upload")
         asset_name = parse_qs(url.query)["name"][0]
         if not asset_path.is_file() or asset_path.name != asset_name:
             reject("Missing local asset or invalid name query")
@@ -794,6 +796,45 @@ class TauriMacosOnlyReleaseTest(TauriReleaseFixture):
                     (self.asset_dir / name).write_bytes(content)
                 result = self.run_step("Verify distribution ZIPs")
                 self.assertNotEqual(result.returncode, 0, result.stdout)
+
+
+class TauriAppImageReleaseTest(TauriReleaseFixture):
+    answers = (
+        "tauri_release_targets=[x86_64-unknown-linux-gnu]",
+        "tauri_updater_targets=[x86_64-unknown-linux-gnu]",
+        "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: test").decode(),
+    )
+    platforms = ()
+    package = "project-0.1.0-linux-x86_64.AppImage"
+
+    def test_only_appimage_signature_and_manifest_satisfy_stable_preflight(self):
+        self.asset_names = [self.package, self.package + ".sig", "latest.json"]
+        for count in range(4):
+            with self.subTest(count=count):
+                self.write_state(releases=[self.release(count)])
+                self.assertEqual(self.inspect()["release_asset_exists"], str(count == 3).lower())
+        (self.asset_dir / self.package).write_bytes(b"AppImage")
+        self.assertEqual(self.run_step("Verify distribution assets").returncode, 0)
+        duplicate = self.package.replace(".AppImage", ".zip")
+        (self.asset_dir / duplicate).write_bytes(b"unwanted ZIP")
+        self.assertNotEqual(self.run_step("Verify distribution assets").returncode, 0)
+        self.asset_names.append(duplicate)
+        self.write_state(releases=[self.release(4)])
+        result = self.run_step("Create GitHub Release")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unselected Tauri target", result.stdout)
+        self.assertEqual(self.api_calls("PATCH"), [])
+
+    def test_prerelease_uploads_only_standalone_appimage(self):
+        self.env["IS_PRERELEASE"] = "true"
+        self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": True}}))
+        self.asset_names = [self.package]
+        self.write_state(releases=[])
+        (self.asset_dir / self.package).write_bytes(b"AppImage")
+        result = self.run_step("Create GitHub Release")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assert_published(prerelease=True)
+        self.assertEqual(self.inspect()["release_asset_exists"], "true")
 
 
 class TauriFourTargetReleaseTest(TauriReleaseFixture):

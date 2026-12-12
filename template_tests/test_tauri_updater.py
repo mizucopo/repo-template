@@ -5,6 +5,7 @@ from copy import deepcopy
 import importlib.util
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ from template_tests import test_template
 
 
 WINDOWS = "x86_64-pc-windows-msvc"
+LINUX = "x86_64-unknown-linux-gnu"
 MACOS = "aarch64-apple-darwin"
 VERSION = "1.2.3"
 REPO = "mizucopo/test-project"
@@ -111,10 +113,66 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertIn("mizucopo/sample-app", mismatch.stdout)
 
-    def test_updater_target_must_have_zip_distribution(self):
-        result, _ = self.render(f"tauri_release_targets=[{MACOS}]", f"tauri_updater_targets=[{WINDOWS}]")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Updater の対象は Tauri ZIP 配布対象にも含めてください", result.stdout)
+    def test_updater_target_must_be_distributed(self):
+        for target in (WINDOWS, LINUX):
+            with self.subTest(target=target):
+                result, _ = self.render(f"tauri_release_targets=[{MACOS}]", f"tauri_updater_targets=[{target}]")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Updater の対象は tauri_release_targets にも含めてください", result.stdout)
+
+    def test_linux_appimage_is_selected_only_by_the_linux_updater(self):
+        key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+        for targets, expected in (
+            ([WINDOWS, MACOS], ["windows", "macOS"]),
+            ([LINUX], ["linux"]),
+            ([LINUX, MACOS], ["linux", "macOS"]),
+            ([WINDOWS, MACOS, LINUX], ["linux", "windows", "macOS"]),
+        ):
+            with self.subTest(targets=targets):
+                release_targets = [LINUX] if targets == [LINUX] else [LINUX, WINDOWS, MACOS]
+                result, project = self.render(
+                    "tauri_release_targets=" + json.dumps(release_targets),
+                    "tauri_updater_targets=" + json.dumps(targets),
+                    f"tauri_updater_public_key={key}",
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                capability = json.loads((project / "src-tauri/capabilities/updater.json").read_text())
+                self.assertEqual(capability["platforms"], expected)
+                for path in ("src-tauri/Cargo.toml", "src-tauri/src/lib.rs"):
+                    self.assertEqual('target_os = "linux"' in (project / path).read_text(), LINUX in targets)
+                release, pr = [project / f".github/workflows/tauri-{name}.yml"
+                               for name in ("build", "quality-checks")]
+                subprocess.run(["actionlint", str(release), str(pr)], cwd=project, check=True)
+                self.assertNotIn("TAURI_SIGNING", pr.read_text())
+                for workflow in (release, pr):
+                    text = workflow.read_text()
+                    self.assertEqual("Create Linux distribution ZIP" in text, LINUX not in targets)
+                    self.assertEqual("Smoke test Linux AppImage" in text, LINUX in targets)
+                    self.assertEqual("--bundles appimage" in text, LINUX in targets)
+                if LINUX not in targets:
+                    continue
+                jobs = yaml.safe_load(release.read_text())["jobs"]
+                steps = {step["name"]: step for step in jobs["build"]["steps"]}
+                self.assertIn("is_prerelease == 'false'", steps["Build signed Linux updater bundle"]["if"])
+                self.assertIn("is_prerelease == 'true'", steps["Build Linux AppImage"]["if"])
+                self.assertIn("is_prerelease == 'false'", steps["Upload updater signature"]["if"])
+                self.assertIn("stage-unsigned-appimage", pr.read_text())
+                if targets == [LINUX]:
+                    self.assertNotIn("Upload distribution ZIP", steps)
+                    spec = importlib.util.spec_from_file_location("release", project / ".github/scripts/release.py")
+                    release_script = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(release_script)
+                    event = project / "event.json"
+                    event.write_text(json.dumps({"repository": {"full_name": REPO}}))
+                    trailer = release_script.tauri_tag_trailers({"is_prerelease": False}, VERSION, "1", "a" * 40, event)
+                    receipt = json.loads(trailer.split(": ", 1)[1])
+                    self.assertIs(receipt["linux_appimage"], True)
+                    self.assertEqual(receipt["platforms"], ["linux-x86_64"])
+                else:
+                    self.assertEqual(steps["Upload distribution ZIP"]["if"], "runner.os != 'Linux'")
+                publish = [s["name"] for s in jobs["publish"]["steps"]]
+                self.assertLess(publish.index("Verify signed updater artifacts"),
+                                publish.index("Finalize verified Git tag"))
 
     def test_invalid_keys_are_rejected_as_public_input(self):
         keys = {
@@ -150,7 +208,8 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         key = base64.b64encode(public.read_bytes()).decode()
         result, cls.project = fixture.copy_template(
             "use_tauri=true", "release_type=tauri",
-            f"project_version={VERSION}", f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
+            f"project_version={VERSION}", f"tauri_updater_targets=[{LINUX},{WINDOWS},{MACOS}]",
+            f"tauri_release_targets=[{LINUX},{WINDOWS},{MACOS}]",
             f"tauri_updater_public_key={key}",
         )
         if result.returncode:
@@ -170,7 +229,11 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         self.work = scratch / "work"
         self.build.mkdir()
         self.work.mkdir()
-        self.windows, self.mac = self.updater.packages.values()
+        self.linux = self.updater.packages["linux-x86_64"]
+        self.windows = self.updater.packages["windows-x86_64"]
+        self.mac = self.updater.packages["darwin-aarch64"]
+        (self.build / self.linux).write_bytes(b"\x7fELF signed Linux AppImage")
+        self.sign(self.linux, VERSION)
         (self.build / self.windows).write_text("signed Windows installer")
         self.sign(self.windows, VERSION)
         self.write_mac_build(b"macOS test app")
@@ -222,6 +285,29 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         path.write_bytes(self.contents[name])
         return path
 
+    def test_appimage_staging_keeps_one_executable_and_its_signature(self):
+        bundle = self.work / LINUX / "release/bundle/appimage"
+        bundle.mkdir(parents=True)
+        for suffix in ("", ".sig"):
+            shutil.copyfile(self.build / (self.linux + suffix), bundle / ("Example.AppImage" + suffix))
+        metadata = json.dumps({"target_directory": str(self.work)})
+        with patch.dict(os.environ, RUST_TARGET=LINUX), patch.object(subprocess, "check_output", return_value=metadata):
+            staged = self.module.stage_assets("project-" + VERSION, self.work)
+            self.assertEqual(staged.name, self.linux)
+            self.assertTrue(os.access(staged, os.X_OK))
+            for suffix in ("", ".sig"):
+                self.assertEqual((self.work / (self.linux + suffix)).read_bytes(),
+                                 (self.build / (self.linux + suffix)).read_bytes())
+            (bundle / "Example.AppImage.sig").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing updater file"):
+                self.module.stage_assets("incomplete", self.work)
+            preview = self.module.stage_assets("preview", self.work, unsigned_appimage=True)
+            self.assertEqual(preview.name, "preview-linux-x86_64.AppImage")
+            self.assertFalse(Path(str(preview) + ".sig").exists())
+            (bundle / "another.AppImage").touch()
+            with self.assertRaisesRegex(ValueError, "Expected one"):
+                self.module.stage_assets("ambiguous", self.work)
+
     def test_local_signatures_and_mac_bundle_are_checked_before_tagging(self):
         manifest = self.updater.verify_local(self.build)
         self.assertEqual(manifest["version"], VERSION)
@@ -239,16 +325,23 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
         self.uploaded.clear()
         self.updater.update_draft(self.release, self.build, self.work)
         self.assertEqual(self.release["assets"][:2], before)
-        self.assertEqual(self.uploaded, [names[1], names[1] + ".sig"])
+        self.assertEqual(self.uploaded, [leaf for name in names[1:] for leaf in (name, name + ".sig")])
         self.upload(self.release["id"], self.build / self.updater.mac_zip)
         self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
         self.assertEqual(self.uploaded[-1], "latest.json")
+        self.assertEqual(self.updater.zips, [f"project-{VERSION}-windows-x64.zip", self.updater.mac_zip])
+        self.assertEqual(self.linux, f"project-{VERSION}-linux-x86_64.AppImage")
+        manifest = json.loads(self.contents["latest.json"])
+        self.assertEqual(manifest["platforms"]["linux-x86_64"], {
+            "url": f"https://github.com/{REPO}/releases/download/{VERSION}/{self.linux}",
+            "signature": self.contents[self.linux + ".sig"].decode(),
+        })
         self.uploaded.clear()
         self.updater.update_draft(self.release, self.build, self.work)
         self.assertEqual(self.uploaded, [])
 
     def test_bad_signature_wrong_version_and_missing_target_never_upload(self):
-        name = next(iter(self.updater.packages.values()))
+        name = self.linux
         artifact = self.build / name
         artifact.write_bytes(b"changed after signing")
         with self.assertRaises(subprocess.CalledProcessError):

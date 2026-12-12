@@ -130,7 +130,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 | ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
 | 品質チェックをまとめて実行 | npm | `npm run check` |
 
-PR では配布用 ZIP を自動で作成し、展開と起動を検証します。対象 OS とフックは [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
+PR では配布物を自動で作成し、ZIP から展開したアプリまたは Linux AppImage の起動を検証します。対象 OS とフックは [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
 
 ### Docker
 

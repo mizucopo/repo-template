@@ -84,7 +84,7 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 
 Tauri の npm と Cargo のパッケージ名には `project_name` を使います。ルートの Rust パッケージにも依存する場合は、名前が衝突しないようにルートを `<project_name>-core` などに変更し、依存指定、ロックファイル、起動処理も更新してください。
 
-以下の質問は `use_tauri=true` のときに表示されます。ZIP、Updater、Homebrew の設定は [Tauri の公開](#tauri-の公開) にあります。
+以下の質問は `use_tauri=true` のときに表示されます。配布形式、Updater、Homebrew の設定は [Tauri の公開](#tauri-の公開) にあります。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ Tauri では Cargo の直接依存とテスト登録から認証情報の保管�
 
 ### ネイティブ PR 検証
 
-Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。Tauri では各対象 OS で ZIP を作成・展開して起動を確認します。併用時は Tauri でネイティブ検証を行い、ルートの Rust の品質チェックも実行します。
+Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。Tauri では各対象 OS で配布物を作成し、起動を確認します。併用時は Tauri でネイティブ検証を行い、ルートの Rust の品質チェックも実行します。
 
 各ランナーで `scripts/native-pr-hook.sh` があれば、検証の前後に実行します。Tauri は公開の有無にかかわらず `tauri_release_targets` で PR の対象を指定します。Linux の品質ジョブも維持し、フックがあれば事前処理を実行します。
 
@@ -155,14 +155,14 @@ Rust CLI は以下の全4種類を対象にします。Tauri の PR と公開で
 
 Updater の公開元は `mizucopo/<project_name>` です。実行先の GitHub リポジトリとの一致を検証します。
 
-Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。 ZIP は対象 OS で起動確認し、`tests/gui-smoke.sh` があれば追加実行します。公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。
+Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。配布物は対象 OS で起動確認し、`tests/gui-smoke.sh` があれば追加実行します。公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `tauri_release_commit` | `main` | Tauri と Tauri 公開が有効なときに表示。`main` は採番コミットを main に保存し、`tag` は公開タグが指すコミットに保存します。main への変更に PR が必須なら `tag` を選びます。 |
 | `tauri_release_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` で表示。PR 検証と公開に共通の[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。 |
-| `tauri_distribution_licenses` | `[]` | Tauri で表示。ZIP や macOS バンドルに同梱するライセンス・NOTICE のリポジトリ相対 `.txt` / `.md` パスのリスト。同じファイル名は大文字・小文字の違いだけでも指定できません。 |
-| `tauri_updater_targets` | `[]` | Tauri と Tauri 公開が有効なときに表示。署名付き安定版を配布する OS を `x86_64-pc-windows-msvc` と `aarch64-apple-darwin` から選びます。重複不可で、対象は `tauri_release_targets` にも必要です。空なら無効です。 |
+| `tauri_distribution_licenses` | `[]` | Tauri で表示。ZIP、AppImage、macOS バンドルに同梱するライセンス・NOTICE のリポジトリ相対 `.txt` / `.md` パスのリスト。同じファイル名は大文字・小文字の違いだけでも指定できません。 |
+| `tauri_updater_targets` | `[]` | Tauri と Tauri 公開が有効なときに表示。署名付き安定版を配布する OS を `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-apple-darwin` から選びます。Linux を選ぶとその配布形式が ZIP から AppImage に変わります。重複不可で、対象は `tauri_release_targets` にも必要です。空なら無効です。 |
 | `tauri_updater_public_key` | `""` | Tauri 公開で Updater 対象を選ぶと表示。Tauri の signer が生成した Base64 の公開鍵（`.pub` の内容）を指定します。 |
 | `homebrew_tap_repository` | `""` | `release_type=tauri` で通知先を `owner/repository` 形式で指定します。空欄なら無効です。通知には macOS ARM64 配布と GitHub App の設定が必要です。 |
 
@@ -174,7 +174,7 @@ release_type: tauri
 tauri_distribution_licenses: ["licenses/NOTICE.txt"]
 ```
 
-ZIP の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
+配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
 
 ## Docker
 

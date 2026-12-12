@@ -3,7 +3,13 @@
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
 
-{% if 'x86_64-unknown-linux-gnu' in distribution_targets %}      - name: Build Linux application
+{% if linux_appimage %}      - name: Build Linux AppImage
+        if: runner.os == 'Linux'{% if release_updater_targets | default([]) %} && needs.preflight.outputs.is_prerelease == 'true'{% endif %}
+        shell: bash
+        run: npm run tauri -- build --target "$RUST_TARGET" --bundles appimage
+
+{% if release_updater_targets | default([]) %}{{ build_updater('Linux', 'appimage') }}
+{% endif %}{% elif 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Build Linux application
         if: runner.os == 'Linux'
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
@@ -75,7 +81,7 @@
             "$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
           echo "path=$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip" >> "$GITHUB_OUTPUT"
 
-{% if 'x86_64-unknown-linux-gnu' in distribution_targets %}      - name: Create Linux distribution ZIP
+{% if 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Create Linux distribution ZIP
         if: runner.os == 'Linux'
         id: linux-zip
         shell: bash
@@ -184,7 +190,7 @@
             bash tests/gui-smoke.sh "$RUST_TARGET" "$application" "$ZIP_PATH"
           fi
 
-{% if 'x86_64-unknown-linux-gnu' in distribution_targets %}      - name: Smoke test Linux distribution ZIP
+{% if 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Smoke test Linux distribution ZIP
         if: runner.os == 'Linux'
         shell: bash
         timeout-minutes: 5
