@@ -543,11 +543,11 @@ class TauriNumberingTest(NumberingRepository):
 
 
 class PythonReleaseTest(NumberingRepository):
-    def install_python_release(self, *answers):
+    def install_python_release(self):
         helper = test_template.TemplateTest()
         self.addCleanup(helper.doCleanups)
         result, project = helper.copy_template(
-            "use_python=true", "use_gh_actions_release=true", "project_version=1.2.3", *answers
+            "use_python=true", "use_gh_actions_release=true", "project_version=1.2.3"
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         for path in ("pyproject.toml", m.POLICY, ".github/scripts/release.py"):
@@ -559,7 +559,7 @@ class PythonReleaseTest(NumberingRepository):
             'version = 1\nrevision = 3\n'
             f'requires-python = "{metadata["requires-python"]}"\n\n'
             '[[package]]\nname = "test-project"\n'
-            f'version = "{metadata["version"]}"\nsource = {{ virtual = "." }}\n'
+            f'version = "{metadata["version"]}"\nsource = {{ editable = "." }}\n'
         )
         spec = importlib.util.spec_from_file_location(
             "python_numbering", self.root / ".github/scripts/release.py"
@@ -604,8 +604,9 @@ class PythonReleaseTest(NumberingRepository):
         self.assertEqual(lock["package"][0]["version"], expected)
 
     def test_protected_main_numbers_validates_and_resumes_python_releases(self):
-        release = self.install_python_release("python_release_commit=tag")
-        self.commit("Enable Python tag numbering")
+        self.enterContext(mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="true"))
+        release = self.install_python_release()
+        self.commit("Enable automatic Python numbering")
         self.reject_main_pushes()
         notes_bases = []
         release_targets = []
@@ -671,7 +672,8 @@ class PythonReleaseTest(NumberingRepository):
         with self.assertRaisesRegex(release.PreparationError, "main requires a pull request"):
             git.command("push", "origin", f"{results[-1]['release_sha']}:refs/heads/main")
 
-    def test_preserves_default_main_numbering_and_continues_after_switch(self):
+    def test_main_protection_changes_without_regenerating_the_template(self):
+        self.enterContext(mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="false"))
         release = self.install_python_release()
         self.commit("Enable standard Python Release")
         self.merge_pr(1)
@@ -683,9 +685,7 @@ class PythonReleaseTest(NumberingRepository):
         original_tag = command(self.remote, "rev-parse", first["release_tag"])
         self.sync()
 
-        release = self.install_python_release("python_release_commit=tag")
-        # Preserve the project-owned version and lock when applying Copier.
-        command(self.root, "restore", "pyproject.toml", "uv.lock")
+        os.environ["GITHUB_REF_PROTECTED"] = "true"
         source = self.merge_pr(2)
         self.reject_main_pushes()
         second = number_release(release, release.Git(self.root), self.gh, "2")
@@ -695,9 +695,70 @@ class PythonReleaseTest(NumberingRepository):
         self.assert_ref_version("main", first["version"])
         self.assert_ref_version(second["release_tag"], second["version"])
 
+    def test_rerun_uses_saved_destination_and_next_run_rechecks_protection(self):
+        release = self.install_python_release()
+        self.commit("Enable automatic Python numbering")
+        git = release.Git(self.root)
+        source = self.merge_pr(1)
+        with mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="true"):
+            first = release.prepare(git, self.gh, "1")
+        with mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="false"):
+            self.assertEqual(number_release(release, git, self.gh, "1"), first)
+            self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+            self.assert_ref_version(first["release_tag"], "1.2.4")
+            self.merge_pr(2)
+            second = number_release(release, git, self.gh, "2")
+            self.assertEqual(command(self.remote, "rev-parse", "main"), second["release_sha"])
+            self.assert_ref_version("main", "1.2.5")
+
+    def test_missing_or_invalid_protection_never_reserves_a_candidate(self):
+        release = self.install_python_release()
+        self.commit("Enable automatic Python numbering")
+        git = release.Git(self.root)
+        source = self.merge_pr(1)
+        for value in (None, "", "unknown"):
+            with self.subTest(value=value), mock.patch.dict(os.environ):
+                if value is None:
+                    os.environ.pop("GITHUB_REF_PROTECTED", None)
+                else:
+                    os.environ["GITHUB_REF_PROTECTED"] = value
+                with self.assertRaisesRegex(release.PreparationError, "GITHUB_REF_PROTECTED"):
+                    release.prepare(git, self.gh, "1")
+                self.assertIsNone(release.remote_ref(git, release.candidate_ref("1")))
+                self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+                self.assertEqual(command(self.remote, "tag"), "")
+
+    def test_legacy_main_and_tag_records_still_determine_next_version(self):
+        release = self.install_python_release()
+        path = self.root / m.POLICY
+        policy = json.loads(path.read_text())
+        policy["publication"].pop("python_tag_numbering")
+        policy["version"]["locks"][0]["optional"] = True
+        path.write_text(json.dumps(policy))
+        self.commit("Legacy Python main policy")
+        git = release.Git(self.root)
+        self.merge_pr(1)
+        first = number_release(release, git, self.gh, "1")
+        self.sync()
+        policy["publication"]["python_tag_numbering"] = True
+        policy["version"]["locks"][0]["optional"] = False
+        path.write_text(json.dumps(policy))
+        self.merge_pr(2)
+        second = number_release(release, git, self.gh, "2")
+        self.assert_ref_version("main", first["version"])
+        self.assert_ref_version(second["release_tag"], "1.2.5")
+        policy["publication"]["python_tag_numbering"] = "auto"
+        path.write_text(json.dumps(policy))
+        self.merge_pr(3)
+        with mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="false"):
+            third = number_release(release, git, self.gh, "3")
+        self.assertEqual(third["version"], "1.2.6")
+        self.assert_ref_version("main", third["version"])
+
     def test_requires_uv_lock_before_tagging(self):
-        release = self.install_python_release("python_release_commit=tag")
-        self.commit("Enable Python tag numbering")
+        self.enterContext(mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="true"))
+        release = self.install_python_release()
+        self.commit("Enable automatic Python numbering")
         (self.root / "uv.lock").unlink()
         self.merge_pr(1)
         with self.assertRaisesRegex(release.PreparationError, "uv.lock"):
@@ -705,8 +766,9 @@ class PythonReleaseTest(NumberingRepository):
         self.assertEqual(command(self.remote, "tag"), "")
 
     def test_rejects_a_tag_moved_during_release_notes_generation(self):
-        release = self.install_python_release("python_release_commit=tag")
-        self.commit("Enable Python tag numbering")
+        self.enterContext(mock.patch.dict(os.environ, GITHUB_REF_PROTECTED="true"))
+        release = self.install_python_release()
+        self.commit("Enable automatic Python numbering")
         source = self.merge_pr(1)
         git = release.Git(self.root)
         prepared = number_release(release, git, self.gh, "1")

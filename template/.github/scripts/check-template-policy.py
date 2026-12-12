@@ -37,12 +37,6 @@ TS_BUILD_OPTIONS = ("declaration", "noEmit", "sourceMap", "types")
 PYTHON_TOOLS = ("mypy", "pytest", "pytest-cov", "pytest-mock", "ruff", "taskipy", "vulture")
 PYTHON_DEV = ("dependency-groups", "dev")
 PYTHON_PYTEST = ("tool", "pytest", "ini_options")
-# These optional managed keys may deliberately be absent from the generated manifest.
-PYTHON_OPTIONAL_KEYS = {
-    (*PYTHON_DEV, "pytest-cov"),
-    ("tool", "mypy", "explicit_package_bases"),
-    *((*PYTHON_PYTEST, key) for key in ("addopts", "markers", "python_files", "python_classes", "python_functions")),
-}
 JSON_STRING = r'"(?:[^"\\]|\\.)*"'
 JSONC_COMMENTS = re.compile(rf"{JSON_STRING}|//[^\r\n]*|/\*[\s\S]*?\*/")
 JSONC_TRAILING_COMMAS = re.compile(rf"{JSON_STRING}|,(?=\s*[}}\]])")
@@ -349,7 +343,8 @@ def differences(base, head, old, new, updated_base, rules):
             if before_value == after_value:
                 continue
             optional_python = (
-                name == "pyproject.toml" and expected is not None and key in PYTHON_OPTIONAL_KEYS
+                name == "pyproject.toml" and expected is not None
+                and key == ("tool", "mypy", "explicit_package_bases")
             )
             if old_value is expected_value is MISSING and not optional_python:
                 continue

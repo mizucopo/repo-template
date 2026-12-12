@@ -137,9 +137,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                     self.verify(base, head, "tsconfig.build.json:compilerOptions.sourceMap")
 
     def test_python_shared_tool_identity_and_project_dependencies(self):
-        base, head = self.project(
-            "python", "use_python=true", "python_include_legacy_stub_dependencies=false",
-        )
+        base, head = self.project("python", "use_python=true")
         config = head / "pyproject.toml"
         original = config.read_text()
         local = original.replace(
@@ -170,44 +168,40 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         record(head, "Add a shared tool constraint through a standard group include")
         self.verify(base, head, "pyproject.toml:dependency-groups.dev.ruff")
 
-    def test_python_optional_quality_values_use_declared_answers(self):
+    def test_python_shared_quality_and_packaging_settings(self):
         base, head = self.project("python-quality", "use_python=true")
         path = head / "pyproject.toml"
         original = path.read_text()
-        original_revision = git(head, "rev-parse", "HEAD")
         path.write_text(original.replace(
-            '    "pytest-mock>=3.15.1",',
-            '    "pytest-cov>=7.1.0",\n    "pytest-mock>=3.15.1",',
+            '    "pytest-cov>=7.1.0",\n', "",
         ).replace(
-            'testpaths = ["tests"]',
-            'testpaths = ["tests"]\naddopts = ["--cov=src"]\nmarkers = ["slow"]',
+            '"--cov-fail-under=80"', '"--cov-fail-under=50"',
         ).replace(
-            'package = false', 'package = true',
+            '"slow: Slow tests"', '"custom"',
+        ).replace(
+            '["D", "ARG", "SIM117"]', '["D", "ALL"]',
+        ).replace(
+            'package = true', 'package = false',
+        ).replace(
+            'mypy_path = ".:stubs"', 'mypy_path = "src:stubs"\nexplicit_package_bases = true',
         ))
-        record(head, "Attempt undeclared Python quality and packaging settings")
-        self.verify(base, head, "pyproject.toml:tool.pytest.ini_options.addopts")
-        self.verify(base, head, "pyproject.toml:dependency-groups.dev.pytest-cov")
-        self.verify(base, head, "pyproject.toml:tool.uv.package")
+        record(head, "Attempt to change shared test and packaging settings")
+        self.verify(
+            base, head,
+            "pyproject.toml:tool.pytest.ini_options.addopts",
+            "pyproject.toml:tool.pytest.ini_options.markers",
+            "pyproject.toml:dependency-groups.dev.pytest-cov",
+            "pyproject.toml:tool.ruff.lint.per-file-ignores.tests/**/*.py",
+            "pyproject.toml:tool.uv.package",
+            "pyproject.toml:tool.mypy.mypy_path",
+            "pyproject.toml:tool.mypy.explicit_package_bases",
+        )
 
         path.write_text(original.replace(
-            '"tests/**/*.py" = ["D"]',
-            '"tests/**/*.py" = ["D"]\n"src/adapter.py" = ["ARG001"]',
+            "[tool.ruff.lint.per-file-ignores]",
+            '[tool.ruff.lint.per-file-ignores]\n"src/adapter.py" = ["ARG001"]',
         ))
         record(head, "Retain a specific product-file exception")
-        self.verify(base, head)
-
-        git(head, "reset", "--hard", original_revision)
-        self.copier(
-            "update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
-            "-d", "python_pytest_coverage_minimum=80",
-            "-d", "python_pytest_strict_markers=true",
-            "-d", "python_pytest_markers=[slow]",
-            "-d", "python_mypy_explicit_package_bases=false",
-            "-d", "python_application_editable=true",
-            "-d", "python_ruff_extra_test_ignores=[ARG, SIM117]",
-            cwd=head,
-        )
-        record(head, "Select the canonical Python profiles")
         self.verify(base, head)
 
     def test_canonical_copier_update_remains_accepted(self):
