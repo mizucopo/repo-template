@@ -46,7 +46,7 @@ class DockerCommonizationTest(unittest.TestCase):
         return project / ".github" / "workflows" / f"{name}.yml"
 
     def test_default_docker_quality_keeps_single_job(self):
-        project = self.render(use_gh_actions_docker_quality=True)
+        project = self.render()
         workflow = self.workflows(project, "docker-quality-checks")
         text = workflow.read_text()
         self.assertIn("  docker-quality-checks:\n    runs-on: ubuntu-latest", text)
@@ -62,14 +62,11 @@ class DockerCommonizationTest(unittest.TestCase):
         for arm in ("native", "qemu"):
             with self.subTest(arm=arm):
                 project = self.render(
-                    use_gh_actions_docker_quality=True,
                     docker_quality_platforms=["linux/amd64", "linux/arm64"],
                     docker_quality_arm_mode=arm,
                     docker_quality_test_target="tests",
-                    docker_quality_smoke_offline=True,
+                    docker_smoke_offline=True,
                     use_docker_quality_hook=True,
-                    dockerfile_path="build/Dockerfile",
-                    docker_build_context="build",
                     docker_smoke_command="python --version",
                 )
                 workflow = self.workflows(project, "docker-quality-checks")
@@ -79,8 +76,8 @@ class DockerCommonizationTest(unittest.TestCase):
                 self.assertEqual("ubuntu-24.04-arm" in text, arm == "native")
                 self.assertEqual("docker/setup-qemu-action@" in text, arm == "qemu")
                 self.assertEqual(text.count("          push: false"), 2)
-                self.assertEqual(text.count('          context: "build"'), 2)
-                self.assertTrue((project / "build" / ".dockerignore").is_file())
+                self.assertEqual(text.count('          context: "."'), 2)
+                self.assertTrue((project / ".dockerignore").is_file())
                 self.assertIn('DOCKER_TEST_TARGET: "tests"', text)
                 self.assertIn("--network none --entrypoint sh", text)
                 self.assertNotIn("--network none", text.split("Run Docker smoke test")[0])
@@ -95,23 +92,22 @@ class DockerCommonizationTest(unittest.TestCase):
                 self.assertIn('run: test "$PLATFORM_RESULT" = success', text)
                 self.lint(workflow)
 
-    def test_docker_release_smoke_can_run_offline_independently(self):
+    def test_docker_smoke_offline_is_shared_by_quality_and_release(self):
         options = {
-            "use_gh_actions_docker_quality": True,
             "use_gh_actions_docker_release": True,
             "use_version_management": True,
             "docker_smoke_command": "smbclient --version",
         }
         default = self.render(**options)
-        offline = self.render(**options, docker_release_smoke_offline=True)
+        offline = self.render(**options, docker_smoke_offline=True)
         no_smoke = self.render(
-            **(options | {"docker_smoke_command": ""}), docker_release_smoke_offline=True,
+            **(options | {"docker_smoke_command": ""}), docker_smoke_offline=True,
         )
         release = self.workflows(default, "docker-release")
         offline_release = self.workflows(offline, "docker-release")
         baseline = release.read_text()
-        self.assertIn("docker_release_smoke_offline: false", (default / ".copier-answers.yml").read_text())
-        self.assertIn("docker_release_smoke_offline: true", (offline / ".copier-answers.yml").read_text())
+        self.assertIn("docker_smoke_offline: false", (default / ".copier-answers.yml").read_text())
+        self.assertIn("docker_smoke_offline: true", (offline / ".copier-answers.yml").read_text())
         command = "docker run --rm release-check smbclient --version"
         self.assertEqual(baseline.count(command), 1)
         self.assertNotIn("--network none", baseline)
@@ -120,7 +116,9 @@ class DockerCommonizationTest(unittest.TestCase):
             baseline.replace(command, "docker run --rm --network none release-check smbclient --version"),
         )
         self.assertEqual(
-            self.workflows(default, "docker-quality-checks").read_text(),
+            self.workflows(default, "docker-quality-checks").read_text().replace(
+                "docker run --rm --entrypoint", "docker run --rm --network none --entrypoint",
+            ),
             self.workflows(offline, "docker-quality-checks").read_text(),
         )
         self.assertEqual(

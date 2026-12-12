@@ -56,7 +56,7 @@ def render(root):
         "-d", "tauri_updater_targets=" + json.dumps(UPDATER_TARGETS),
         "-d", "tauri_updater_repository=" + UPDATER_REPOSITORY,
         "-d", "tauri_updater_public_key=" + base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
-        "-d", "use_gh_actions_native_pr=true", "-d", "use_native_pr_hook=true",
+        "-d", "use_native_pr_hook=true",
         "-d", "tauri_release_native_hook=true",
         "-d", "tauri_release_targets=" + json.dumps(NATIVE_TARGETS),
         "-d", 'tauri_distribution_licenses=["fixture-license.txt"]',

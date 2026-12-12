@@ -65,7 +65,7 @@ class CommonNativeWorkflowTest(unittest.TestCase):
     def test_cargo_defaults_and_media_sidecar_checks(self):
         standard = self.copy("use_rust=true")
         path, doc = self.workflow(standard, "rust-quality-checks")
-        self.assertEqual(set(doc["jobs"]), {"rust-quality-checks"})
+        self.assertEqual(set(doc["jobs"]), {"rust-quality-checks", "native-pr-checks"})
         self.assertIn("cargo test --all-targets --all-features", path.read_text())
         self.assertNotIn("ffmpeg", path.read_text())
         self.assertFalse((standard / ".github/scripts/rust-verified-distribution.py").exists())
@@ -82,7 +82,7 @@ class CommonNativeWorkflowTest(unittest.TestCase):
     def test_pr_and_release_share_verified_runners_and_asset_contract(self):
         root = self.copy(
             "use_rust=true", "use_gh_actions_release=true", "rust_quality_ffmpeg=true",
-            "rust_quality_gate=project", "rust_release_targets=" + json.dumps(list(TARGETS)),
+            "rust_release_targets=" + json.dumps(list(TARGETS)),
             "rust_verified_distribution=" + json.dumps(NATIVE),
         )
         pr_path, pr = self.workflow(root, "rust-quality-checks")
@@ -98,7 +98,8 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         )
         self.assertEqual(pr["permissions"], {"contents": "read"})
         self.assertNotIn("secrets.", pr_path.read_text())
-        self.assertIn("sh tests/check.sh", pr_path.read_text())
+        self.assertIn("cargo fmt --all --check", pr_path.read_text())
+        self.assertNotIn("native-pr-checks:", pr_path.read_text())
         self.assertIn("guard::cancel_safely", pr_path.read_text())
         self.assertIn("rust-verified-distribution.py build", pr_path.read_text())
         self.assertIn("rust-verified-distribution.py verify", pr_path.read_text())
@@ -222,12 +223,11 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         })
         self.lint(tauri_path)
 
-    def test_release_build_option_is_independent_of_project_quality_gate(self):
+    def test_release_build_option_is_added_to_cargo_quality_gate(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
                 root = self.copy(
                     "use_rust=true",
-                    "rust_quality_gate=project",
                     f"rust_quality_build_release={str(enabled).lower()}",
                 )
                 path, workflow = self.workflow(root, "rust-quality-checks")
@@ -236,7 +236,11 @@ class CommonNativeWorkflowTest(unittest.TestCase):
                     for step in workflow["jobs"]["rust-quality-checks"]["steps"]
                     if step.get("name") == "Run quality gate"
                 )
-                expected = ["sh tests/check.sh"]
+                expected = [
+                    "cargo fmt --all --check",
+                    "cargo clippy --all-targets --all-features -- -D warnings",
+                    "cargo test --all-targets --all-features",
+                ]
                 if enabled:
                     expected.append("cargo build --release --locked")
                 self.assertEqual(gate.splitlines(), expected)
@@ -250,10 +254,10 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         if not target or not shutil.which("cargo"):
             self.skipTest("No supported native fixture on this runner")
         root = self.copy(
-            "use_rust=true", "use_gh_actions_native_pr=true",
+            "use_rust=true",
             "rust_quality_locked=true", "rust_quality_build_release=true",
             "rust_release_targets=" + json.dumps([target]),
-            "rust_native_pr_packaged_smoke=tests/smoke.py",
+            "rust_packaged_smoke_script=tests/smoke.py",
         )
         path, workflow = self.workflow(root, "rust-quality-checks")
         jobs = workflow["jobs"]
@@ -310,8 +314,8 @@ assert data['release_tag'] == '0.1.0' and (artifact / data['archive']).is_file()
                     "tauri_distribution_licenses=" + json.dumps(licenses), ok=False,
                 )
         self.copy(
-            "use_rust=true", "use_gh_actions_native_pr=true",
-            "rust_native_pr_packaged_smoke=release", ok=False,
+            "use_rust=true",
+            "rust_packaged_smoke_script=release", ok=False,
         )
         for profile in ({"license_check": "scripts/../other.sh"}, {"verify_artifacts": "arbitrary"}):
             with self.subTest(profile=profile):

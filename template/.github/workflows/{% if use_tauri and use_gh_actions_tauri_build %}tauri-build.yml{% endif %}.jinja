@@ -519,7 +519,7 @@ jobs:
         env:
           GH_TOKEN: {{ '${{ steps.tap-token.outputs.token }}' }}
           TAP_REPOSITORY: {{ homebrew_tap_repository | tojson }}
-          TAP_WORKFLOW: {{ homebrew_tap_workflow | tojson }}
+          TAP_WORKFLOW: "update-casks.yml"
         run: |
           set -euo pipefail
           # The Tap independently verifies all registered published releases.

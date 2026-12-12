@@ -26,7 +26,7 @@ jobs:
     env:
       RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
       VERSION: {{ '${{ needs.prepare.outputs.version }}' }}
-      PACKAGE_ROOT: {{ (chrome_extension_release_package_root_directory | replace('\\', '/')) | tojson }}
+      PACKAGE_ROOT: "."
     steps:
       - name: Checkout numbering commit
         uses: {{ action('actions/checkout') }}
@@ -42,7 +42,7 @@ jobs:
       - name: Prepare distribution metadata
         id: release-metadata
         env:
-          NOTES_TEMPLATE: {{ chrome_extension_release_notes | tojson }}
+          NOTES_TEMPLATE: "Chrome Extension distribution package for {version}."
         run: |
           node <<'NODE'
           const fs = require("fs");

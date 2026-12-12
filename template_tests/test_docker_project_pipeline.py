@@ -37,7 +37,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
             ["copier", "copy", "--trust", "--defaults",
              "-d", "use_python=false", "-d", "use_docker=true",
              "-d", "docker_registry=mizucopo",
-             "-d", "docker_image_name=prefect-worker",
+             "-d", "project_name=prefect-worker",
              "-d", "use_gh_actions_docker_project_pipeline=true",
              str(ROOT), str(cls.destination)],
             check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -87,7 +87,6 @@ class DockerProjectPipelineTest(unittest.TestCase):
     def test_incompatible_pipeline_answers_are_rejected(self) -> None:
         incompatible = [
             "use_gh_actions_docker_release=true",
-            "use_gh_actions_docker_quality=true",
             "use_gh_actions_release=true",
             "use_aws_ecr=true",
         ]

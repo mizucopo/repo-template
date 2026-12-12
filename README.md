@@ -14,7 +14,7 @@ copier copy --vcs-ref HEAD git@github.com:mizucopo/repo-template.git ./my-projec
 
 生成後は Git リポジトリを初期化し、`.copier-answers.yml` を含む生成ファイルをコミットします。
 
-公開リポジトリで共通ポリシーを使う場合は、導入・更新のマージ前に [Actions の起動条件](docs/repo-template-policy-trust.md#導入更新後の確認) を確認してください。`repo-template-policy-target.yml` で `pull_request_target` を実行できる必要があります。
+公開リポジトリでは、導入・更新のマージ前に [Actions の起動条件](docs/repo-template-policy-trust.md#導入更新後の確認) を確認してください。`repo-template-policy-target.yml` で `pull_request_target` を実行できる必要があります。
 
 ### 導入済みのプロジェクトを更新する
 
@@ -39,7 +39,7 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 
 ### Docker を併用する
 
-`use_docker=true` で、ビルド対象から除外するファイルを定める `.dockerignore` を生成します。PR でのビルド検証と起動検証は任意で追加できます。Dockerfile は手動で用意します。
+`use_docker=true` で、ビルド対象から除外するファイルを定める `.dockerignore` を生成します。標準の PR 検証ではリポジトリ直下の `Dockerfile` とルートのビルドコンテキストを使います。起動検証は任意です。Dockerfile は手動で用意します。
 
 ## テンプレートを変更する
 

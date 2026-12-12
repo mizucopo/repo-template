@@ -51,7 +51,7 @@ class HomebrewNotificationTest(unittest.TestCase):
                     self.assertFalse((project / "docs/homebrew-tap-notification.md").exists())
 
     def test_generated_job_has_completion_stability_and_permission_guards(self) -> None:
-        project, workflow = self.render("homebrew_tap_workflow=refresh-desktop.yaml")
+        project, workflow = self.render()
         job = workflow["jobs"]["notify-homebrew"]
         self.assertEqual(job["needs"], ["preflight", "promote-latest"])
         self.assertEqual(job["permissions"], {})
@@ -71,7 +71,7 @@ class HomebrewNotificationTest(unittest.TestCase):
         self.assertNotIn("skip-token-revoke", token["with"])
         self.assertEqual(job["steps"][1]["env"], {
             "GH_TOKEN": "${{ steps.tap-token.outputs.token }}",
-            "TAP_REPOSITORY": "example-org/homebrew-desktop", "TAP_WORKFLOW": "refresh-desktop.yaml",
+            "TAP_REPOSITORY": "example-org/homebrew-desktop", "TAP_WORKFLOW": "update-casks.yml",
         })
         self.assertNotIn("mizucopo", json.dumps(job))
         text = (project / ".github/workflows/tauri-build.yml").read_text()
@@ -91,7 +91,7 @@ class HomebrewNotificationTest(unittest.TestCase):
         }, expected_permissions)
         self.assertNotIn("\n\n\n", text[text.index("\n  notify-homebrew:"):])
         doc = (project / "docs/homebrew-tap-notification.md").read_text()
-        for expected in ("example-org/homebrew-desktop", "refresh-desktop.yaml",
+        for expected in ("example-org/homebrew-desktop", "update-casks.yml",
                          "Copier-managed", "copier update", "Actions write", "prerelease"):
             self.assertIn(expected, doc)
 
@@ -99,8 +99,7 @@ class HomebrewNotificationTest(unittest.TestCase):
         for answer in ("homebrew_tap_repository=", "homebrew_tap_repository=https://github.com/org/tap",
                        "homebrew_tap_repository=org/tap/extra", "homebrew_tap_repository=org/tap\n",
                        "homebrew_tap_repository=org/tap;echo bad", "homebrew_tap_repository=org/../tap",
-                       "homebrew_tap_workflow=../../workflow.yml", "homebrew_tap_workflow=update.yml\n",
-                       "homebrew_tap_workflow=update.yml?ref=evil", 'homebrew_tap_workflow=bad".yml'):
+                       ):
             with self.subTest(answer=answer):
                 result, _ = self.helper.copy_template(
                     "use_tauri=true", "use_gh_actions_tauri_build=true",
@@ -140,12 +139,12 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=project,
                                 env=dict(os.environ, PATH=str(mock_bin) + os.pathsep + os.environ["PATH"],
                                          TAP_REPOSITORY="example-org/homebrew-desktop",
-                                         TAP_WORKFLOW="refresh-desktop.yaml", GH_TOKEN="test-only-token",
+                                         TAP_WORKFLOW="update-casks.yml", GH_TOKEN="test-only-token",
                                          MOCK_CALLS=str(calls), MOCK_SUCCESS_AT=str(success_at)))
         recorded = json.loads(calls.read_text())
         for call in recorded:
             self.assertEqual(call["body"], {"ref": "main", "inputs": {"apply": "true"}})
-            self.assertIn("/repos/example-org/homebrew-desktop/actions/workflows/refresh-desktop.yaml/dispatches",
+            self.assertIn("/repos/example-org/homebrew-desktop/actions/workflows/update-casks.yml/dispatches",
                           call["args"])
             self.assertIn("POST", call["args"])
         self.assertNotIn("test-only-token", result.stdout + calls.read_text())
@@ -255,7 +254,6 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
         notification_answers = (
             "use_gh_actions_tauri_homebrew_notify=true",
             "homebrew_tap_repository=example-org/homebrew-desktop",
-            "homebrew_tap_workflow=refresh-desktop.yaml",
         )
         for operation, answers, enabled in (
             ("enable", notification_answers, True),
@@ -309,9 +307,9 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                 self.assertEqual(saved_answers["use_gh_actions_tauri_homebrew_notify"], enabled)
                 if enabled:
                     self.assertEqual(saved_answers["homebrew_tap_repository"], "example-org/homebrew-desktop")
-                    self.assertEqual(saved_answers["homebrew_tap_workflow"], "refresh-desktop.yaml")
+                    self.assertNotIn("homebrew_tap_workflow", saved_answers)
                     self.assertEqual(workflow["jobs"]["notify-homebrew"]["steps"][1]["env"]["TAP_WORKFLOW"],
-                                     "refresh-desktop.yaml")
+                                     "update-casks.yml")
                 else:
                     self.assertEqual(path.read_text(), customized)
                     self.assertNotIn("homebrew_tap_repository", saved_answers)

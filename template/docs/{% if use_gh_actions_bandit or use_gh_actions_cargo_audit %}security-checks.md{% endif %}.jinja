@@ -16,7 +16,7 @@ RustまたはTauri projectには次の回答を設定します。
 copier update --trust --defaults --vcs-ref HEAD -d use_gh_actions_cargo_audit=true
 ```
 
-両方のruntimeを使うprojectでは、両方の回答を同じコマンドへ追加できます。Python検査には `use_python=true`、Rust検査には `use_rust=true` または `use_tauri=true` が必要です。CodeQLの回答・GitHub設定は変更しません。無効化するときは対応する回答をfalseにしてupdateし、生成ファイルの削除差分も確認します。独自に変更したファイルはCopierが競合として残す場合があるため、不要な検査だけを取り除きます。
+両方のruntimeを使うprojectでは、両方の回答を同じコマンドへ追加できます。Python検査には `use_python=true`、Rust検査には `use_rust=true` または `use_tauri=true` が必要です。検査を無効化するときは対応する回答をfalseにしてupdateし、生成ファイルの削除差分も確認します。独自に変更したファイルはCopierが競合として残す場合があるため、不要な検査だけを取り除きます。
 
 検査はmain向けPR、mainへのpush、手動実行で動きます。定期実行は既定ブランチが対象です。Python検査は毎週月曜03:37 UTC、Rust検査は毎日03:37 UTCです。Actionsの **Security Checks** で各jobの結果を確認できます。必要な必須チェック設定は運用者が別途判断します。
 
@@ -56,7 +56,7 @@ PRの監査対象はGitHub Actionsがcheckoutしたマージコミットです�
 
 依存関係に脆弱性がある場合は更新・置換を優先し、受容する場合は影響と理由をレビューしてください。既存の `.cargo/audit.toml` がある場合は、適用範囲・除外・DB設定も確認します。Tauriでは `src-tauri/.cargo/audit.toml` が対象です。
 
-cargo-auditはRustソースの静的セキュリティ解析ではなく、ライセンス・禁止crate・取得元を制限するcargo-denyの代わりでもありません。通常のClippyとテストを維持します。ソースの追加解析には、利用条件を満たすrepositoryで既存のCodeQLオプションを検討します。
+cargo-auditはRustソースの静的セキュリティ解析ではなく、ライセンス・禁止crate・取得元を制限するcargo-denyの代わりでもありません。通常のClippyとテストを維持します。ソースの追加解析に CodeQL を使う場合は、GitHub の [Default setup](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configure-code-scanning) で有効にします。
 
 ### 定期実行の通知
 

@@ -7,10 +7,14 @@
         run: python3 -I .github/scripts/release.py latest
 {%- endmacro %}
 
-{% macro publish_latest_image(login_username, aws_region=none, auth_separator='') %}      - name: Set up Docker Buildx
+{% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline -%}
+{% set image_registry = (aws_account_id ~ '.dkr.ecr.' ~ aws_region ~ '.amazonaws.com') if use_aws_ecr else docker_registry -%}
+{% set image_repository = image_registry ~ '/' ~ project_name -%}
+{% endif -%}
+{% macro publish_latest_image(auth_separator='') %}      - name: Set up Docker Buildx
         if: steps.latest-state.outputs.promote_latest == 'true'
         uses: {{ action('docker/setup-buildx-action') }}
-{{ auth_separator }}{% if aws_region is not none %}      - name: Configure AWS credentials
+{{ auth_separator }}{% if use_aws_ecr %}      - name: Configure AWS credentials
         if: steps.latest-state.outputs.promote_latest == 'true'
         uses: {{ action('aws-actions/configure-aws-credentials') }}
         with:
@@ -23,12 +27,12 @@
         if: steps.latest-state.outputs.promote_latest == 'true'
         uses: {{ action('docker/login-action') }}
         with:
-          username: {{ login_username | tojson }}
+          username: {{ docker_registry | tojson }}
           password: {{ dockerhub_token() }}
 {% endif %}{{ auth_separator }}      - name: Publish latest image
         if: steps.latest-state.outputs.promote_latest == 'true'
         env:
-          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
+          IMAGE_REPOSITORY: {{ image_repository | tojson }}
           TAG: {{ '${{ steps.latest-state.outputs.image_tag }}' }}
         run: docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"
 {%- endmacro %}

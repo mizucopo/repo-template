@@ -1,23 +1,22 @@
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from 'includes/native_targets.yml.jinja' import native_targets -%}
-{% from 'includes/tauri_platforms.jinja' import tauri_platforms, tauri_runner_overrides, tauri_zip_output -%}
-{% set package_tauri = use_tauri and tauri_native_pr_distribution %}  native-pr-checks:
+{% from 'includes/tauri_platforms.jinja' import tauri_platforms, tauri_runner_overrides, tauri_zip_output %}  native-pr-checks:
     strategy:
       fail-fast: false
       matrix:
         include:
 {% for target in (tauri_native_pr_targets if use_tauri else rust_release_targets) %}          - target: {{ target }}
             runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) if use_tauri else native_targets[target][0] }}
-{% if package_tauri %}            platform: {{ tauri_platforms[target][0] }}
+{% if use_tauri %}            platform: {{ tauri_platforms[target][0] }}
 {% endif -%}
 {% endfor %}    runs-on: {{ '${{ matrix.runner }}' }}
-    timeout-minutes: {{ 60 if package_tauri else 45 }}
+    timeout-minutes: {{ 60 if use_tauri else 45 }}
     defaults:
       run:
         shell: bash
     env:
       NATIVE_PR_TARGET: {{ '${{ matrix.target }}' }}
-{% if package_tauri %}      RUST_TARGET: {{ '${{ matrix.target }}' }}
+{% if use_tauri %}      RUST_TARGET: {{ '${{ matrix.target }}' }}
       ARTIFACT_PLATFORM: {{ '${{ matrix.platform }}' }}
       ZIP_PREFIX: tauri-pr
 {% endif %}    steps:
@@ -43,7 +42,7 @@
 
 {% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_native_pr_targets -%}
 {% set tauri_matrix = true -%}
-{% set tauri_smoke_linux = package_tauri -%}
+{% set tauri_smoke_linux = true -%}
 {% include 'includes/tauri_linux_dependencies.yml.jinja' %}
 {% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
@@ -78,7 +77,7 @@
           overwrite: true
 {% endif %}{% if use_native_pr_hook %}{% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% endif %}{% if package_tauri -%}
+{% endif %}{% if use_tauri -%}
 {% set distribution_targets = tauri_native_pr_targets -%}
 {% set distribution_smoke = true -%}
 {% include 'includes/tauri_distribution.yml.jinja' %}      - name: Retain verified Tauri PR distribution

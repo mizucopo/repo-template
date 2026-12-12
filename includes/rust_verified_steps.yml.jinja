@@ -81,7 +81,7 @@
             cargo test --locked --test "$RUST_WINDOWS_TEST_TARGET" "$RUST_WINDOWS_TEST_NAME" -- --exact --nocapture
           done
 {% endif %}
-{{ quality_steps('Run native quality gate on the distribution builder', 30, windows_nocapture=pr) }}
+{{ quality_steps('Run native quality gate on the distribution builder', 30) }}
 {% if compatibility %}      - name: Configure distribution runtime compatibility
         run: |
           case "$RUST_RELEASE_TARGET" in

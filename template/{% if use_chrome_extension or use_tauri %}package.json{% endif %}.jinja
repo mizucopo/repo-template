@@ -6,8 +6,8 @@
   "description": {{ tauri_product_name | tojson }},
 {%- else %}
   "name": {{ project_name | tojson }},
-  "version": {{ chrome_extension_version | tojson }},
-  "description": {{ chrome_extension_description | tojson }},
+  "version": {{ project_version | tojson }},
+  "description": {{ project_description | tojson }},
 {%- endif %}
   "private": true,
   "type": "module",

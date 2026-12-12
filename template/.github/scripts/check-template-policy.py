@@ -173,7 +173,7 @@ def answers(tree):
         raise PolicyViolation("Copier source differs from the canonical template repository")
     if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{7,40}", rev):
         raise ValueError("Copier revision must be a hexadecimal commit")
-    if value.get("use_repo_template_policy") is not True:
+    if value.get("use_repo_template_policy", True) is not True:
         raise PolicyViolation("the active repo-template policy cannot be disabled in a candidate PR")
     return rev, {key: v for key, v in value.items() if not key.startswith("_")}
 

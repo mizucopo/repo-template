@@ -1,6 +1,4 @@
 {% from "includes/action_pins.yml.jinja" import action -%}
-{% set normalized_dockerfile_path = dockerfile_path | replace("\\", "/") -%}
-{% set normalized_docker_build_context = docker_build_context | replace("\\", "/") -%}
 name: Docker Quality Checks
 
 on:
@@ -23,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
 {% endif %}
     env:
-      DOCKERFILE_PATH: {{ normalized_dockerfile_path | tojson }}
-      DOCKER_BUILD_CONTEXT: {{ normalized_docker_build_context | tojson }}
+      DOCKERFILE_PATH: "Dockerfile"
+      DOCKER_BUILD_CONTEXT: "."
       LOCAL_IMAGE: repo-template-smoke:{{ '${{ github.sha }}' }}
       DOCKER_SMOKE_COMMAND: {{ docker_smoke_command | tojson }}
 {% if docker_quality_platforms %}      DOCKER_QUALITY_PLATFORM: {{ '${{ matrix.platform }}' }}
@@ -54,8 +52,8 @@ jobs:
 {% if docker_quality_test_target %}      - name: Build Docker test stage
         uses: {{ action('docker/build-push-action') }}
         with:
-          context: {{ normalized_docker_build_context | tojson }}
-          file: {{ normalized_dockerfile_path | tojson }}
+          context: "."
+          file: "Dockerfile"
           target: {{ '${{ env.DOCKER_TEST_TARGET }}' }}
 {% if docker_quality_platforms %}          platforms: {{ '${{ matrix.platform }}' }}
 {% endif %}          load: true
@@ -65,15 +63,15 @@ jobs:
       - name: Build Docker image
         uses: {{ action('docker/build-push-action') }}
         with:
-          context: {{ normalized_docker_build_context | tojson }}
-          file: {{ normalized_dockerfile_path | tojson }}
+          context: "."
+          file: "Dockerfile"
 {% if docker_quality_platforms %}          platforms: {{ '${{ matrix.platform }}' }}
 {% endif %}          load: true
           push: false
           tags: {{ '${{ env.LOCAL_IMAGE }}' }}
       - name: Run Docker smoke test
         if: {{ "${{ env.DOCKER_SMOKE_COMMAND != '' }}" }}
-        run: docker run --rm{% if docker_quality_platforms %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %}{% if docker_quality_smoke_offline %} --network none{% endif %} --entrypoint sh "$LOCAL_IMAGE" -eu -c "$DOCKER_SMOKE_COMMAND"
+        run: docker run --rm{% if docker_quality_platforms %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %}{% if docker_smoke_offline %} --network none{% endif %} --entrypoint sh "$LOCAL_IMAGE" -eu -c "$DOCKER_SMOKE_COMMAND"
 {% if use_docker_quality_hook %}
       - name: Run repository post-build checks
         timeout-minutes: 10

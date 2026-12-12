@@ -46,7 +46,7 @@
           GIT_COMMITTER_NAME: {{ author_name | tojson }}
           GIT_COMMITTER_EMAIL: {{ author_email | tojson }}
 {% if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) and not use_aws_ecr %}
-          DOCKERHUB_USERNAME: {{ (docker_project_login_username if use_gh_actions_docker_project_pipeline else docker_login_username) | tojson }}
+          DOCKERHUB_USERNAME: {{ docker_registry | tojson }}
           DOCKERHUB_TOKEN: {{ dockerhub_token() }}
 {% endif %}        run: python3 -I .github/scripts/release.py prepare
       - name: Inspect candidate tag state

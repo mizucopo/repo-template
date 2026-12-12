@@ -1,2 +1,6 @@
 {{ _copier_answers|to_nice_yaml -}}
 repo_template_tauri_branding_assets_created: {{ ((repo_template_tauri_branding_assets_created | default(false)) or use_tauri) | tojson }}
+{# Only the first upgrade from the selectable policy needs the legacy checker marker. -#}
+{% if use_repo_template_policy is sameas true and use_dependabot_github_actions is defined -%}
+use_repo_template_policy: true
+{% endif -%}

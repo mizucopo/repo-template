@@ -9,7 +9,7 @@
 {% endif %}    runs-on: ubuntu-latest
     env:
       RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
-{% if not use_aws_ecr %}      DOCKERHUB_USERNAME: {{ (docker_project_login_username if use_gh_actions_docker_project_pipeline else docker_login_username) | tojson }}
+{% if not use_aws_ecr %}      DOCKERHUB_USERNAME: {{ docker_registry | tojson }}
       DOCKERHUB_TOKEN: {{ dockerhub_token() }}
 {% endif %}    steps:
       - name: Checkout numbering commit

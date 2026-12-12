@@ -30,8 +30,8 @@ TARGETS = (
     "aarch64-pc-windows-msvc, aarch64-apple-darwin]"
 )
 TAURI_DISTRIBUTION = (
-    "use_tauri=true", "use_gh_actions_tauri_build=true", "use_gh_actions_native_pr=true",
-    "tauri_native_pr_distribution=true", "tauri_distribution_smoke=true",
+    "use_tauri=true", "use_gh_actions_tauri_build=true",
+    "tauri_distribution_smoke=true",
     "use_native_pr_hook=true", "tauri_release_native_hook=true",
     f"tauri_release_targets={TARGETS}", f"tauri_native_pr_targets={TARGETS}",
 )
@@ -67,7 +67,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         arguments = [part for answer in answers for part in ("-d", answer)]
         self.copier(
             "copy", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD",
-            "-d", "use_repo_template_policy=true", *arguments,
+            *arguments,
             str(self.canonical), str(base),
         )
         generated_answers = base / ".copier-answers.yml"

@@ -1,5 +1,5 @@
 {% import "includes/language_toolchain.jinja" as tools -%}
-{% macro quality_steps(name, timeout, linux_ffmpeg=false, release_build=false, windows_nocapture=false, condition='') -%}
+{% macro quality_steps(name, timeout, linux_ffmpeg=false, release_build=false, condition='') -%}
 {% if linux_ffmpeg and rust_quality_ffmpeg | default(false) %}      - name: Install FFmpeg for Rust quality checks
 {% if condition %}        if: {{ condition }}
 {% endif %}        run: |
@@ -12,11 +12,9 @@
 {% if condition %}        if: {{ condition }}
 {% endif %}        timeout-minutes: {{ timeout }}
         run: |
-{% if rust_quality_gate | default('cargo') == 'project' %}{% if windows_nocapture %}          if [ "$RUNNER_OS" = Windows ]; then export RUST_TEST_NOCAPTURE=1; fi
-{% endif %}          sh tests/check.sh
-{% else %}          {{ tools.cargo_quality('fmt') }}
+          {{ tools.cargo_quality('fmt') }}
           {{ tools.cargo_quality('clippy') | replace('cargo clippy ', 'cargo clippy --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('clippy') }}
           {{ tools.cargo_quality('test') | replace('cargo test ', 'cargo test --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('test') }}
-{% endif %}{% if release_build %}          cargo build --release --locked
+{% if release_build %}          cargo build --release --locked
 {% endif %}{% if rust_quality_unittest | default(false) %}          python3 -m unittest discover -s tests -p 'test_*.py' -v
 {% endif %}{%- endmacro %}

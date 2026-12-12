@@ -20,9 +20,12 @@ from template_tests.template_source import REPO_ROOT, TEMPLATE, copy_template_so
 NPM_CACHE = Path(tempfile.gettempdir()) / "repo-template-npm-cache"
 
 
-def action_pins():
+def action_pins(*, include_template=False):
     env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
-    return env.get_template("includes/action_pins.yml.jinja").module.action_pins
+    pins = env.get_template("includes/action_pins.yml.jinja").module
+    if include_template:
+        return pins.action_pins | pins.template_only_action_pins
+    return pins.action_pins
 
 
 class ManagedStarter(NamedTuple):
@@ -195,6 +198,99 @@ class TemplateTest(unittest.TestCase):
         command.append(str(destination))
         return self.run_process(command, destination.parent)
 
+    def test_retired_codeql_options_do_not_generate_files(self) -> None:
+        result, project = self.copy_template(
+            "use_gh_actions_codeql=true", 'codeql_languages=["actions"]',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for name in (
+            ".github/workflows/codeql.yml", "docs/codeql.md",
+            ".github/dependabot.yml", ".github/scripts/install-actionlint.sh",
+        ):
+            self.assertFalse((project / name).exists(), name)
+        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+        self.assertNotIn("use_gh_actions_codeql", answers)
+        self.assertNotIn("codeql_languages", answers)
+
+    def test_update_retires_only_managed_codeql_files(self) -> None:
+        template = self.copy_template_repository()
+        config = template / "copier.yml"
+        current = config.read_text()
+        config.write_text(current + """
+use_gh_actions_codeql: true
+codeql_languages:
+  type: yaml
+  default: [actions]
+""")
+        managed = [".github/workflows/codeql.yml", "docs/codeql.md"]
+        for name in managed:
+            (template / "template" / name).write_text("legacy\n")
+        self.commit_repository(template, "Legacy CodeQL files")
+        project = self.create_versioned_project(template, "use_python=true")
+        custom = project / ".github/workflows/project-codeql.yml"
+        custom.write_text("name: Custom\n")
+        self.commit_repository(project, "Add project workflow")
+        config.write_text(current)
+        for name in managed:
+            self.assertTrue((project / name).exists())
+            (template / "template" / name).unlink()
+        self.commit_repository(template, "Retire CodeQL generation")
+        result = self.update_versioned_project(project)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for name in managed:
+            self.assertFalse((project / name).exists())
+        self.assertEqual(custom.read_text(), "name: Custom\n")
+        self.assertNotIn("github/codeql-action", (project / ".github/dependabot.yml").read_text())
+        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+        self.assertNotIn("use_gh_actions_codeql", answers)
+        self.assertNotIn("codeql_languages", answers)
+
+    def test_convention_upgrade_keeps_smokes_and_retires_policy_marker(self) -> None:
+        template = self.copy_template_repository()
+        config = template / "copier.yml"
+        current = config.read_text()
+        old = re.sub(r"^(docker_smoke_offline|rust_packaged_smoke_script):\n(?: .+\n)+", "", current, flags=re.M)
+        answers_template = template / "template/{{ _copier_conf.answers_file }}.jinja"
+        current_answers = answers_template.read_text()
+        answers_template.write_text("{{ _copier_answers | to_nice_yaml -}}\n")
+        config.write_text(old + """
+use_repo_template_policy: true
+use_dependabot_github_actions: true
+docker_quality_smoke_offline: false
+docker_release_smoke_offline: true
+rust_native_pr_packaged_smoke: ""
+rust_release_verify_existing_script: tests/smoke.py
+""")
+        self.commit_repository(template, "Legacy split settings")
+        project = self.create_versioned_project(
+            template, "use_rust=true", "use_docker=true", "use_gh_actions_docker_release=true",
+            "docker_smoke_command=app --help",
+        )
+        config.write_text(current)
+        answers_template.write_text(current_answers)
+        self.commit_repository(template, "Use shared settings")
+        for first_update in (True, False):
+            result = self.update_versioned_project(project)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+            self.assertTrue(answers["docker_smoke_offline"])
+            self.assertEqual(answers["rust_packaged_smoke_script"], "tests/smoke.py")
+            self.assertNotIn("docker_release_smoke_offline", answers)
+            self.assertNotIn("rust_release_verify_existing_script", answers)
+            self.assertNotIn("use_dependabot_github_actions", answers)
+            if first_update:
+                self.assertIs(answers["use_repo_template_policy"], True)
+            else:
+                self.assertNotIn("use_repo_template_policy", answers)
+            workflows = project / ".github/workflows"
+            for name in ("docker-quality-checks.yml", "docker-release.yml"):
+                self.assertIn("docker run --rm --network none", (workflows / name).read_text())
+            self.assertIn("tests/smoke.py", (workflows / "docker-release.yml").read_text())
+            self.assertIn("tests/smoke.py", (project / ".github/scripts/rust-native-pr.py").read_text())
+            self.assertTrue((workflows / "repo-template-policy.yml").is_file())
+            if first_update:
+                self.commit_repository(project, "Adopt shared settings")
+
     def test_copier_update_removes_legacy_docker_release_options(self):
         options = (
             "use_python=false",
@@ -363,9 +459,6 @@ class TemplateTest(unittest.TestCase):
             "default": ((), False),
             "default_ignored_context": (("docker_quality_context=elsewhere",), False),
             "docker": (("use_python=false", "use_docker=true"), True),
-            "docker_quality_disabled_context": (("use_docker=true",
-                                                 "docker_build_context=docker/app",
-                                                 "docker_quality_context=elsewhere"), True),
             "docker_release": (
                 (
                     "use_python=false",
@@ -400,195 +493,28 @@ class TemplateTest(unittest.TestCase):
                         inputs.update(("pyproject.toml", "uv.lock", ".python-version", "src/", "src/**"))
                     self.assertEqual(allowed, inputs)
 
-    def test_docker_quality_context_has_its_own_input_policy(self) -> None:
-        for context in (
-            ".", "./", "././", "docker/", "docker\\app", "./docker//app/.",
-            "./docker:local", "docker/app:local",
-            "template_tests", "./template_tests//nested/.", "template_tests/[app]",
-            "src-tauri/icons", "src-tauri/icons/nested",
-            "template_tests/café", "template_tests/cafe\u0301", "template_tests/テストデータ",
-            "src-tauri/icons/café", "src-tauri/icons/テストデータ",
-        ):
-            with self.subTest(context=context):
-                result, destination = self.copy_template(
-                    "use_docker=true", "use_python=true", "use_rust=true",
-                    "use_gh_actions_docker_quality=true",
-                    "use_gh_actions_docker_release=true",
-                    "dockerfile_path=docker/app.Dockerfile",
-                    f"docker_build_context={context}",
-                    "repo_template_tauri_branding_assets_created=true",
-                )
-                self.assertEqual(result.returncode, 0, result.stdout)
-                policy = destination / context.replace("\\", "/") / ".dockerignore"
-                self.assertTrue(policy.is_file())
-                self.assertEqual(policy.read_bytes(), (destination / ".dockerignore").read_bytes())
-                self.assertEqual(
-                    set(destination.rglob(".dockerignore")),
-                    {destination / ".dockerignore", policy},
-                )
-                self.assertFalse((destination / "Dockerfile").exists())
-                self.assertNotIn("docker_quality_context:", (destination / ".copier-answers.yml").read_text())
-                for excluded in ("template_tests", "src-tauri/icons"):
-                    files = {file for file in (destination / excluded).rglob("*") if file.is_file()}
-                    self.assertEqual(files, {policy} if policy.is_relative_to(destination / excluded) else set())
-                release = (destination / ".github/workflows/docker-release.yml").read_text()
-                self.assertIn("context: .", release)
-
-    def test_docker_context_policy_update_preserves_project_inputs(self) -> None:
-        path = next(TEMPLATE.glob("*/.dockerignore.jinja")).relative_to(REPO_ROOT)
-        for context, needs_backup in (
-            ("src-tauri/icons", False), ("src-tauri/icons/テストデータ", True),
-            ("src-tauri/icons/café", True), ("src-tauri/icons/cafe\u0301", True),
-        ):
-            with self.subTest(context=context):
-                template = self.copy_template_repository()
-                policy_template = template / path
-                current = policy_template.read_bytes()
-                policy_template.unlink()
-                self.commit_repository(template, "template without context policy")
-                project = self.create_versioned_project(
-                    template, "use_docker=true", "use_tauri=true",
-                    "use_gh_actions_docker_quality=true", f"docker_build_context={context}",
-                )
-                root_policy = project / ".dockerignore"
-                root_policy.write_text(root_policy.read_text() + "!root-only.txt\n")
-                policy = project / context / ".dockerignore"
-                policy.parent.mkdir(parents=True, exist_ok=True)
-                additions = "**\n!public.txt\n"
-                policy.write_text(additions)
-                icon = project / "src-tauri/icons/icon.png"
-                icon.write_bytes(b"project-owned public icon fixture")
-                self.commit_repository(project, "independent project context inputs")
-                backup = project / "docker-context-policy.backup"
-                if needs_backup:
-                    moved = self.run_process(["git", "mv", str(policy.relative_to(project)), backup.name], project)
-                    self.assertEqual(moved.returncode, 0, moved.stdout)
-                    self.commit_repository(project, "save unmanaged Unicode context policy")
-                policy_template.write_bytes(current)
-                (template / "template/{% if use_tauri %}src-tauri{% endif %}/icons/icon.png").write_bytes(b"changed template icon")
-                self.commit_repository(template, "add context policy")
-
-                if needs_backup:
-                    update_command = ["copier", "update", "--trust", "--defaults", "--vcs-ref", "HEAD", str(project)]
-                    update_env = {**os.environ, "GIT_CONFIG_COUNT": "1",
-                                  "GIT_CONFIG_KEY_0": "core.quotePath", "GIT_CONFIG_VALUE_0": "true"}
-                    updated = self.run_process(
-                        update_command, project.parent, env=update_env,
-                    )
-                else:
-                    updated = self.update_versioned_project(project)
-
-                self.assertEqual(updated.returncode, 0, updated.stdout)
-                self.assertIn("!root-only.txt\n", root_policy.read_text())
-                merged = policy.read_text()
-                if needs_backup:
-                    self.assertEqual(backup.read_text(), additions)
-                else:
-                    self.assertIn("<<<<<<< before updating", merged)
-                    self.assertIn(additions, merged)
-                self.assertIn("!Dockerfile\n", merged)
-                self.assertNotIn("!root-only.txt\n", merged)
-                self.assertEqual(icon.read_bytes(), b"project-owned public icon fixture")
-                if needs_backup:
-                    policy.write_text(merged + "!public.txt\n")
-                    backup.unlink()
-                    self.commit_repository(project, "merge saved project context input")
-                    root_template = template / "template/{% if use_docker %}.dockerignore{% endif %}.jinja"
-                    root_template.write_text(root_template.read_text() + "!template-update.txt\n")
-                    self.commit_repository(template, "update managed context policy")
-                    updated = self.run_process(
-                        update_command, project.parent, env=update_env,
-                    )
-                    self.assertEqual(updated.returncode, 0, updated.stdout)
-                    self.assertIn("!public.txt\n", policy.read_text())
-                    self.assertIn("!template-update.txt\n", policy.read_text())
-                    self.assertIn("!root-only.txt\n", root_policy.read_text())
-                    self.assertEqual(icon.read_bytes(), b"project-owned public icon fixture")
-
-    def test_docker_quality_context_rejects_git_metadata(self) -> None:
-        for context in (".git", ".git/objects", "docker/.git/files", "docker\\.GIT"):
-            with self.subTest(context=context):
-                result, _ = self.copy_template(
-                    "use_docker=true", "use_gh_actions_docker_quality=true",
-                    f"docker_build_context={context}",
-                )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(".git", result.stdout)
-
-    def test_docker_quality_context_rejects_nonlocal_inputs(self) -> None:
-        for context in (
-            "https://github.com/example/app.git", "http://example.com/context.tar.gz",
-            "git://example.com/app.git", "ssh://git@example.com/app.git",
-            "git@example.com:app.git", "github.com/example/app#main:docker", "-",
-            "github.com:/owner/repo.git", "example.com:owner/app.git", "host:app.git",
-        ):
-            with self.subTest(context=context):
-                result, _ = self.copy_template(
-                    "use_docker=true", "use_gh_actions_docker_quality=true",
-                    f"docker_build_context={context}",
-                )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("ローカル directory", result.stdout)
-
-    def test_docker_context_policy_path_cannot_be_overridden(self) -> None:
-        for source in ("cli", "data-file", "settings"):
-            for override in ("", "elsewhere"):
-                with self.subTest(source=source, override=override):
-                    root = tempfile.TemporaryDirectory()
-                    self.addCleanup(root.cleanup)
-                    fixture = Path(root.name)
-                    destination = fixture / "project"
-                    command = ["copier", "copy", "--trust", "--defaults"]
-                    for answer in ("use_docker=true", "use_gh_actions_docker_quality=true",
-                                   "docker_build_context=template_tests/app", "c=elsewhere"):
-                        command.extend(["-d", answer])
-                    env = dict(os.environ)
-                    if source == "cli":
-                        command.extend(["-d", f"docker_quality_context={override}"])
-                    else:
-                        data = {"docker_quality_context": override}
-                        if source == "settings":
-                            data = {"defaults": data}
-                        config = fixture / "data.yml"
-                        config.write_text(yaml.safe_dump(data))
-                        if source == "data-file":
-                            command.extend(["--data-file", str(config)])
-                        else:
-                            env["COPIER_SETTINGS_PATH"] = str(config)
-                    command.extend([str(REPO_ROOT), str(destination)])
-                    result = self.run_process(command, REPO_ROOT, env=env)
-                    self.assertEqual(result.returncode, 0, result.stdout)
-                    policy = destination / "template_tests/app/.dockerignore"
-                    self.assertTrue(policy.is_file())
-                    self.assertEqual(policy.read_bytes(), (destination / ".dockerignore").read_bytes())
-                    self.assertEqual(set(destination.rglob(".dockerignore")),
-                                     {destination / ".dockerignore", policy})
-                    self.assertNotIn("docker_quality_context:",
-                                     (destination / ".copier-answers.yml").read_text())
+    def test_legacy_context_cannot_relocate_build_inputs(self) -> None:
+        result, project = self.copy_template(
+            "use_docker=true", "docker_build_context=custom", "dockerfile_path=custom/Otherfile",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(set(project.rglob(".dockerignore")), {project / ".dockerignore"})
+        workflow = (project / ".github/workflows/docker-quality-checks.yml").read_text()
+        self.assertIn('DOCKERFILE_PATH: "Dockerfile"', workflow)
+        self.assertIn('DOCKER_BUILD_CONTEXT: "."', workflow)
+        self.assertNotIn("custom", workflow)
 
     @unittest.skipUnless(
         os.environ.get("REPO_TEMPLATE_DOCKER_TESTS") == "1",
         "Set REPO_TEMPLATE_DOCKER_TESTS=1 to verify fixtures with a local Docker builder",
     )
     def test_docker_context_policy_filters_real_build_inputs(self) -> None:
-        cases = (
-            (".", "Dockerfile", ("use_rust=true", "use_python=true")),
-            ("docker/", "docker/app.Dockerfile", ("use_python=true",)),
-            ("docker\\app", "buildfiles/check.Dockerfile", ("use_rust=true",)),
-            ("docker/app", "Dockerfile", ()),
-            ("template_tests/[app]", "Dockerfile", ("use_python=true",)),
-            ("template_tests/テストデータ", "Dockerfile", ("use_python=true",)),
-        )
-        for context, dockerfile, languages in cases:
-            with self.subTest(context=context, dockerfile=dockerfile):
-                result, destination = self.copy_template(
-                    "use_docker=true", "use_gh_actions_docker_quality=true",
-                    f"docker_build_context={context}", f"dockerfile_path={dockerfile}",
-                    "docker_quality_context=", "c=elsewhere",
-                    *languages,
-                )
+        for languages in ((), ("use_rust=true",), ("use_python=true",), ("use_rust=true", "use_python=true")):
+            with self.subTest(languages=languages):
+                result, destination = self.copy_template("use_docker=true", *languages)
                 self.assertEqual(result.returncode, 0, result.stdout)
-                build_context = destination / context.replace("\\", "/")
+                build_context = destination
+                dockerfile = "Dockerfile"
                 policy = build_context / ".dockerignore"
                 policy.write_text(policy.read_text() + "!public.txt\n")
                 if (build_context / "src").exists():
@@ -767,7 +693,6 @@ class TemplateTest(unittest.TestCase):
             "use_python=false",
             "use_version_management=false",
             "use_docker=true",
-            "use_gh_actions_docker_quality=true",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -1668,25 +1593,9 @@ class TemplateTest(unittest.TestCase):
                 self.assertEqual(enabled_recopy.returncode, 0, enabled_recopy.stdout)
                 self.assertTrue(starter.exists())
 
-    def test_docker_quality_workflow_is_opt_in(self) -> None:
-        disabled, disabled_destination = self.copy_template(
-            "use_python=false",
-            "use_docker=true",
-        )
-        self.assertEqual(disabled.returncode, 0, disabled.stdout)
-        self.assertFalse(
-            (
-                disabled_destination
-                / ".github/workflows/docker-quality-checks.yml"
-            ).exists()
-        )
-
+    def test_docker_quality_workflow_is_automatic(self) -> None:
         enabled, enabled_destination = self.copy_template(
-            "use_python=false",
             "use_docker=true",
-            "use_gh_actions_docker_quality=true",
-            "dockerfile_path=docker\\app.Dockerfile",
-            "docker_build_context=docker\\app",
             "docker_smoke_command=python --version",
         )
         self.assertEqual(enabled.returncode, 0, enabled.stdout)
@@ -1695,8 +1604,8 @@ class TemplateTest(unittest.TestCase):
         ).read_text()
         self.assertIn("  docker-quality-checks:", workflow)
         self.assertIn("docker buildx build --check", workflow)
-        self.assertIn('DOCKERFILE_PATH: "docker/app.Dockerfile"', workflow)
-        self.assertIn('DOCKER_BUILD_CONTEXT: "docker/app"', workflow)
+        self.assertIn('DOCKERFILE_PATH: "Dockerfile"', workflow)
+        self.assertIn('DOCKER_BUILD_CONTEXT: "."', workflow)
         self.assertIn('DOCKER_SMOKE_COMMAND: "python --version"', workflow)
         self.assertIn("docker/build-push-action@", workflow)
         self.assertIn("docker run --rm --entrypoint sh", workflow)
@@ -1992,7 +1901,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_chrome_extension=true",
             f"chrome_extension_name={name}",
-            f"chrome_extension_description={description}",
+            f"project_description={description}",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2322,7 +2231,7 @@ except m.PreparationError as exc:
             (),
             ("use_docker=true",),
             ("use_docker=true", "use_version_management=false"),
-            ("use_docker=true", "use_gh_actions_docker_quality=true"),
+            ("use_docker=true",),
         ):
             with self.subTest(answers=answers):
                 result, destination = self.copy_template(*answers)
@@ -2381,7 +2290,7 @@ except m.PreparationError as exc:
         self.assertEqual(workflow_path.read_text(), native_workflow)
         self.assertIn("docker_release_platforms: []\n", answers_path.read_text())
 
-    def test_docker_hub_login_username_is_separate_from_image_namespace(
+    def test_docker_hub_ignores_legacy_login_and_image_overrides(
         self,
     ) -> None:
         result, destination = self.copy_template(
@@ -2390,7 +2299,7 @@ except m.PreparationError as exc:
             "use_gh_actions_docker_release=true",
             "docker_registry=image-owner",
             "docker_login_username=release-bot",
-            "docker_image_name=test-project",
+            "docker_image_name=unused",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2402,10 +2311,10 @@ except m.PreparationError as exc:
             destination / ".github/release.json"
         ).read_text()
 
-        self.assertIn('DOCKERHUB_USERNAME: "release-bot"', docker_release)
+        self.assertIn('DOCKERHUB_USERNAME: "image-owner"', docker_release)
         self.assertNotIn("DOCKERHUB_USERNAME", pr_tag_check)
         self.assertIn('"repository": "image-owner/test-project"', pr_tag_check)
-        self.assertIn('username: "release-bot"', docker_release)
+        self.assertIn('username: "image-owner"', docker_release)
         self.assertIn(
             'IMAGE_REPOSITORY: "image-owner/test-project"',
             docker_release,
@@ -2415,7 +2324,8 @@ except m.PreparationError as exc:
 
         copier_answers = (destination / ".copier-answers.yml").read_text()
         self.assertIn("docker_registry: image-owner", copier_answers)
-        self.assertIn("docker_login_username: release-bot", copier_answers)
+        self.assertNotIn("docker_login_username", copier_answers)
+        self.assertNotIn("docker_image_name", copier_answers)
 
     def test_docker_hub_login_username_defaults_to_image_namespace(self) -> None:
         result, destination = self.copy_template(
@@ -2433,18 +2343,7 @@ except m.PreparationError as exc:
         self.assertIn('DOCKERHUB_USERNAME: "image-owner"', docker_release)
         self.assertIn('username: "image-owner"', docker_release)
 
-    def test_docker_registry_guidance_distinguishes_docker_hub_and_ecr(
-        self,
-    ) -> None:
-        copier_config = (REPO_ROOT / "copier.yml").read_text()
-        readme = (REPO_ROOT / "README.md").read_text()
-
-        self.assertIn(
-            'help: "{% if use_aws_ecr %}ECR registry host'
-            '{% else %}Docker Hub image namespace{% endif %}"',
-            copier_config,
-        )
-
+    def test_ecr_registry_uses_account_and_region(self) -> None:
         registry = "123456789012.dkr.ecr.ap-northeast-1.amazonaws.com"
         result, destination = self.copy_template(
             "use_python=false",
@@ -2453,8 +2352,7 @@ except m.PreparationError as exc:
             "use_aws_ecr=true",
             "aws_account_id=123456789012",
             "aws_region=ap-northeast-1",
-            f"docker_registry={registry}",
-            "docker_image_name=test-project",
+            "docker_registry=unused",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2470,7 +2368,9 @@ except m.PreparationError as exc:
         self.assertNotIn("DOCKERHUB_USERNAME", docker_release)
 
         copier_answers = (destination / ".copier-answers.yml").read_text()
-        self.assertIn(f"docker_registry: {registry}", copier_answers)
+        self.assertNotIn("docker_registry:", copier_answers)
+        self.assertIn(f"tags: {registry}/test-project:", docker_release)
+        self.assertIn(f'image="{registry}/test-project@$DIGEST"', docker_release)
         self.assertNotIn("docker_login_username", copier_answers)
 
     def test_release_workflows_classify_partial_release_states(self) -> None:
@@ -2679,14 +2579,15 @@ except m.PreparationError as exc:
         )
         self.assertEqual(format_result.returncode, 0, format_result.stdout)
 
-    def test_invalid_chrome_manifest_version_is_rejected(self) -> None:
-        result, _destination = self.copy_template(
-            "use_chrome_extension=true",
-            "chrome_extension_version=1.0.0-beta.1",
-        )
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Chrome Extension バージョン", result.stdout)
+    def test_chrome_manifest_uses_project_version_with_chrome_limits(self) -> None:
+        for version in ("65536.0.0", "0.0.0", "1.0.0-beta.1", "1.2.3.4"):
+            with self.subTest(version=version):
+                result, _ = self.copy_template("use_chrome_extension=true", f"project_version={version}")
+                self.assertNotEqual(result.returncode, 0)
+        result, root = self.copy_template("use_chrome_extension=true", "project_version=65535.0.1")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for filename in ("src/manifest.json", "package.json"):
+            self.assertEqual(json.loads((root / filename).read_text())["version"], "65535.0.1")
 
     def test_existing_chrome_project_standardization_migration(self) -> None:
         destination_root = tempfile.TemporaryDirectory()
@@ -2719,7 +2620,7 @@ except m.PreparationError as exc:
             destination,
             "use_chrome_extension=true",
             "chrome_extension_name=Standard Extension",
-            "chrome_extension_version=2.0.0",
+            "project_version=2.0.0",
             overwrite=True,
             pretend=True,
         )
@@ -2731,7 +2632,7 @@ except m.PreparationError as exc:
             destination,
             "use_chrome_extension=true",
             "chrome_extension_name=Standard Extension",
-            "chrome_extension_version=2.0.0",
+            "project_version=2.0.0",
             overwrite=True,
         )
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -2807,7 +2708,7 @@ except m.PreparationError as exc:
         result, destination = self.copy_template(
             "use_chrome_extension=true",
             "use_gh_actions_chrome_extension_release=true",
-            "chrome_extension_version=1.2.3",
+            "project_version=1.2.3",
         )
 
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -4014,13 +3915,20 @@ except m.PreparationError as exc:
         original_source = 'fn main() { println!("existing CLI"); }\n'
         rust_source.write_text(original_source)
         rust_workflow = project / ".github/workflows/rust-quality-checks.yml"
-        original_workflow = rust_workflow.read_bytes()
+        original_jobs = yaml.safe_load(rust_workflow.read_text())["jobs"]
+        self.assertIn("native-pr-checks", original_jobs)
         self.commit_repository(project, "custom CLI")
 
         result = self.update_versioned_project(project, "use_tauri=true")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(rust_source.read_text(), original_source)
-        self.assertEqual(rust_workflow.read_bytes(), original_workflow)
+        original_workflow = rust_workflow.read_bytes()
+        self.assertEqual(yaml.safe_load(original_workflow)["jobs"], {
+            "rust-quality-checks": original_jobs["rust-quality-checks"],
+        })
+        tauri_jobs = yaml.safe_load((project / ".github/workflows/tauri-quality-checks.yml").read_text())["jobs"]
+        self.assertIn("native-pr-checks", tauri_jobs)
+        self.assertFalse((project / ".github/scripts/rust-native-pr.py").exists())
         self.assertTrue((project / "src/main.ts").is_file())
         self.assertTrue((project / "src-tauri/Cargo.toml").is_file())
         self.assertTrue((project / ".github/workflows/tauri-quality-checks.yml").is_file())
@@ -4078,7 +3986,7 @@ except m.PreparationError as exc:
 
 
     def test_workflow_pins_have_one_source_of_truth(self) -> None:
-        registry = action_pins()
+        registry = action_pins(include_template=True)
         self.assertTrue(registry)
         for pin in registry.values():
             self.assertRegex(pin, r"^[0-9a-f]{40} # v[0-9]+(?:\.[0-9]+)*$")
@@ -4137,13 +4045,12 @@ except m.PreparationError as exc:
                     "use_docker=true",
                     "use_gh_actions_docker_release=true",
                 ),
-                {"docker-release.yml"},
+                {"docker-quality-checks.yml", "docker-release.yml"},
             ),
             "docker_quality": (
                 (
                     "use_python=false",
                     "use_docker=true",
-                    "use_gh_actions_docker_quality=true",
                 ),
                 {"docker-quality-checks.yml"},
             ),
@@ -4151,9 +4058,9 @@ except m.PreparationError as exc:
                 ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
                 {"docker-project-quality-checks.yml", "docker-project-release.yml"},
             ),
-            "python_audit_codeql": (
-                ("use_python=true", "use_gh_actions_bandit=true", "use_gh_actions_codeql=true", 'codeql_languages=["python"]'),
-                {"pr-quality-checks.yml", "security-checks.yml", "codeql.yml"},
+            "python_audit": (
+                ("use_python=true", "use_gh_actions_bandit=true"),
+                {"pr-quality-checks.yml", "security-checks.yml"},
             ),
             "rust_audit_release": (
                 ("use_rust=true", "use_gh_actions_cargo_audit=true", "use_gh_actions_release=true"),
@@ -4293,22 +4200,13 @@ except m.PreparationError as exc:
                 ("use_python=false", "use_chrome_extension=true"),
                 (("npm", "/"), ("github-actions", "/")),
             ),
-            "chrome_extension_release_subdirectory": (
-                (
-                    "use_python=false",
-                    "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
-                    "chrome_extension_release_package_root_directory=extension",
-                ),
-                (
-                    ("npm", "/"),
-                    ("npm", "/extension"),
-                    ("github-actions", "/"),
-                ),
+            "chrome_extension_release": (
+                ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
+                (("npm", "/"), ("github-actions", "/")),
             ),
-            "docker_without_workflow": (
-                ("use_python=false", "use_docker=true"),
-                (("docker", "/"),),
+            "docker_without_release": (
+                ("use_docker=true",),
+                (("docker", "/"), ("github-actions", "/")),
             ),
             "compose_only": (
                 ("use_python=false", "use_dependabot_docker_compose=true"),
@@ -4321,52 +4219,8 @@ except m.PreparationError as exc:
                     ("github-actions", "/"),
                 ),
             ),
-            "docker_dependabot_disabled": (
-                (
-                    "use_python=false",
-                    "use_docker=true",
-                    "use_dependabot_docker=false",
-                ),
-                None,
-            ),
-            "docker_dependabot_disabled_with_python": (
-                (
-                    "use_python=true",
-                    "use_docker=true",
-                    "use_dependabot_docker=false",
-                ),
-                (("uv", "/"), ("github-actions", "/")),
-            ),
-            "docker_dependabot_disabled_with_docker_release": (
-                (
-                    "use_python=false",
-                    "use_docker=true",
-                    "use_dependabot_docker=false",
-                    "use_gh_actions_docker_release=true",
-                ),
-                (("github-actions", "/"),),
-            ),
-            "custom_workflow_only": (
-                (
-                    "use_python=false",
-                    "use_dependabot_github_actions=true",
-                ),
-                (("github-actions", "/"),),
-            ),
-            "python_with_github_actions_dependabot_disabled": (
-                (
-                    "use_python=true",
-                    "use_dependabot_github_actions=false",
-                ),
-                (("uv", "/"),),
-            ),
-            "custom_workflow_with_docker_dependabot_disabled": (
-                (
-                    "use_python=false",
-                    "use_docker=true",
-                    "use_dependabot_docker=false",
-                    "use_dependabot_github_actions=true",
-                ),
+            "docker_project_pipeline": (
+                ("use_docker=true", "use_gh_actions_docker_project_pipeline=true"),
                 (("github-actions", "/"),),
             ),
             "docker_release": (
@@ -4464,109 +4318,22 @@ except m.PreparationError as exc:
                 ignored = actions.get("ignore", [])
                 self.assertEqual(
                     {rule["dependency-name"] for rule in ignored},
-                    set(action_pins()) if policy else set(),
+                    set(action_pins()),
                 )
 
-    def test_github_actions_dependabot_selection_survives_recopy(self) -> None:
-        configurations = {
-            "custom_workflow_enabled": (
-                (
-                    "use_python=false",
-                    "use_dependabot_github_actions=true",
-                ),
-                True,
-                (("github-actions", "/"),),
-            ),
-            "generated_workflow_disabled": (
-                (
-                    "use_python=true",
-                    "use_dependabot_github_actions=false",
-                ),
-                False,
-                (("uv", "/"),),
-            ),
-        }
-
-        for name, (answers, selected, expected_updates) in configurations.items():
-            with self.subTest(name=name):
-                result, destination = self.copy_template(*answers)
-                self.assertEqual(result.returncode, 0, result.stdout)
-
-                answers_file = destination / ".copier-answers.yml"
-                self.assertIn(
-                    f"use_dependabot_github_actions: {str(selected).lower()}",
-                    answers_file.read_text(),
-                )
-
-                for _ in range(2):
-                    recopy_result = self.recopy_template(destination)
-                    self.assertEqual(recopy_result.returncode, 0, recopy_result.stdout)
-                    self.assertEqual(
-                        (destination / ".github/dependabot.yml").read_text(),
-                        self.expected_dependabot_config(*expected_updates),
-                    )
-
-    def test_docker_dependabot_opt_out_survives_recopy(self) -> None:
-        result, destination = self.copy_template(
-            "use_python=false",
-            "use_docker=true",
-        )
-
+    def test_dependabot_conventions_survive_recopy(self) -> None:
+        result, project = self.copy_template("use_docker=true", "use_python=true")
         self.assertEqual(result.returncode, 0, result.stdout)
-        dependabot_config = destination / ".github/dependabot.yml"
-        self.assertTrue(dependabot_config.exists())
-
-        answers_file = destination / ".copier-answers.yml"
-        answers = answers_file.read_text()
-        self.assertIn("use_dependabot_docker: true", answers)
-        answers_file.write_text(
-            answers.replace(
-                "use_dependabot_docker: true",
-                "use_dependabot_docker: false",
-            )
-        )
-        dependabot_config.unlink()
-
-        recopy_result = self.recopy_template(destination)
-
-        self.assertEqual(recopy_result.returncode, 0, recopy_result.stdout)
-        self.assertFalse(dependabot_config.exists())
-
-        second_recopy_result = self.recopy_template(destination)
-
-        self.assertEqual(second_recopy_result.returncode, 0, second_recopy_result.stdout)
-        self.assertFalse(dependabot_config.exists())
-
-    def test_docker_dependabot_opt_out_updates_other_ecosystems_on_recopy(
-        self,
-    ) -> None:
-        result, destination = self.copy_template(
-            "use_python=true",
-            "use_docker=true",
-        )
-
+        path = project / ".copier-answers.yml"
+        path.write_text(path.read_text() + "use_dependabot_docker: false\nuse_dependabot_github_actions: false\n")
+        result = self.recopy_template(project)
         self.assertEqual(result.returncode, 0, result.stdout)
-
-        answers_file = destination / ".copier-answers.yml"
-        answers = answers_file.read_text()
-        self.assertIn("use_dependabot_docker: true", answers)
-        answers_file.write_text(
-            answers.replace(
-                "use_dependabot_docker: true",
-                "use_dependabot_docker: false",
-            )
-        )
-
-        recopy_result = self.recopy_template(destination)
-
-        self.assertEqual(recopy_result.returncode, 0, recopy_result.stdout)
         self.assertEqual(
-            (destination / ".github/dependabot.yml").read_text(),
-            self.expected_dependabot_config(
-                ("uv", "/"),
-                ("github-actions", "/"),
-            ),
+            (project / ".github/dependabot.yml").read_text(),
+            self.expected_dependabot_config(("uv", "/"), ("docker", "/"), ("github-actions", "/")),
         )
+        self.assertNotIn("use_dependabot_docker:", path.read_text())
+        self.assertNotIn("use_dependabot_github_actions:", path.read_text())
 
     def test_tauri_oxlint_config_allows_node_globals_in_config_files(self) -> None:
         result, destination = self.copy_template("use_tauri=true")

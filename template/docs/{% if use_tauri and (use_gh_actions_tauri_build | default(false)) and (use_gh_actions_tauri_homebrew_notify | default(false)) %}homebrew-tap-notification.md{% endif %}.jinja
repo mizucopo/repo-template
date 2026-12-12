@@ -5,7 +5,7 @@
 ## 通知先と契約
 
 - Tap: `{{ homebrew_tap_repository }}`
-- Workflow: `.github/workflows/{{ homebrew_tap_workflow }}`、ref は `main`
+- Workflow: `.github/workflows/update-casks.yml`、ref は `main`
 - 入力: boolean 型の `apply`。REST の送信 JSON では `{"ref":"main","inputs":{"apply":"true"}}` と文字列で渡します
 
 Tauri Release の公開後、`promote-latest` がその Release を最新の完成済み Release として昇格させた場合に `workflow_dispatch` を送ります。対象は数値3要素の安定版です。prerelease と build metadata 付き version は通知しません。公開済み Release を `GITHUB_TOKEN` で作るため、別の `release: published` workflow が必ず起動するとは仮定しません。
