@@ -1,6 +1,7 @@
 """Require and execute the product's credential contract, including ignored tests."""
 import json
 from pathlib import Path
+import shutil
 import subprocess  # nosec B404
 
 # Run the fixed Cargo test command on the runner without a shell.
@@ -8,7 +9,6 @@ MANIFEST = Path("src-tauri/Cargo.toml")
 CONTRACT = MANIFEST.parent / "tests/credential_contract/contract.rs"
 TARGET = "credential_store_contract"
 STORES = {"keyring", "keyring-core", "secret-service", "security-framework", "tauri-plugin-stronghold"}
-COMMAND = ["cargo", "test", "--manifest-path", str(MANIFEST), "--test", TARGET]
 REQUIRED = {
     "platform_storage_layout_and_restore",
     "application_and_storage_areas_remain_separate",
@@ -21,11 +21,11 @@ REQUIRED = {
 }
 
 
-def requires_contract():
+def requires_contract(cargo):
     # Cargo resolves dependency aliases, workspace inheritance and target-specific
     # tables without needing to download dependencies or run a build script.
     result = subprocess.run(  # nosec B603
-        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(MANIFEST)],
+        [cargo, "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(MANIFEST)],
         check=True, stdout=subprocess.PIPE, text=True,
     )
     packages = json.loads(result.stdout)["packages"]
@@ -42,15 +42,21 @@ def requires_contract():
 
 
 def main():
-    if not requires_contract():
+    executable = shutil.which("cargo")
+    if not executable:
+        raise SystemExit("Cargo is required to check credential storage")
+    # Keep the cargo filename for rustup, whose proxies can be symbolic links.
+    cargo = str(Path(executable).absolute())
+    if not requires_contract(cargo):
         print("No credential storage dependency or contract target detected.")
         return
-    listed = subprocess.run([*COMMAND, "--", "--list"], check=True, stdout=subprocess.PIPE, text=True)  # nosec B603
+    command = [cargo, "test", "--manifest-path", str(MANIFEST), "--test", TARGET]
+    listed = subprocess.run([*command, "--", "--list"], check=True, stdout=subprocess.PIPE, text=True)  # nosec B603
     tests = {line.removesuffix(": test") for line in listed.stdout.splitlines() if line.endswith(": test")}
     missing = REQUIRED - tests
     if missing:
         raise SystemExit("Missing credential contract tests: " + ", ".join(sorted(missing)))
-    subprocess.run([*COMMAND, "--", "--include-ignored"], check=True)  # nosec B603
+    subprocess.run([*command, "--", "--include-ignored"], check=True)  # nosec B603
 
 
 if __name__ == "__main__":
