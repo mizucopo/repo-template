@@ -6,18 +6,18 @@
 
 - `rust_quality_ffmpeg: true` は Linux の品質ゲートに FFmpeg と ffprobe を追加します。
 - `rust_quality_unittest: true` は `tests/` の Python 標準 unittest を追加します。アプリ向け Python 設定は不要です。
-- `rust_quality_gate: project` は製品テスト入口の `sh tests/check.sh` を呼びます。既定 `cargo` は共通の fmt / Clippy / test です。製品テストは製品リポジトリに置き、共通チェックを緩めないでください。
+- Rust CLI の共通検査は Cargo の fmt / Clippy / test です。
 
 ## 製品スモーク付き Rust ネイティブ PR
 
 - `rust_quality_locked: true` は共通 Clippy とテストにも `--locked` を付けます。
 - `rust_quality_build_release: true` は Linux 品質ゲートに `cargo build --release --locked` を追加します。Linux 以外の追加 quality job と重複させません。
-- `use_gh_actions_native_pr: true` と `rust_native_pr_packaged_smoke` を指定すると、Rust 配布の `distribution-targets` と `native-distribution` を共通化します。既存の Cargo version を使って共通 builder が1度だけ配布アーカイブを作成し、製品スモークが通った成果物だけを保持します。
-- スモークは Python 3.14 で `--target TARGET --output DIRECTORY --verify-existing` を受け取り、作成済みアーカイブを読み取るテストです。`tests/` または `.github/scripts/` 内の Python ファイルを `rust_native_pr_packaged_smoke` で指定します。公開側も同じ契約を提供する構成では、同一の製品テストファイルを使えます。一般 native hook とは併用しません。
+- `rust_packaged_smoke_script` を指定すると、Rust 配布の `distribution-targets` と `native-distribution` を共通化します。既存の Cargo version を使って共通 builder が1度だけ配布アーカイブを作成し、製品スモークが通った成果物だけを保持します。
+- スモークは Python 3.14 で `--target TARGET --output DIRECTORY --verify-existing` を受け取り、作成済みアーカイブを読み取るテストです。`tests/` または `.github/scripts/` 内の Python ファイルを `rust_packaged_smoke_script` で指定します。公開時も同じファイルを使用します。一般 native hook とは併用しません。
 
 ## 証跡付き Rust CLI 配布
 
-`use_rust: true`、`use_gh_actions_release: true` で `rust_verified_distribution` に空でない mapping を指定します。これは PR の4種までのネイティブ配布検証を含むため、簡易 `use_gh_actions_native_pr` と併用しません。ターゲットは `rust_release_targets` を使い、PR と Release で揃えます。公開ラベルや main での採番方式は共通版の既存ルールを維持します。
+`use_rust: true`、`use_gh_actions_release: true` で `rust_verified_distribution` に空でない mapping を指定します。これは PR の4種までのネイティブ配布検証を含むため、通常のネイティブ PR ジョブは追加しません。ターゲットは `rust_release_targets` を使い、PR と Release で揃えます。公開ラベルや main での採番方式は共通版の既存ルールを維持します。
 
 | 設定                 | 契約                                                                                                                                |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

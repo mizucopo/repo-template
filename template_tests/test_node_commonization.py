@@ -113,7 +113,7 @@ class NodeCommonizationTest(unittest.TestCase):
     def test_policy_allows_declarations_but_rejects_rewritten_shared_settings(self):
         canonical = self.root / "template"
         create_canonical_template(canonical)
-        inputs = CHROME | {"use_repo_template_policy": True}
+        inputs = CHROME.copy()
         base, _ = self.render("base", inputs, template=canonical)
         emitted, browser = self.render("declared", inputs | BROWSER, template=canonical)
         for path in (base, emitted):

@@ -223,18 +223,12 @@ class ReleaseTemplateTest(unittest.TestCase):
         self.assert_publication_projects_are_formatted([
             ("use_chrome_extension=true", "use_rust=true", "use_gh_actions_release=true",
              'rust_release_targets=["x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc","aarch64-pc-windows-msvc","aarch64-apple-darwin"]'),
-            chrome + (
-                "chrome_extension_release_package_root_directory=extensions/browser/app/",
-            ),
-            chrome + ("chrome_extension_release_package_root_directory=" + "x" * 80,),
+            chrome,
             tauri,
             tauri + ("use_rust=true",),
-            tauri + ("use_gh_actions_native_pr=true",),
-            chrome + ("use_repo_template_policy=true",),
             docker,
             docker + ("use_aws_ecr=true",),
             docker + (
-                "use_gh_actions_docker_quality=true",
                 'docker_quality_platforms=["linux/amd64","linux/arm64"]',
                 "docker_quality_arm_mode=qemu",
                 "use_docker_quality_hook=true",
@@ -375,19 +369,10 @@ class ReleaseTemplateTest(unittest.TestCase):
                     self.assertTrue((root / source).is_file(), source)
 
     def test_distribution_release_paths_follow_runtime_and_package_root(self):
-        for package_root in (".", "extensions/browser\\app/"):
-            with self.subTest(package_root=package_root):
-                root = self.render(
-                    "use_chrome_extension=true",
-                    "use_gh_actions_chrome_extension_release=true",
-                    f"chrome_extension_release_package_root_directory={package_root}",
-                )
-                prefix = "" if package_root == "." else "extensions/browser/app/"
-                policy = json.loads((root / ".github/release.json").read_text())
-                self.assertEqual(
-                    policy["publication"]["release_paths"],
-                    [prefix + "package.json", prefix + "src/manifest.json"],
-                )
+        root = self.render("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true")
+        policy = json.loads((root / ".github/release.json").read_text())
+        self.assertEqual(policy["publication"]["release_paths"], ["package.json", "src/manifest.json"])
+        self.assertEqual({lock["path"] for lock in policy["version"]["locks"]}, {"package-lock.json"})
         root = self.render("use_tauri=true", "use_gh_actions_tauri_build=true")
         policy = json.loads((root / ".github/release.json").read_text())
         self.assertEqual(
@@ -405,11 +390,6 @@ class ReleaseTemplateTest(unittest.TestCase):
 
         cases = [
             ("use_chrome_extension=true", "use_gh_actions_chrome_extension_release=true"),
-            (
-                "use_chrome_extension=true",
-                "use_gh_actions_chrome_extension_release=true",
-                "chrome_extension_release_package_root_directory=extensions/browser\\app/",
-            ),
             ("use_tauri=true", "use_gh_actions_tauri_build=true"),
             (
                 "use_tauri=true", "use_docker=true",
@@ -1099,15 +1079,13 @@ jobs:
         root = self.render(
             "use_chrome_extension=true",
             "use_gh_actions_chrome_extension_release=true",
-            "chrome_extension_version=1.2.3",
-            "chrome_extension_release_notes=Version {version}.",
-            "chrome_extension_release_package_root_directory=packages\\extension",
+            "project_version=1.2.3",
         )
         workflow = yaml.safe_load(
             (root / ".github/workflows/chrome-extension-release.yml").read_text()
         )
         job = workflow["jobs"]["release"]
-        self.assertEqual(job["env"]["PACKAGE_ROOT"], "packages/extension")
+        self.assertEqual(job["env"]["PACKAGE_ROOT"], ".")
         metadata = next(
             step["run"]
             for step in job["steps"]
@@ -1120,7 +1098,8 @@ jobs:
         env = {
             **os.environ,
             "VERSION": "1.2.3",
-            "NOTES_TEMPLATE": "Version {version}.",
+            "NOTES_TEMPLATE": next(step["env"]["NOTES_TEMPLATE"] for step in job["steps"]
+                                   if step.get("name") == "Prepare distribution metadata"),
             "RUNNER_TEMP": str(runner),
             "GITHUB_OUTPUT": str(output),
             "GITHUB_REPOSITORY": "new-owner/new-name",
@@ -1139,7 +1118,7 @@ jobs:
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("zip_name=original-name-1.2.3.zip", output.read_text())
-        self.assertEqual((runner / "release-notes.md").read_text(), "Version 1.2.3.")
+        self.assertEqual((runner / "release-notes.md").read_text(), "Chrome Extension distribution package for 1.2.3.")
         for invalid in [
             {},
             {"repository": {"full_name": "invalid"}},

@@ -32,7 +32,6 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             "use_docker": True,
             "use_version_management": True,
             "docker_registry": "fixture",
-            "docker_image_name": "example-image",
             **answers,
         }
         data = self.work / "answers.yml"
@@ -249,13 +248,13 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def test_existing_docker_release_gates_render_without_local_workflow(self):
         self.render(
             use_rust=True, use_gh_actions_docker_release=True,
-            use_gh_actions_docker_quality=True, docker_release_smoke_offline=True,
+            docker_smoke_offline=True,
             docker_smoke_command="example-image --version",
             docker_release_additional_smokes=[["example-image", "--help"],
                                             ["example-image", '$unsafe "value"']],
             docker_release_smoke_script="tests/docker-smoke.sh",
-            docker_release_rust_locked_quality=True,
-            rust_release_verify_existing_script="tests/release_smoke.py",
+            rust_quality_locked=True,
+            rust_packaged_smoke_script="tests/release_smoke.py",
             docker_build_context_rules=["!tests/", "tests/**", "!tests/*.rs",
                                        "!tests/fixtures/", "!tests/fixtures/**"],
         )
@@ -289,7 +288,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
 
     def test_context_for_copy_only_includes_declared_paths(self):
         self.render(
-            use_gh_actions_docker_release=True, use_gh_actions_docker_quality=True,
+            use_gh_actions_docker_release=True,
             docker_project_version_scheme="upstream-revision",
             docker_release_push_only=True, docker_release_unittest=True,
             docker_build_context_rules=["!docker/", "docker/**", "!docker/ffmpeg.sh"],
@@ -302,7 +301,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
 
     def test_python_context_matches_narrow_source_copy(self):
         self.render(
-            use_python=True, use_gh_actions_docker_quality=True,
+            use_python=True,
             docker_build_context_rules=["!Dockerfile.dev", "!README.md",
                                        "src/**", "!src/*.py"],
         )
@@ -316,7 +315,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def test_unsafe_script_or_context_is_rejected(self):
         for answers in (
             {"docker_release_smoke_script": "../build.sh"},
-            {"rust_release_verify_existing_script": ".git/test.py"},
+            {"rust_packaged_smoke_script": ".git/test.py"},
             {"docker_build_context_rules": ["!../hidden"]},
             {"docker_release_additional_smokes": [["", "bad"]]},
         ):

@@ -1,4 +1,4 @@
-{% from 'includes/release_config_paths.yml.jinja' import prefix, version_sources, release_paths, docker_upstream with context -%}
+{% from 'includes/release_config_paths.yml.jinja' import version_sources, release_paths, docker_upstream with context -%}
 {% set docker_tag_prefix = docker_release_tag_prefix if (use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline) else '' -%}
 {% set revision_suffix = '{revision_suffix}' if docker_upstream else '' -%}
 {% set release_paths_json = release_paths | tojson -%}
@@ -8,7 +8,7 @@
     "scheme": {{ ('upstream-revision' if docker_upstream else ('chrome' if use_chrome_extension else 'semver')) | tojson }},
 {% if use_tauri and use_gh_actions_tauri_build %}    "use_recorded_version_sources": true,
 {% endif %}
-{% if docker_upstream %}    "revision_path": {{ docker_project_revision_path | tojson }},
+{% if docker_upstream %}    "revision_path": "revision",
 {% endif %}{% if docker_upstream and docker_project_upstream_version_format != 'semver' %}    "upstream_format": {{ docker_project_upstream_version_format | tojson }},
 {% endif %}{% if docker_upstream and docker_project_initial_revision_zero %}    "initial_revision_zero": true,
 {% endif %}    "sources": [
@@ -20,13 +20,13 @@
 {% endfor %}    ],
     "locks": {% if use_chrome_extension or use_tauri or use_python or use_rust %}[
 {% if use_chrome_extension or use_tauri %}      {
-        "path": {{ (prefix ~ 'package-lock.json') | tojson }},
+        "path": "package-lock.json",
         "format": "json",
         "key": ["version"],
         "optional": true
       },
       {
-        "path": {{ (prefix ~ 'package-lock.json') | tojson }},
+        "path": "package-lock.json",
         "format": "json",
         "key": ["packages", "", "version"],
         "optional": true
@@ -71,7 +71,7 @@
     "images": {% if use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline %}[
       {
         "name": "extended",
-        "repository": {{ (docker_image_name if use_aws_ecr else docker_registry ~ '/' ~ docker_image_name) | tojson }},
+        "repository": {{ (project_name if use_aws_ecr else docker_registry ~ '/' ~ project_name) | tojson }},
         "tag": {{ ('{version}' ~ revision_suffix) | tojson }},
         "aliases": ["latest"],
         "registry": {{ ('ecr' if use_aws_ecr else 'dockerhub') | tojson }}{% if use_aws_ecr %},

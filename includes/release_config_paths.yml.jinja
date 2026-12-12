@@ -1,10 +1,8 @@
 {% set docker_upstream = (use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release) and docker_project_version_scheme == 'upstream-revision' -%}
-{% set root = ((chrome_extension_release_package_root_directory | replace('\\', '/')) if use_gh_actions_chrome_extension_release else '.') -%}
-{% set prefix = '' if root == '.' else root.rstrip('/') ~ '/' -%}
 {% if use_chrome_extension -%}
 {% set version_sources = [
-  {'path': prefix ~ 'package.json', 'format': 'json', 'key': ['version']},
-  {'path': prefix ~ 'src/manifest.json', 'format': 'json', 'key': ['version']}
+  {'path': 'package.json', 'format': 'json', 'key': ['version']},
+  {'path': 'src/manifest.json', 'format': 'json', 'key': ['version']}
 ] -%}
 {% elif use_tauri -%}
 {% set version_sources = [
@@ -23,7 +21,7 @@
 {% set version_sources = [{'path': 'version', 'format': 'text'}] -%}
 {% endif -%}
 {% set release_paths = (version_sources | map(attribute='path') | list) + (['Dockerfile'] if use_gh_actions_docker_release else [])
-  + ([docker_project_revision_path] if docker_upstream else [])
+  + (['revision'] if docker_upstream else [])
   + (docker_project_release_paths if use_gh_actions_docker_project_pipeline else []) -%}
 {% if use_gh_actions_docker_project_pipeline and docker_project_build -%}
 {% set release_paths = release_paths + ['.github/docker-project-build.json'] -%}

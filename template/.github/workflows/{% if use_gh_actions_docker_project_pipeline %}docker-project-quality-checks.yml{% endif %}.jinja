@@ -26,5 +26,5 @@ jobs:
 
       - name: Run project Docker quality checks
         env:
-          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ docker_image_name) | tojson }}
+          IMAGE_REPOSITORY: {{ (docker_registry ~ '/' ~ project_name) | tojson }}
         run: python3 .github/scripts/docker-image-pipeline.py quality

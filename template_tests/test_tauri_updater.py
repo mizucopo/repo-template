@@ -55,7 +55,6 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         result, project = self.render(
             f"tauri_updater_targets=[{WINDOWS},{MACOS}]",
             f"tauri_updater_repository={REPO}", f"tauri_updater_public_key={key}",
-            "use_gh_actions_native_pr=true", "tauri_native_pr_distribution=true",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         release = yaml.safe_load((project / ".github/workflows/tauri-build.yml").read_text())

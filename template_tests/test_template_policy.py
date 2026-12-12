@@ -42,7 +42,7 @@ class TemplatePolicyTests(unittest.TestCase):
             subprocess.run(
                 [sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks",
                  "--defaults", "--vcs-ref", "HEAD", "-d", "use_python=true",
-                 "-d", "use_repo_template_policy=true", str(canonical), str(base)],
+                 str(canonical), str(base)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=True, timeout=120,
             )
@@ -71,6 +71,11 @@ class TemplatePolicyTests(unittest.TestCase):
                 return output
 
             verify(True)
+            self.assertNotIn("use_repo_template_policy:", content)
+            (head / ".copier-answers.yml").write_text(content + "use_repo_template_policy: false\n")
+            record(head, "Try to disable the mandatory policy with a legacy answer")
+            verify(False, "cannot be disabled")
+            git(head, "reset", "--hard", original)
             project = head / "pyproject.toml"
             project.write_text(project.read_text().replace('description = "Test Project"',
                                                            'description = "Local behavior"'))

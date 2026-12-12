@@ -4,20 +4,15 @@ _exclude:
   - ".DS_Store"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
-      or use_gh_actions_docker_quality or use_gh_actions_docker_project_pipeline
-      or use_gh_actions_release or use_gh_actions_docker_release or use_gh_actions_codeql
-      or use_gh_actions_bandit or use_gh_actions_cargo_audit) %}.github/scripts/install-actionlint.sh{% endif %}
+      or use_docker or use_gh_actions_release) %}.github/scripts/install-actionlint.sh{% endif %}
   # Preserve project-owned branding assets after their initial generation.
   - "{% if (repo_template_tauri_branding_assets_created | default(false)) %}src-tauri/icons/**{% endif %}"
-  # Match the policy basename so Copier's Unicode pattern normalization cannot hide it.
-  - "{% if use_docker and use_gh_actions_docker_quality %}!**/.dockerignore{% endif %}"
   - ".git"
   - ".git/**"
 
 _skip_if_exists:
   # Project-owned branding assets leave Copier management after initial generation.
   - "src-tauri/icons/**"
-  - "{% if use_docker and use_gh_actions_docker_quality %}!**/.dockerignore{% endif %}"
 
 project_name:
   type: str
@@ -230,6 +225,10 @@ project_version:
     project_versionを指定する場合は use_version_management=true が必要です。
     {% elif not (project_version | regex_search('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) %}
     project versionはプレリリースを含まないSemVer形式で入力してください。
+    {% elif use_chrome_extension and (project_version == '0.0.0'
+      or project_version.split('.') | map('length') | max > 5
+      or project_version.split('.') | map('int') | max > 65535) %}
+    Chrome Extension バージョンは各要素が 0〜65535 で、0.0.0 以外の SemVer を指定してください。
     {% endif %}
 
 rust_version:
@@ -299,24 +298,6 @@ chrome_extension_name:
   when: "{{ use_chrome_extension }}"
   help: "Chrome Extension 名"
 
-chrome_extension_description:
-  type: str
-  default: "Test Chrome Extension"
-  when: "{{ use_chrome_extension }}"
-  help: "Chrome Extension の説明"
-
-chrome_extension_version:
-  type: str
-  default: "{{ project_version }}"
-  when: "{{ use_chrome_extension }}"
-  help: "Chrome Extension バージョン"
-  validator: >-
-    {% set segment = '(0|[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])' %}
-    {% set pattern = '^(?!0(?:\\.0){0,3}$)' ~ segment ~ '(\\.' ~ segment ~ '){0,3}$' %}
-    {% if not (chrome_extension_version | regex_search(pattern)) %}
-    Chrome Extension バージョンは Chrome manifest version 形式（1〜4個のドット区切り整数、各要素は 0〜65535）で入力してください。
-    {% endif %}
-
 tauri_package_name:
   type: str
   default: "{{ project_name }}"
@@ -375,12 +356,6 @@ use_docker:
   default: false
   help: "Docker の利用有無"
 
-use_dependabot_docker:
-  type: bool
-  default: true
-  when: "{{ use_docker }}"
-  help: "Dependabot で Docker image の更新を監視"
-
 use_dependabot_docker_compose:
   type: bool
   default: false
@@ -408,12 +383,6 @@ docker_release_platforms:
   when: "{{ use_docker and use_version_management and use_gh_actions_docker_release }}"
   help: "Docker releaseの公開対象platform（未選択ならrunnerのネイティブアーキテクチャ）"
 
-docker_release_smoke_offline:
-  type: bool
-  default: false
-  when: "{{ use_docker and use_version_management and use_gh_actions_docker_release }}"
-  help: "Docker releaseの標準コンテナ内smokeのdocker runに--network noneを付ける"
-
 docker_release_push_only:
   type: bool
   default: false
@@ -425,12 +394,6 @@ docker_release_unittest:
   default: false
   when: "{{ use_gh_actions_docker_release }}"
   help: "Docker公開前にtests/のPython標準unittestを実行する（projectのPython runtime設定は不要）"
-
-docker_release_rust_locked_quality:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_release and use_rust }}"
-  help: "Docker公開のRust Clippy・テストも既存のCargo.lockで検査する"
 
 docker_release_additional_smokes:
   type: yaml
@@ -480,85 +443,6 @@ docker_build_context_rules:
     {% endfor %}
     {% endif %}
 
-use_gh_actions_docker_quality:
-  type: bool
-  default: false
-  when: "{{ use_docker }}"
-  help: ".github/workflows/docker-quality-checks.yml を生成"
-
-dockerfile_path:
-  type: str
-  default: "Dockerfile"
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "Docker quality workflowでbuildするDockerfile"
-  validator: >-
-    {% set normalized_path = dockerfile_path | replace("\\", "/") %}
-    {% if not dockerfile_path or normalized_path | regex_search('(^/|^[A-Za-z]:/|(^|/)\.\.(/|$))') %}
-    Dockerfile pathはrepository rootからの相対pathを入力してください。
-    {% endif %}
-
-docker_build_context:
-  type: str
-  default: "."
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "Docker quality workflowのbuild context（repository rootからのローカル相対directory）"
-  validator: >-
-    {% set normalized_context = docker_build_context | replace("\\", "/") %}
-    {% if not docker_build_context or normalized_context | regex_search('(^/|^[A-Za-z]:/|(^|/)\.\.(/|$))') %}
-    Docker build contextはrepository rootからの相対pathを入力してください。
-    {% elif normalized_context | regex_search('(^-$|^[^/]+:|^github\.com/)') %}
-    Docker build contextはローカル directoryを指定してください。URL・Git remote・stdinには対応しません。
-    {% elif normalized_context | regex_search('(?i)(^|/)\.git(/|$)') %}
-    Git管理情報の .git directoryはbuild contextに指定できません。
-    {% endif %}
-
-docker_smoke_command:
-  type: str
-  default: ""
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "build後にcontainer内で実行する最小smoke command（不要なら空）"
-
-docker_quality_platforms:
-  type: str
-  multiselect: true
-  choices:
-    - linux/amd64
-    - linux/arm64
-  default: []
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "明示するDocker PR検証platform（未選択なら従来のUbuntu単一job）"
-
-docker_quality_arm_mode:
-  type: str
-  choices:
-    - native
-    - qemu
-  default: native
-  when: "{{ use_gh_actions_docker_quality and 'linux/arm64' in docker_quality_platforms }}"
-  help: "ARM64をnative runnerまたはAMD64 runner上のQEMUで検証"
-
-docker_quality_test_target:
-  type: str
-  default: ""
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "runtime imageの前にbuildする任意のDockerfile test stage"
-  validator: >-
-    {% if docker_quality_test_target and not docker_quality_test_target | regex_search('^[a-zA-Z][a-zA-Z0-9_.-]*$') %}
-    Docker test stage名を入力してください。
-    {% endif %}
-
-docker_quality_smoke_offline:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "標準コンテナ内smokeのdocker runに--network noneを付ける"
-
-use_docker_quality_hook:
-  type: bool
-  default: false
-  when: "{{ use_gh_actions_docker_quality }}"
-  help: "固定パス .github/scripts/docker-quality-hook.sh のbefore/after/cleanupを実行"
-
 use_gh_actions_release:
   type: bool
   default: false
@@ -579,16 +463,6 @@ python_release_commit:
     - tag
   when: "{{ use_python and use_gh_actions_release and not (use_rust or use_tauri or use_chrome_extension) }}"
   help: "標準 Python Release の採番 commit の保存先（PR 必須の main を使う場合は tag）"
-
-use_gh_actions_native_pr:
-  type: bool
-  default: false
-  when: "{{ use_rust or use_tauri }}"
-  help: "Rust CLI/Tauri のネイティブ PR 検証を既存の品質ゲートに追加"
-  validator: >-
-    {% if use_gh_actions_native_pr and not (use_rust or use_tauri) %}
-    ネイティブ PR 検証には use_rust=true または use_tauri=true が必要です。
-    {% endif %}
 
 rust_quality_ffmpeg:
   type: bool
@@ -614,15 +488,6 @@ rust_quality_build_release:
   when: "{{ use_rust }}"
   help: "Linux の共通 Rust 品質ゲートに cargo build --release --locked を追加する"
 
-rust_quality_gate:
-  type: str
-  choices:
-    - cargo
-    - project
-  default: cargo
-  when: "{{ use_rust }}"
-  help: "共通 Cargo チェック、または製品所有の tests/check.sh を品質ゲートに使う"
-
 rust_verified_distribution:
   type: yaml
   default: {}
@@ -634,9 +499,6 @@ rust_verified_distribution:
     {% elif rust_verified_distribution %}
     {% if not use_rust or not use_gh_actions_release or use_gh_actions_docker_release or use_python or use_chrome_extension or use_tauri %}
     検証付き Rust 配布は単独の Rust Release で利用できます。
-    {% endif %}
-    {% if use_gh_actions_native_pr %}
-    検証付き Rust 配布はネイティブ PR の同等ゲートを含むため、use_gh_actions_native_pr を false にしてください。
     {% endif %}
     {% set shells = ['license_check', 'setup_posix', 'smoke_archive', 'stage'] %}
     {% set keys = shells + ['compatibility', 'setup_windows', 'verify_artifacts', 'windows_test', 'windows_arm_repeat'] %}
@@ -671,7 +533,7 @@ rust_release_targets:
     - aarch64-apple-darwin
   default:
     - x86_64-unknown-linux-gnu
-  when: "{{ use_rust and (use_gh_actions_release or use_gh_actions_docker_release or (use_gh_actions_native_pr and not use_tauri)) }}"
+  when: "{{ use_rust and not use_tauri }}"
   help: "Rust の Release / Docker Release・ネイティブ PR 検証で共用する対象"
   validator: >-
     {% if not rust_release_targets %}
@@ -692,55 +554,33 @@ tauri_native_pr_targets:
     - x86_64-pc-windows-msvc
     - aarch64-pc-windows-msvc
     - aarch64-apple-darwin
-  when: "{{ use_tauri and use_gh_actions_native_pr }}"
+  when: "{{ use_tauri }}"
   help: "Tauri のネイティブ PR 回帰対象（既存の Linux ゲートは維持）"
   validator: >-
     {% if not tauri_native_pr_targets or (tauri_native_pr_targets | unique | list | length) != (tauri_native_pr_targets | length) %}
     Tauri のネイティブ PR 対象を一つ以上、重複なしで選択してください。
     {% endif %}
 
-tauri_native_pr_distribution:
-  type: bool
-  default: false
-  when: "{{ use_tauri and use_gh_actions_native_pr }}"
-  help: "Tauri のネイティブ PR で共通の配布 ZIP の作成と起動検証を追加"
-  validator: >-
-    {% if tauri_native_pr_distribution and not (use_tauri and use_gh_actions_native_pr) %}
-    Tauri の配布 PR 検証には use_tauri=true と use_gh_actions_native_pr=true が必要です。
-    {% endif %}
-
-rust_release_verify_existing_script:
+rust_packaged_smoke_script:
   type: str
-  default: ""
-  when: "{{ use_rust and (use_gh_actions_release or use_gh_actions_docker_release) }}"
-  help: "作成済みRust配布を製品テストするPythonファイル（--target、--output、--verify-existing）"
+  default: "{{ rust_native_pr_packaged_smoke | default('') or rust_release_verify_existing_script | default('') }}"
+  when: "{{ use_rust and not use_tauri and not rust_verified_distribution }}"
+  help: "Rust の PR・公開で作成済みアーカイブを検証する Python スクリプト"
   validator: >-
-    {% if rust_release_verify_existing_script and (not rust_release_verify_existing_script | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*[.]py$') or rust_release_verify_existing_script | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))')) %}
-    Rust検証テストには安全なrepository相対Pythonファイルを指定してください。
+    {% if rust_packaged_smoke_script and use_native_pr_hook is sameas true and rust_release_verify_existing_script is defined %}
+    旧版で公開スクリプトと use_native_pr_hook の処理を統合してから更新してください。
+    {% elif rust_packaged_smoke_script and not rust_packaged_smoke_script | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
+    配布検証には tests/ または .github/scripts/ 以下の Python ファイルを指定してください。
     {% endif %}
 
 use_native_pr_hook:
   type: bool
   default: false
-  when: "{{ use_gh_actions_native_pr }}"
-  help: "各ネイティブ PR runner で project 所有の scripts/native-pr-hook.sh を前後に実行"
+  when: "{{ use_tauri or (use_rust and not rust_verified_distribution) }}"
+  help: "ネイティブ PR で scripts/native-pr-hook.sh を実行"
   validator: >-
-    {% if use_native_pr_hook and not use_gh_actions_native_pr %}
-    製品固有 hook にはネイティブ PR 検証の有効化が必要です。
-    {% endif %}
-
-rust_native_pr_packaged_smoke:
-  type: str
-  default: ""
-  when: "{{ use_rust and not use_tauri and use_gh_actions_native_pr }}"
-  help: "実versionのRust配布PRに、既存アーカイブを検査するPython製品スモークを追加"
-  validator: >-
-    {% if rust_native_pr_packaged_smoke %}
-    {% if not use_rust or use_tauri or not use_gh_actions_native_pr or use_native_pr_hook %}
-    配布PRモードはTauriを使わないRust native PRで利用し、一般native hookを併用しないでください。
-    {% elif not rust_native_pr_packaged_smoke | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
-    配布PRの検査は tests/ または .github/scripts/ 以下の Python スクリプトを指定してください。
-    {% endif %}
+    {% if use_native_pr_hook and rust_packaged_smoke_script %}
+    配布 PR 検証スクリプトと一般のネイティブ PR hook は併用できません。
     {% endif %}
 
 use_gh_actions_tauri_build:
@@ -756,10 +596,10 @@ use_gh_actions_tauri_build:
 tauri_release_native_hook:
   type: bool
   default: false
-  when: "{{ use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook }}"
+  when: "{{ use_tauri and use_gh_actions_tauri_build and use_native_pr_hook }}"
   help: "公開前の Tauri runner からも scripts/native-pr-hook.sh を実行"
   validator: >-
-    {% if tauri_release_native_hook and not (use_tauri and use_gh_actions_tauri_build and use_gh_actions_native_pr and use_native_pr_hook) %}
+    {% if tauri_release_native_hook and not (use_tauri and use_gh_actions_tauri_build and use_native_pr_hook) %}
     公開前の Tauri hook には Tauri 配布とネイティブ PR hook の有効化が必要です。
     {% endif %}
 
@@ -839,7 +679,7 @@ tauri_distribution_smoke:
 tauri_distribution_smoke_script:
   type: str
   default: ""
-  when: "{{ use_tauri and (use_gh_actions_tauri_build or tauri_native_pr_distribution) }}"
+  when: "{{ use_tauri }}"
   help: "展開済みアプリの起動を検証する製品スクリプト（TARGET EXECUTABLE ZIP）"
   validator: >-
     {% if tauri_distribution_smoke_script and not tauri_distribution_smoke_script | regex_search('^(scripts|tests)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]sh$') %}
@@ -849,7 +689,7 @@ tauri_distribution_smoke_script:
 tauri_distribution_licenses:
   type: yaml
   default: []
-  when: "{{ use_tauri and (use_gh_actions_tauri_build or tauri_native_pr_distribution) }}"
+  when: "{{ use_tauri }}"
   help: "Linux/Windows ZIP と macOS bundle の licenses/ に同梱するリポジトリ相対のライセンス・NOTICE ファイル"
   validator: >-
     {% if tauri_distribution_licenses is not sequence or tauri_distribution_licenses is string or tauri_distribution_licenses is mapping %}
@@ -891,16 +731,6 @@ homebrew_tap_repository:
     Homebrew Tapは owner/repository 形式で指定してください。
     {% endif %}
 
-homebrew_tap_workflow:
-  type: str
-  default: "update-casks.yml"
-  when: "{{ use_tauri and use_gh_actions_tauri_build and use_gh_actions_tauri_homebrew_notify }}"
-  help: "通知先Tapのmainにあるworkflowファイル名（入力apply=trueで更新）"
-  validator: >-
-    {% if use_gh_actions_tauri_homebrew_notify and ((homebrew_tap_workflow | trim) != homebrew_tap_workflow or not (homebrew_tap_workflow | regex_search('^[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$'))) %}
-    Homebrew workflowにはディレクトリを含まない .yml / .yaml ファイル名を指定してください。
-    {% endif %}
-
 use_gh_actions_chrome_extension_release:
   type: bool
   default: false
@@ -913,29 +743,6 @@ use_gh_actions_chrome_extension_release:
     Chrome Extension配布release workflowは use_gh_actions_release / use_gh_actions_docker_release と同時に有効化できません。
     {% endif %}
 
-chrome_extension_release_package_root_directory:
-  type: str
-  default: "."
-  when: "{{ use_gh_actions_chrome_extension_release }}"
-  help: "Chrome Extension 配布 release workflow の package root directory"
-  validator: >-
-    {% set normalized_package_root = chrome_extension_release_package_root_directory | replace("\\", "/") %}
-    {% if not chrome_extension_release_package_root_directory %}
-    Chrome Extension release package root directory を入力してください。
-    {% elif normalized_package_root | regex_search('(^/|^[A-Za-z]:/|(^|/)\\.\\.(/|$))') %}
-    Chrome Extension release package root directory は repository root からの相対 path を入力してください。
-    {% endif %}
-
-chrome_extension_release_notes:
-  type: str
-  default: "Chrome Extension distribution package for {version}."
-  when: "{{ use_gh_actions_chrome_extension_release }}"
-  help: "Chrome Extension GitHub Release notes（{version} を version に置換）"
-  validator: >-
-    {% if not chrome_extension_release_notes %}
-    Chrome Extension GitHub Release notes を入力してください。
-    {% endif %}
-
 use_aws_ecr:
   type: bool
   default: false
@@ -944,33 +751,33 @@ use_aws_ecr:
 
 aws_account_id:
   type: str
-  default: "0000000000"
+  default: "000000000000"
   when: "{{ use_aws_ecr }}"
   help: "AWS アカウント ID"
+  validator: >-
+    {% if not aws_account_id | regex_search('^[0-9]{12}\Z') %}
+    AWS アカウント ID は12桁の数字を指定してください。
+    {% endif %}
 
 aws_region:
   type: str
   default: "us-east-1"
   when: "{{ use_aws_ecr }}"
   help: "AWS リージョン"
+  validator: >-
+    {% if not aws_region | regex_search('^[a-z]+(-[a-z0-9]+)+-[0-9]+\Z') %}
+    AWS リージョンを指定してください。
+    {% endif %}
 
 docker_registry:
   type: str
   default: "docker"
-  when: "{{ use_docker }}"
-  help: "{% if use_aws_ecr %}ECR registry host{% else %}Docker Hub image namespace{% endif %}"
-
-docker_login_username:
-  type: str
-  default: "{{ docker_registry }}"
-  when: "{{ use_gh_actions_docker_release and not use_aws_ecr }}"
-  help: "Docker Hub login username"
-
-docker_image_name:
-  type: str
-  default: "test"
-  when: "{{ use_docker }}"
-  help: "Docker イメージ名"
+  when: "{{ use_docker and not use_aws_ecr }}"
+  help: "Docker Hub の名前空間とログインユーザー名"
+  validator: >-
+    {% if not use_aws_ecr and not docker_registry | regex_search('^[a-z0-9][a-z0-9_-]*\Z') %}
+    Docker Hub のユーザー名を入力してください。
+    {% endif %}
 
 use_gh_actions_docker_project_pipeline:
   type: bool
@@ -984,9 +791,56 @@ use_gh_actions_docker_project_pipeline:
     use_gh_actions_docker_project_pipeline=true には use_docker=true と use_version_management=true が必要です。
     {% elif use_gh_actions_docker_project_pipeline and use_aws_ecr %}
     project Docker pipelineはDocker Hub専用です。use_aws_ecr=false を指定してください。
-    {% elif use_gh_actions_docker_project_pipeline and (use_gh_actions_docker_release or use_gh_actions_docker_quality or use_gh_actions_release or use_gh_actions_chrome_extension_release or use_gh_actions_tauri_build) %}
-    project Docker pipelineは他のrelease・Docker quality workflowと同時に有効化できません。
+    {% elif use_gh_actions_docker_project_pipeline and (use_gh_actions_docker_release or use_gh_actions_release or use_gh_actions_chrome_extension_release or use_gh_actions_tauri_build) %}
+    project Docker pipelineは他のrelease workflowと同時に有効化できません。
     {% endif %}
+
+docker_smoke_command:
+  type: str
+  default: ""
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  help: "build後にcontainer内で実行する最小smoke command（不要なら空）"
+
+docker_quality_platforms:
+  type: str
+  multiselect: true
+  choices:
+    - linux/amd64
+    - linux/arm64
+  default: []
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  help: "明示するDocker PR検証platform（未選択なら従来のUbuntu単一job）"
+
+docker_quality_arm_mode:
+  type: str
+  choices:
+    - native
+    - qemu
+  default: native
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline and 'linux/arm64' in docker_quality_platforms }}"
+  help: "ARM64をnative runnerまたはAMD64 runner上のQEMUで検証"
+
+docker_quality_test_target:
+  type: str
+  default: ""
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  help: "runtime imageの前にbuildする任意のDockerfile test stage"
+  validator: >-
+    {% if docker_quality_test_target and not docker_quality_test_target | regex_search('^[a-zA-Z][a-zA-Z0-9_.-]*$') %}
+    Docker test stage名を入力してください。
+    {% endif %}
+
+docker_smoke_offline:
+  type: bool
+  default: "{{ docker_quality_smoke_offline | default(false) or docker_release_smoke_offline | default(false) }}"
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  help: "PR と公開時のコンテナ内スモークを --network none で実行"
+
+use_docker_quality_hook:
+  type: bool
+  default: false
+  when: "{{ use_docker and not use_gh_actions_docker_project_pipeline }}"
+  help: "固定パス .github/scripts/docker-quality-hook.sh のbefore/after/cleanupを実行"
 
 use_dockerhub_legacy_token:
   type: bool
@@ -1022,16 +876,6 @@ docker_release_classification_job:
   default: release-classification
   when: "{{ use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline }}"
   help: "分類workflowの既存チェック名を維持する"
-
-docker_project_revision_path:
-  type: str
-  default: revision
-  when: "{{ (use_gh_actions_docker_project_pipeline or use_gh_actions_docker_release) and docker_project_version_scheme == 'upstream-revision' }}"
-  help: "repository rootを基準とした上流版に対応するrNのrevisionファイル（未存在ならr0）"
-  validator: >-
-    {% if not docker_project_revision_path | regex_search('^([a-zA-Z0-9_-]+/)*revision$') or docker_project_revision_path | regex_search('(^|/)\.{1,2}(/|$)|(?i:(^|/)\.git(/|$))') %}
-    revisionファイルをrepository root基準の相対pathで指定してください。
-    {% endif %}
 
 docker_project_upstream_version_format:
   type: str
@@ -1078,16 +922,6 @@ docker_project_release_paths:
     {% endfor %}
     {% endif %}
 
-docker_project_login_username:
-  type: str
-  default: "{{ docker_registry }}"
-  when: "{{ use_gh_actions_docker_project_pipeline }}"
-  help: "project Docker pipelineのDocker Hub login username"
-  validator: >-
-    {% if use_gh_actions_docker_project_pipeline and not docker_project_login_username %}
-    Docker Hub login usernameを入力してください。
-    {% endif %}
-
 use_gh_actions_bandit:
   type: bool
   default: false
@@ -1108,29 +942,6 @@ use_gh_actions_cargo_audit:
     cargo-audit 検査には use_rust=true または use_tauri=true が必要です。
     {% endif %}
 
-use_gh_actions_codeql:
-  type: bool
-  default: false
-  help: ".github/workflows/codeql.yml と docs/codeql.md を生成（GitHub の設定変更は別途行う）"
-
-codeql_languages:
-  type: str
-  multiselect: true
-  choices:
-    - actions
-    - javascript-typescript
-    - python
-    - ruby
-    - rust
-  default:
-    - actions
-  when: "{{ use_gh_actions_codeql }}"
-  help: "解析対象の全言語を選択（runtime 以外の Python script 等も含める）"
-  validator: >-
-    {% if use_gh_actions_codeql and not codeql_languages %}
-    CodeQL の解析言語を1つ以上選択してください。
-    {% endif %}
-
 dependabot_root_npm_group_exclude_patterns:
   type: yaml
   default: []
@@ -1147,11 +958,6 @@ dependabot_root_npm_group_exclude_patterns:
     {% endfor %}
     {% endif %}
 
-use_dependabot_github_actions:
-  type: bool
-  default: "{{ use_python or use_rust or use_chrome_extension or use_tauri or use_gh_actions_docker_quality or use_gh_actions_docker_release or use_gh_actions_docker_project_pipeline or use_gh_actions_release or use_gh_actions_chrome_extension_release or use_gh_actions_codeql or use_gh_actions_bandit or use_gh_actions_cargo_audit }}"
-  help: "Dependabot で GitHub Actions の更新を監視"
-
 use_mit_license:
   type: bool
   default: false
@@ -1166,8 +972,3 @@ author_email:
   type: str
   default: "mizu.copo@gmail.com"
   help: "メールアドレス"
-
-use_repo_template_policy:
-  type: bool
-  default: true
-  help: "Copier生成の共通設定と独自workflowの差分をPR CIで検査する"

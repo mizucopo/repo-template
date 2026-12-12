@@ -171,7 +171,7 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
     def test_advisory_fetches_and_validates_exact_merge_without_checkout(self):
         canonical = self.root / "canonical-template"
         create_canonical_template(canonical)
-        standard = render(self.trusted, "use_repo_template_policy=true", template=canonical)
+        standard = render(self.trusted, template=canonical)
         steps = standard["jobs"]["repo-template-policy"]["steps"]
         answers = self.trusted / ".copier-answers.yml"
         answers.write_text(answers.read_text().replace(str(canonical), "gh:mizucopo/repo-template"))

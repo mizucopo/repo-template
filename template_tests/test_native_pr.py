@@ -53,21 +53,20 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_native_checks_are_opt_in_without_replacing_the_existing_job(self):
+    def test_native_checks_are_automatic_without_replacing_the_existing_job(self):
         for language in ("rust", "tauri"):
             with self.subTest(language=language):
                 root = self.copy(f"use_{language}=true")
                 workflow = yaml.safe_load(self.workflow(root, language).read_text())
-                self.assertEqual(set(workflow["jobs"]), {f"{language}-quality-checks"})
-                self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
-                self.assertFalse((root / "docs/native-pr-checks.md").exists())
+                self.assertEqual(set(workflow["jobs"]), {f"{language}-quality-checks", "native-pr-checks"})
+                self.assertEqual((root / ".github/scripts/rust-native-pr.py").exists(), language == "rust")
+                self.assertTrue((root / "docs/native-pr-checks.md").exists())
 
     def test_rust_target_matrix_and_release_are_consistent(self):
         for targets, release in ((list(TARGETS)[:1], False), (list(TARGETS), True)):
             with self.subTest(targets=targets):
                 args = [
                     "use_rust=true",
-                    "use_gh_actions_native_pr=true",
                     "rust_release_targets=" + json.dumps(targets),
                 ]
                 if release:
@@ -91,12 +90,13 @@ class NativePullRequestTemplateTest(unittest.TestCase):
                 self.lint(path)
 
     def test_tauri_native_jobs_use_locked_builds_without_publication(self):
-        root = self.copy("use_tauri=true", "use_gh_actions_native_pr=true")
+        root = self.copy("use_tauri=true")
         path = self.workflow(root, "tauri")
         workflow = yaml.safe_load(path.read_text())
         native = workflow["jobs"]["native-pr-checks"]
         self.assertEqual(native["strategy"]["matrix"]["include"], [
-            {"target": target, "runner": runner} for target, runner in list(TARGETS.items())[1:]
+            {"target": target, "runner": runner, "platform": platform}
+            for (target, runner), platform in zip(list(TARGETS.items())[1:], ("windows-x64", "windows-arm64", "macos-arm64"), strict=True)
         ])
         self.assertEqual(workflow["jobs"]["tauri-quality-checks"]["runs-on"], "ubuntu-latest")
         rendered = path.read_text()
@@ -108,16 +108,15 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(path)
 
     def test_tauri_quality_workflow_ends_with_one_newline(self):
-        for native_pr in (False, True):
-            with self.subTest(native_pr=native_pr):
+        for hook in (False, True):
+            with self.subTest(hook=hook):
                 answers = ["use_tauri=true"]
-                last_line = b"        run: npm run check"
-                if native_pr:
+                last_line = b"          if-no-files-found: error"
+                if hook:
                     answers.extend((
-                        "use_gh_actions_native_pr=true", "use_native_pr_hook=true",
+                        "use_native_pr_hook=true",
                         'tauri_native_pr_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
                     ))
-                    last_line = b"        run: bash scripts/native-pr-hook.sh after"
                 path = self.workflow(self.copy(*answers), "tauri")
                 self.assertTrue(path.read_bytes().endswith(last_line + b"\n"))
                 self.lint(path)
@@ -126,8 +125,8 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         targets = json.dumps(list(TARGETS))
         root = self.copy(
             "use_tauri=true", "use_gh_actions_tauri_build=true",
-            "use_gh_actions_native_pr=true", "use_native_pr_hook=true",
-            "tauri_native_pr_distribution=true", "tauri_native_pr_targets=" + targets,
+            "use_native_pr_hook=true",
+            "tauri_native_pr_targets=" + targets,
             "tauri_release_native_hook=true",
             "tauri_release_targets=" + targets,
             "tauri_distribution_smoke_script=scripts/check-webview.sh",
@@ -168,8 +167,8 @@ class NativePullRequestTemplateTest(unittest.TestCase):
 
     def test_root_rust_and_tauri_share_one_native_distribution_matrix(self):
         root = self.copy(
-            "use_rust=true", "use_tauri=true", "use_gh_actions_native_pr=true",
-            "use_gh_actions_tauri_build=true", "tauri_native_pr_distribution=true",
+            "use_rust=true", "use_tauri=true",
+            "use_gh_actions_tauri_build=true",
             'tauri_native_pr_targets=["x86_64-unknown-linux-gnu"]',
             'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
             "rust_quality_ffmpeg=true", "rust_quality_unittest=true",
@@ -201,7 +200,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
     def test_hook_nonzero_is_not_masked(self):
         root = self.copy(
             "use_rust=true",
-            "use_gh_actions_native_pr=true",
             "use_native_pr_hook=true",
         )
         path = self.workflow(root, "rust")
@@ -221,7 +219,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
     def test_release_policy_hooks_reused_and_target_drift_rejected(self):
         root = self.copy(
             "use_rust=true",
-            "use_gh_actions_native_pr=true",
             "use_gh_actions_release=true",
         )
         driver = self.load_driver(root)
@@ -241,7 +238,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             driver.selected_spec(root, expected_target)
 
     def test_driver_does_not_keep_unverified_artifact_or_generate_lockfile(self):
-        root = self.copy("use_rust=true", "use_gh_actions_native_pr=true")
+        root = self.copy("use_rust=true")
         driver = self.load_driver(root)
         target = driver.CONFIGURED_TARGETS[0]
         output = root / "retained"
@@ -266,7 +263,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
                 driver.verify(root, target, output)
         self.assertFalse(output.exists())
 
-    def test_copier_update_enables_native_job_and_preserves_project_hook_and_stage(self):
+    def test_copier_update_enables_native_hook_and_preserves_project_hook_and_stage(self):
         template = self.helper.copy_template_repository()
         self.helper.commit_repository(template, "template")
         project = self.helper.create_versioned_project(
@@ -282,7 +279,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         ))
         self.helper.commit_repository(project, "project-owned extensions")
         result = self.helper.update_versioned_project(project,
-            "use_gh_actions_native_pr=true",
             "use_native_pr_hook=true",
             "rust_release_targets=" + json.dumps(list(TARGETS)),
         )

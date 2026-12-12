@@ -9,5 +9,5 @@ if (!titleElement) {
 // prettier-ignore
 titleElement.textContent = formatExtensionTitle(
   {{ chrome_extension_name | tojson }},
-  {{ chrome_extension_version | tojson }},
+  {{ project_version | tojson }},
 );

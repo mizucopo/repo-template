@@ -24,6 +24,23 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 
 `copier update` は前回の生成結果を基点に、テンプレート側とプロジェクト側の変更をマージします。通常はこの更新コマンドを使います。`copier recopy` はテンプレートをコピーし直す操作です。
 
+## 規約を統一した版へ更新する
+
+### 旧版で先に確認すること
+
+共通ポリシーの検査では、更新前の回答でも新しいテンプレートを生成します。次の構成に該当する場合は、まず現行版で `copier update --trust --defaults --vcs-ref=:current: -d OPTION=VALUE` を使い、関連ファイルの移動や修正と合わせて先にマージしてください。
+
+- ECR の `aws_account_id` が旧既定値の 10 桁なら、公開先の 12 桁の ID に直します。`aws_region` も従来のホスト名と照合します。
+- Rust の公開用スクリプト（`rust_release_verify_existing_script`）は `tests/` または `.github/scripts/` 配下の Python ファイルにそろえます。PR 用（`rust_native_pr_packaged_smoke`）と異なる場合は両方の検証を統合します。`use_native_pr_hook=true` と公開用スクリプトを併用している場合は、フックの処理を移してから `use_native_pr_hook=false` にします。
+- Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。
+
+### 更新差分を確認する
+
+- Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
+- Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。
+- Rust CLI は `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。
+- Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
+
 ## 生成後に確認する
 
 1. プロジェクト固有の依存やビルド設定を用意します。Docker を選んだ場合は `Dockerfile` も用意します。
@@ -84,11 +101,11 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 | ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
 | 品質チェックをまとめて実行 | npm | `npm run check` |
 
-PR で配布用 ZIP の作成と起動まで検証する設定は [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
+PR では配布用 ZIP を自動で作成し、展開と起動を検証します。対象 OS とフックは [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
 
 ### Docker
 
-次は、リポジトリ直下の Dockerfile と、`my-app --help` を実行できるイメージを使ったローカルでの実行例です。PR に追加する検証は [標準 PR 品質チェック](copier-options.md#標準-pr-品質チェック) を参照してください。
+次は、リポジトリ直下の Dockerfile と、`my-app --help` を実行できるイメージを使ったローカルでの実行例です。PR で自動実行する検証は [標準 PR 品質チェック](copier-options.md#標準-pr-品質チェック) を参照してください。
 
 | 役割 | ツール | 代表コマンド |
 | --- | --- | --- |
@@ -100,9 +117,14 @@ PR で配布用 ZIP の作成と起動まで検証する設定は [ネイティ�
 
 個人所有リポジトリでは、同じリポジトリ内の作業ブランチから PR を作ります。Dependabot などの自動更新 PR も、head と base が同じリポジトリであれば対象です。PR CI はシークレットを受け取らず、読み取り権限で品質チェックを実行します。checkout の認証情報は取得時だけ使います。
 
-- CodeQL を選んだ場合は、生成先の `docs/codeql.md` に従って GitHub 側の設定を切り替えます。
 - Dependabot の更新 PR は、変更内容と CI の結果を確認して承認・マージします。
 - 公開を設定する場合は、方式に応じた採番条件とリリース分類を確認します。[リリースガイド](releases.md)
+
+### CodeQL
+
+CodeQL を使う場合は、GitHub の [Default setup](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configure-code-scanning) を利用します。生成先の **Settings → Advanced Security → CodeQL analysis → Set up → Default** で解析対象の言語を確認し、有効化後に初回の解析結果を確認してください。
+
+Copier は CodeQL のワークフローや言語設定を生成せず、GitHub 側の設定も変更しません。すでに Default setup を使っている場合は、追加の操作は不要です。旧版で生成した `.github/workflows/codeql.yml` と `docs/codeql.md` は更新時に削除対象となるため、独自の変更があれば更新差分を確認してください。
 
 ## 生成先で読む文書
 
@@ -117,4 +139,3 @@ PR で配布用 ZIP の作成と起動まで検証する設定は [ネイティ�
 | Rust・Tauri の品質チェックと配布 | `docs/native-distribution-configuration.md` |
 | Tauri の認証情報保管・移行テスト | `docs/tauri-credentials.md` |
 | Bandit・cargo-audit の設定と結果の確認 | `docs/security-checks.md` |
-| CodeQL の言語設定と Default setup からの移行 | `docs/codeql.md` |

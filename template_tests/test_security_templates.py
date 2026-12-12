@@ -179,7 +179,6 @@ echo create >> "$TEST_CALLS"
         root = self.render(
             "use_python=true",
             "use_gh_actions_bandit=true",
-            "use_repo_template_policy=true",
         )
         self.assertTrue((root / ".github/scripts/check-template-policy.py").is_file())
         scan = subprocess.run(
@@ -258,7 +257,6 @@ echo create >> "$TEST_CALLS"
                     "use_rust=true",
                     "use_gh_actions_bandit=true",
                     "use_gh_actions_cargo_audit=true",
-                    "use_gh_actions_codeql=true",
                 ],
                 {"bandit", "cargo-audit"},
                 ".",
@@ -377,8 +375,7 @@ echo create >> "$TEST_CALLS"
                     )
                     self.assertNotIn("working-directory", audit)
                     self.assertNotIn("cargo +stable", text)
-                if "use_gh_actions_codeql=true" in answers:
-                    self.assertTrue((root / ".github/workflows/codeql.yml").is_file())
+                self.assertFalse((root / ".github/workflows/codeql.yml").exists())
                 linted = subprocess.run(
                     ["actionlint", str(path)],
                     check=False,

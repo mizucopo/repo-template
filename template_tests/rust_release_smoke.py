@@ -23,7 +23,7 @@ def export_fixture(destination):
     root = Path(__file__).resolve().parents[1]
     subprocess.run([
         "copier", "copy", "--trust", "--defaults", "-d", "use_rust=true",
-        "-d", "use_gh_actions_release=true", "-d", "use_gh_actions_native_pr=true",
+        "-d", "use_gh_actions_release=true",
         "-d", "rust_release_targets=" + json.dumps(NATIVE_TARGETS),
         str(root), str(destination),
     ], check=True)
