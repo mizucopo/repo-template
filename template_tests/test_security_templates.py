@@ -1,5 +1,6 @@
 """Runtime-specific security workflows, fail-closed scanners, and Copier ownership contracts."""
 
+import base64
 import importlib.util
 import json
 import os
@@ -141,16 +142,21 @@ echo create >> "$TEST_CALLS"
                 self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
+        updater_key = base64.b64encode(b"untrusted comment: minisign public key: test").decode()
         cases = (
-            ["use_gh_actions_release=true"],
-            ["use_docker=true", "use_gh_actions_docker_release=true"],
-            [
-                "use_docker=true",
-                "use_gh_actions_docker_release=true",
-                "use_aws_ecr=true",
-            ],
+            (["use_gh_actions_release=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_release=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_release=true", "use_aws_ecr=true"], 3),
+            (["use_docker=true", "use_gh_actions_docker_project_pipeline=true"], 4),
+            (["use_rust=true", "use_gh_actions_release=true"], 5),
+            (["use_rust=true", "use_tauri=true"], 4),
+            ([
+                "use_tauri=true", "use_gh_actions_tauri_build=true",
+                'tauri_updater_targets=["aarch64-apple-darwin"]',
+                "tauri_updater_repository=owner/project", f"tauri_updater_public_key={updater_key}",
+            ], 6),
         )
-        for answers in cases:
+        for answers, file_count in cases:
             with self.subTest(answers=answers):
                 root = self.render("use_python=true", *answers)
                 python = os.environ.get("BANDIT_PYTHON", sys.executable)
@@ -170,7 +176,7 @@ echo create >> "$TEST_CALLS"
                 self.assertTrue(
                     (root / ".github/scripts/check-template-policy.py").is_file()
                 )
-                self.assertIn("3 Python files scanned", clean.stdout)
+                self.assertIn(f"{file_count} Python files scanned", clean.stdout)
                 # A reviewed shared script must not exclude new project findings.
                 (root / "src/unsafe.py").write_text(
                     "import pickle\npickle.loads(b'unsafe')\n"

@@ -1,6 +1,7 @@
 """Require and execute the product's credential contract, including ignored tests."""
-import subprocess
+import subprocess  # nosec B404
 
+# Run the fixed Cargo test command on the runner without a shell.
 COMMAND = ["cargo", "test", "--manifest-path", "src-tauri/Cargo.toml", "--test", "credential_store_contract"]
 REQUIRED = {
     "platform_storage_layout_and_restore",
@@ -15,12 +16,12 @@ REQUIRED = {
 
 
 def main():
-    listed = subprocess.run([*COMMAND, "--", "--list"], check=True, capture_output=True, text=True)
+    listed = subprocess.run([*COMMAND, "--", "--list"], check=True, capture_output=True, text=True)  # nosec B603
     tests = {line.removesuffix(": test") for line in listed.stdout.splitlines() if line.endswith(": test")}
     missing = REQUIRED - tests
     if missing:
         raise SystemExit("Missing credential contract tests: " + ", ".join(sorted(missing)))
-    subprocess.run([*COMMAND, "--", "--include-ignored"], check=True)
+    subprocess.run([*COMMAND, "--", "--include-ignored"], check=True)  # nosec B603
 
 
 if __name__ == "__main__":

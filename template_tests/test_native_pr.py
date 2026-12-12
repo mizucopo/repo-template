@@ -80,6 +80,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
                 self.assertEqual(native["strategy"]["matrix"]["include"], expected)
                 self.assertEqual(native["steps"][0]["with"], {"persist-credentials": False})
                 self.assertIn("rust-native-pr.py", path.read_text())
+                self.assertTrue(path.read_bytes().endswith(b"run: bash scripts/native-pr-hook.sh after\n"))
                 self.assertNotIn("secrets.", path.read_text())
                 driver = self.load_driver(project)
                 self.assertEqual(driver.CONFIGURED_TARGETS, targets)
