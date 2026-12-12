@@ -1,7 +1,7 @@
 // Connect the real application to an isolated fake store. Never use an OS store.
 use super::Platform;
 
-{% if tauri_credential_legacy_migration %}// List only platforms with an explicitly approved migration.
+{% if tauri_credential_legacy_migration %}// List only selected platforms with an explicitly approved migration.
 pub const MIGRATION_PLATFORMS: &[Platform] = &[];
 
 {% endif %}pub struct Harness;
@@ -79,13 +79,13 @@ impl Harness {
 {% endif %}    pub fn fail_write_after(&mut self, _successful_writes: usize) {
         unimplemented!()
     }
-    pub fn fail_next_destination_too_large(&mut self) {
+{% if 'windows' in tauri_credential_contract_platforms %}    pub fn fail_next_destination_too_large(&mut self) {
         unimplemented!()
     }
     pub fn fail_readback_after(&mut self, _successful_readbacks: usize) {
         unimplemented!()
     }
-    pub fn fail_next_readback(&mut self) {
+{% endif %}    pub fn fail_next_readback(&mut self) {
         unimplemented!()
     }
     pub fn ignore_next_cleanup(&mut self) {

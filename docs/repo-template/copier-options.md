@@ -121,6 +121,7 @@ rust_verified_distribution:
 | `tauri_identifier` | `com.example.test` | アプリの識別子。`com.example.app` のように、英数字で始まり英数字・ハイフンを含められる要素をドットで 2 個以上つなぎます。 |
 | `tauri_version` | `project_version` の値 | Tauri アプリの初期バージョン。SemVer 形式でプレリリースとビルドメタデータも指定できます。 |
 | `tauri_credential_contract` | `false` | `true` で永続認証情報の保管を偽ストアで検証する OS 別テストを必須にします。 |
+| `tauri_credential_contract_platforms` | `[macos, linux, windows]` | 認証情報契約が有効なときに表示。保存実装が対応している OS を一つ以上選びます。既存の回答にこの項目がなければ全 OS を検証します。 |
 | `tauri_credential_legacy_migration` | `false` | `tauri_credential_contract=true` で表示。`true` で対象アプリ・OS ごとに承認された旧資格情報の移行を検証します。 |
 | `tauri_credential_allow_legacy_race` | `false` | 認証情報の検証と旧資格情報の移行が有効なときに表示。旧版との同時更新で値が失われる挙動を明示承認済みの場合に限り `true` を選びます。 |
 | `tauri_credential_retired_cleanup` | `false` | `tauri_credential_contract=true` で表示。`true` で完全に廃止した資格情報を猶予期間後に整理するテストを必須にします。 |

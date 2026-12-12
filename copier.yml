@@ -205,6 +205,18 @@ tauri_credential_contract:
     認証情報テストには use_tauri=true が必要です。
     {% endif %}
 
+tauri_credential_contract_platforms:
+  type: str
+  multiselect: true
+  choices: [macos, linux, windows]
+  default: [macos, linux, windows]
+  when: "{{ use_tauri and tauri_credential_contract }}"
+  help: "認証情報の契約テストを適用する OS（既定は全 OS）"
+  validator: >-
+    {% if not tauri_credential_contract_platforms %}
+    認証情報の契約テストの対象 OS を一つ以上選択してください。
+    {% endif %}
+
 tauri_credential_legacy_migration:
   type: bool
   default: false
