@@ -1,3 +1,4 @@
+{% import 'includes/language_toolchain.jinja' as tools -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% if use_python %}
       - name: Set up Python
@@ -35,8 +36,8 @@
       - name: Validate Rust release
         if: steps.release-state.outputs.tag_exists != 'true'
         run: |
-          cargo fmt --all --check
-          cargo clippy{% if release_rust_locked_quality | default(false) %} --locked{% endif %} --all-targets --all-features -- -D warnings
-          cargo test{% if release_rust_locked_quality | default(false) %} --locked{% endif %} --all-targets --all-features
+          {{ tools.cargo_quality('fmt') }}
+          {{ tools.cargo_quality('clippy') }}
+          {{ tools.cargo_quality('test') }}
           cargo build --release --locked
 {% endif %}

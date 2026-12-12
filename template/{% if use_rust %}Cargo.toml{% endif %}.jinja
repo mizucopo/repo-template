@@ -6,7 +6,7 @@ edition = {{ tools.rust_edition | tojson }}
 description = {{ project_description | tojson }}
 authors = [{{ author_name | tojson }}]
 
-{% if rust_cli_release_profile == "thin-lto-strip" -%}
+{% if not use_tauri -%}
 [profile.release]
 lto = {{ tools.rust_cli_release_lto | tojson }}
 strip = {{ tools.rust_cli_release_strip | tojson }}

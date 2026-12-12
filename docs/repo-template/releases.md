@@ -102,7 +102,7 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 
 ## Rust・Tauri の配布対象
 
-- **Rust CLI** の通常 Release・Docker Release では `rust_release_targets` で Linux x64（既定）、Windows x64・ARM64、macOS ARM64 を選べます。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
+- **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
 - **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。`tauri_distribution_smoke=true` で、対象ランナー上で ZIP を展開し起動を検証します。製品固有の WebView 起動確認は `tauri_distribution_smoke_script` で指定します。
 - **Tauri 公式 Updater** の署名付き安定版配布は `tauri_updater_targets` で Windows x64・macOS ARM64 を選べます。既定では無効です。
 - **Homebrew Tap** への通知は `use_gh_actions_tauri_homebrew_notify` で追加できます。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。

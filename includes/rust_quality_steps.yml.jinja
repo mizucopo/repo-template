@@ -1,6 +1,6 @@
 {% import "includes/language_toolchain.jinja" as tools -%}
-{% macro quality_steps(name, timeout, linux_ffmpeg=false, release_build=false, condition='') -%}
-{% if linux_ffmpeg and rust_quality_ffmpeg | default(false) %}      - name: Install FFmpeg for Rust quality checks
+{% macro quality_steps(name, timeout, linux=false, release_build=false, condition='') -%}
+{% if linux and rust_quality_ffmpeg | default(false) %}      - name: Install FFmpeg for Rust quality checks
 {% if condition %}        if: {{ condition }}
 {% endif %}        run: |
           sudo apt-get update
@@ -13,8 +13,10 @@
 {% endif %}        timeout-minutes: {{ timeout }}
         run: |
           {{ tools.cargo_quality('fmt') }}
-          {{ tools.cargo_quality('clippy') | replace('cargo clippy ', 'cargo clippy --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('clippy') }}
-          {{ tools.cargo_quality('test') | replace('cargo test ', 'cargo test --locked ', 1) if rust_quality_locked | default(false) else tools.cargo_quality('test') }}
+          {{ tools.cargo_quality('clippy') }}
+          {{ tools.cargo_quality('test') }}
 {% if release_build %}          cargo build --release --locked
-{% endif %}{% if rust_quality_unittest | default(false) %}          python3 -m unittest discover -s tests -p 'test_*.py' -v
+{% endif %}{% if linux %}          if compgen -G 'tests/test_*.py' > /dev/null; then
+            python3 -m unittest discover -s tests -p 'test_*.py' -v
+          fi
 {% endif %}{%- endmacro %}

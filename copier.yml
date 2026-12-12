@@ -105,16 +105,6 @@ rust_version:
     Rust ツールチェーンは stable/beta/nightly または 1.85 以上のバージョンを入力してください。
     {% endif %}
 
-
-rust_cli_release_profile:
-  type: str
-  choices:
-    - default
-    - thin-lto-strip
-  default: "default"
-  when: "{{ use_rust }}"
-  help: "Rust CLIのrelease profile（thin LTOとstripは任意）"
-
 node_version:
   type: str
   default: "24"
@@ -321,78 +311,6 @@ rust_quality_ffmpeg:
   when: "{{ use_rust }}"
   help: "Linux Rust 品質ゲートに FFmpeg/ffprobe を用意する"
 
-rust_quality_unittest:
-  type: bool
-  default: false
-  when: "{{ use_rust }}"
-  help: "Rust 品質ゲートに tests の Python 標準 unittest を追加する（アプリ用 Python 環境は不要）"
-
-rust_quality_locked:
-  type: bool
-  default: false
-  when: "{{ use_rust }}"
-  help: "共通 Rust Clippy・test に --locked を付ける"
-
-rust_quality_build_release:
-  type: bool
-  default: false
-  when: "{{ use_rust }}"
-  help: "Linux の共通 Rust 品質ゲートに cargo build --release --locked を追加する"
-
-rust_verified_distribution:
-  type: yaml
-  default: {}
-  when: "{{ use_rust and use_gh_actions_release and not use_gh_actions_docker_release }}"
-  help: "Rust CLI 配布を PR と Release で実証する共通パイプライン。製品テスト/証跡のフックを相対パスで指定"
-  validator: >-
-    {% if rust_verified_distribution is not mapping %}
-    Rust 配布構成は mapping で指定してください。
-    {% elif rust_verified_distribution %}
-    {% if not use_rust or not use_gh_actions_release or use_gh_actions_docker_release or use_python or use_chrome_extension or use_tauri %}
-    検証付き Rust 配布は単独の Rust Release で利用できます。
-    {% endif %}
-    {% set shells = ['license_check', 'setup_posix', 'smoke_archive', 'stage'] %}
-    {% set keys = shells + ['compatibility', 'setup_windows', 'verify_artifacts', 'windows_test', 'windows_arm_repeat'] %}
-    {% for key, value in rust_verified_distribution.items() %}
-    {% if key not in keys %}
-    未対応の Rust 配布設定です: {{ key }}。
-    {% elif key in shells and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.sh$')) %}
-    {{ key }} は scripts 以下のシェルスクリプトを指定してください。
-    {% elif key == 'setup_windows' and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.ps1$')) %}
-    setup_windows は scripts 以下の PowerShell スクリプトを指定してください。
-    {% elif key == 'verify_artifacts' and (value is not string or not value | regex_search('^scripts/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.py$')) %}
-    verify_artifacts は scripts 以下の Python スクリプトを指定してください。
-    {% elif key == 'compatibility' and value not in ['standard', 'linux-glibc-2.35-macos-14-static-msvc'] %}
-    対応する Rust 配布互換性プロファイルを指定してください。
-    {% elif key == 'windows_test' and (value is not string or not value | regex_search('^[A-Za-z0-9_-]+$')) %}
-    windows_test は Cargo のテストターゲット名を指定してください。
-    {% elif key == 'windows_arm_repeat' %}
-    {% if value is not mapping or 'target' not in value or 'name' not in value or value | length != 2 or value.target is not string or value.name is not string or not value.target | regex_search('^[A-Za-z0-9_-]+$') or not value.name | regex_search('^[A-Za-z0-9_:]+$') %}
-    windows_arm_repeat は target と name を指定してください。
-    {% endif %}
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-
-rust_release_targets:
-  type: str
-  multiselect: true
-  choices:
-    - x86_64-unknown-linux-gnu
-    - x86_64-pc-windows-msvc
-    - aarch64-pc-windows-msvc
-    - aarch64-apple-darwin
-  default:
-    - x86_64-unknown-linux-gnu
-  when: "{{ use_rust and not use_tauri }}"
-  help: "Rust の Release / Docker Release・ネイティブ PR 検証で共用する対象"
-  validator: >-
-    {% if not rust_release_targets %}
-    Rust 配布対象を一つ以上選択してください。
-    {% elif (rust_release_targets | unique | list | length) != (rust_release_targets | length) %}
-    Rust 配布対象を重複して選択できません。
-    {% endif %}
-
 tauri_native_pr_targets:
   type: str
   multiselect: true
@@ -412,26 +330,18 @@ tauri_native_pr_targets:
     Tauri のネイティブ PR 対象を一つ以上、重複なしで選択してください。
     {% endif %}
 
-rust_packaged_smoke_script:
-  type: str
-  default: "{{ rust_native_pr_packaged_smoke | default('') or rust_release_verify_existing_script | default('') }}"
-  when: "{{ use_rust and not use_tauri and not rust_verified_distribution }}"
-  help: "Rust の PR・公開で作成済みアーカイブを検証する Python スクリプト"
-  validator: >-
-    {% if rust_packaged_smoke_script and use_native_pr_hook is sameas true and rust_release_verify_existing_script is defined %}
-    旧版で公開スクリプトと use_native_pr_hook の処理を統合してから更新してください。
-    {% elif rust_packaged_smoke_script and not rust_packaged_smoke_script | regex_search('^(tests|[.]github/scripts)/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+[.]py$') %}
-    配布検証には tests/ または .github/scripts/ 以下の Python ファイルを指定してください。
-    {% endif %}
-
 use_native_pr_hook:
   type: bool
   default: false
-  when: "{{ use_tauri or (use_rust and not rust_verified_distribution) }}"
+  when: "{{ use_tauri or use_rust }}"
   help: "ネイティブ PR で scripts/native-pr-hook.sh を実行"
   validator: >-
-    {% if use_native_pr_hook and rust_packaged_smoke_script %}
-    配布 PR 検証スクリプトと一般のネイティブ PR hook は併用できません。
+    {% if use_rust and not use_tauri %}
+    {% for script in [rust_packaged_smoke_script, rust_native_pr_packaged_smoke, rust_release_verify_existing_script] %}
+    {% if script is defined and script and script != 'tests/release_smoke.py' %}
+    旧版の配布検証スクリプトを tests/release_smoke.py に移して旧版の回答を更新してから再実行してください。
+    {% endif %}
+    {% endfor %}
     {% endif %}
 
 use_gh_actions_tauri_build:

@@ -56,7 +56,8 @@
 {# Shared entry points; Cargo-specific project extensions stay outside these commands. #}
 {% macro cargo_quality(command, manifest="") -%}
   cargo {{ command }}
-  {%- if manifest %} --manifest-path {{ manifest }}{% endif -%}
+  {%- if manifest %} --manifest-path {{ manifest }}
+  {%- elif command != "fmt" %} --locked{% endif -%}
   {%- if command == "fmt" %} --all --check
   {%- else %} --all-targets --all-features
     {%- if command == "clippy" %} -- -D warnings{% endif -%}

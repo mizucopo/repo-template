@@ -46,25 +46,10 @@ Python のテスト設定は全プロジェクト共通です。
 | --- | --- | --- |
 | `use_rust` | `false` | `true` でルートに Rust CLI のひな形と Cargo の品質チェックを生成します。`use_version_management=true` が必要です。Tauri と併用すると、CLI と `src-tauri/` を個別に検査します。 |
 | `rust_version` | `stable` | `use_rust` または `use_tauri` が有効なときに表示。`stable`、`beta`、`nightly`、または `1.85` 以上のバージョンを指定します。 |
-| `rust_cli_release_profile` | `default` | `use_rust=true` で表示。`default` は Cargo 標準の release profile、`thin-lto-strip` は薄い LTO と strip を追加します。 |
 | `rust_quality_ffmpeg` | `false` | `use_rust=true` で表示。`true` で Linux の Rust 品質チェックに FFmpeg と ffprobe を用意します。 |
-| `rust_quality_unittest` | `false` | `use_rust=true` で表示。`true` で `tests/` の Python 標準 `unittest` を追加します。アプリ向け Python 設定は不要です。 |
-| `rust_quality_locked` | `false` | `use_rust=true` で表示。`true` で PR と Docker 公開の Clippy と Cargo test に `--locked` を付けます。コミット済みの `Cargo.lock` が必要です。 |
-| `rust_quality_build_release` | `false` | `use_rust=true` で表示。`true` で Linux の共通品質チェックに `cargo build --release --locked` を追加します。 |
-| `rust_release_targets` | `[x86_64-unknown-linux-gnu]` | 通常 Release・Docker Release・Rust CLI のネイティブ PR で使う [配布ターゲット](#配布ターゲット)。Tauri を併用しない Rust CLI のときに表示。1 件以上を重複なしで選びます。 |
-| `rust_packaged_smoke_script` | `""` | Tauri や証跡付き配布を使わない Rust CLI で表示。PR と公開時に同じアーカイブ検証スクリプトを使います。`tests/` または `.github/scripts/` 配下の `.py` を指定します。`use_native_pr_hook` とは併用できません。 |
-| `rust_verified_distribution` | `{}` | `use_rust=true` で通常 Release が有効かつ Docker Release が無効なときに表示。空なら通常の Rust 配布、空でないマッピングなら PR と Release で配布物と証跡を検証します。有効化できるのは Rust CLI 単独構成です。通常のネイティブ PR ジョブと重複させません。 |
+ルートの Clippy とテストは `--locked` で実行します。`Cargo.lock` をコミットしてください。Linux の品質チェックは `tests/test_*.py` があれば Python 標準の unittest も実行します。
 
-検証付き Rust CLI 配布の最小例です。
-
-```yaml
-use_rust: true
-use_gh_actions_release: true
-rust_verified_distribution:
-  compatibility: standard
-```
-
-`compatibility` は `standard` または `linux-glibc-2.35-macos-14-static-msvc` です。`license_check`、`setup_posix`、`stage`、`smoke_archive` は `scripts/` 配下の `.sh`、`setup_windows` は `.ps1`、`verify_artifacts` は `.py` を指定します。`windows_test` は Cargo のテストターゲット名、`windows_arm_repeat` は `target` と `name` を持つマッピングです。引数や証跡の検査手順は生成先の `docs/native-distribution-configuration.md` にあります。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
+Tauri を併用しない Rust CLI は、リリース時に Thin LTO と strip を使います。Linux の品質チェックで `cargo build --release --locked` を実行し、ネイティブ PR と公開では[配布ターゲット](#配布ターゲット)全4種類を検証します。製品固有の検証は `tests/release_smoke.py` に置きます。[更新時の移行手順](usage.md#旧版で先に確認すること)
 
 ## Chrome 拡張と Tauri
 
@@ -117,10 +102,10 @@ Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_native_pr_hook` | `false` | Tauri で表示。Rust CLI 単独の場合は証跡付き配布を使わないときに表示。`true` で各ネイティブ PR ランナーから製品側の `scripts/native-pr-hook.sh` を前後に実行します。 |
+| `use_native_pr_hook` | `false` | Rust CLI または Tauri で表示。`true` で各ネイティブ PR ランナーから製品側の `scripts/native-pr-hook.sh` を前後に実行します。 |
 | `tauri_native_pr_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` のときに表示。[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。既存の Linux 品質チェックも実行します。 |
 
-Rust CLI では `rust_release_targets` で対象を選びます。生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_tauri%20or%20%28use_rust%20and%20not%20rust_verified_distribution%29%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
+生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
 ### セキュリティ検査と共通ポリシー
 
@@ -156,7 +141,7 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ### 配布ターゲット
 
-`rust_release_targets`、`tauri_native_pr_targets`、`tauri_release_targets` で選べる値です。Updater はこのうち Windows x64 と macOS ARM64 に対応します。
+Rust CLI は以下の全4種類を対象にします。Tauri は `tauri_native_pr_targets`、`tauri_release_targets` で選択できます。Updater はこのうち Windows x64 と macOS ARM64 に対応します。
 
 | 対象 | 選択肢 |
 | --- | --- |

@@ -50,10 +50,8 @@ class RustReleaseTest(unittest.TestCase):
             self.assertEqual(cwd, self.git.root)
             calls.append(args)
             if args[:2] == ("cargo", "metadata"):
+                self.assertIn("--locked", args)
                 return json.dumps(metadata).encode()
-            if args[:2] == ("cargo", "generate-lockfile"):
-                (self.root / "Cargo.lock").write_text("version = 4\n")
-                return b""
             self.assertEqual(args[:2], ("cargo", "build"))
             self.assertIn("--locked", args)
             self.assertEqual(args[args.index("--target") + 1], target)
@@ -167,16 +165,11 @@ class RustReleaseTest(unittest.TestCase):
         self.assertEqual(calls[1][:2], ("cargo", "build"))
         self.assertIsNotNone(json.loads((destination / "manifest.json").read_text())["archive"])
 
-    def test_missing_optional_lock_is_created_before_locked_build_and_retained_on_rerun(self):
+    def test_release_build_requires_a_committed_lock(self):
         (self.root / "Cargo.lock").unlink()
-        _, calls = self.build(TARGETS[0])
-        self.assertEqual([c[:2] for c in calls], [
-            ("cargo", "metadata"), ("cargo", "generate-lockfile"), ("cargo", "build"),
-        ])
-        before = (self.root / "Cargo.lock").read_bytes()
-        _, calls = self.build(TARGETS[0])
-        self.assertEqual([c[:2] for c in calls], [("cargo", "metadata"), ("cargo", "build")])
-        self.assertEqual((self.root / "Cargo.lock").read_bytes(), before)
+        with self.assertRaisesRegex(m.PreparationError, "Commit Cargo.lock"):
+            self.build(TARGETS[0])
+        self.assertFalse((self.root / "Cargo.lock").exists())
 
     def test_workspace_member_features_do_not_enable_root_optional_executables(self):
         destination, calls = self.build(TARGETS[0], targets=[{
@@ -332,7 +325,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
 
     def test_generated_normal_and_docker_releases_use_native_matrix_and_publication_barrier(self):
         for docker in (False, True):
-            answers = ["use_rust=true", "rust_release_targets=" + json.dumps(TARGETS)]
+            answers = ["use_rust=true"]
             answers += ["use_docker=true", "use_gh_actions_docker_release=true"] if docker else ["use_gh_actions_release=true"]
             result, root = self.copy_template(*answers)
             self.assertEqual(result.returncode, 0, result.stdout)
@@ -343,6 +336,14 @@ class RustReleaseTemplateTest(unittest.TestCase):
             jobs = workflow["jobs"]
             self.assertEqual(jobs["release"]["needs"], ["prepare", "rust-builds"])
             builds = jobs["rust-builds"]
+            release_steps = {s.get("name"): s for s in jobs["release"]["steps"]}
+            gate = release_steps["Validate Rust release"]["run"]
+            for command in ("cargo clippy --locked", "cargo test --locked", "cargo build --release --locked"):
+                self.assertIn(command, gate)
+            smoke = next(s for s in builds["steps"] if s.get("name") == "Verify packaged product behavior")
+            self.assertIn("hashFiles('tests/release_smoke.py')", smoke["if"])
+            self.assertIn("needs.prepare.outputs.finalized != 'true'", smoke["if"])
+            self.assertIn("python -I tests/release_smoke.py", smoke["run"])
             self.assertEqual(builds["permissions"]["contents"], "read")
             self.assertEqual(builds["runs-on"], "${{ matrix.runner }}")
             self.assertIn("rust_matrix", str(builds["strategy"]))
@@ -352,19 +353,33 @@ class RustReleaseTemplateTest(unittest.TestCase):
             for include in ("_release_rust_builds.yml", "_release_distribution.yml"):
                 self.assertFalse((root / include).exists())
 
-    def test_defaults_invalid_targets_and_tauri_isolation(self):
-        result, root = self.copy_template("use_rust=true", "use_gh_actions_release=true")
+    def test_legacy_answers_do_not_override_cli_conventions(self):
+        result, root = self.copy_template(
+            "use_rust=true", "use_gh_actions_release=true",
+            'rust_release_targets=["x86_64-unknown-linux-gnu"]',
+            "rust_cli_release_profile=default", "rust_quality_locked=false",
+            "rust_quality_build_release=false", "rust_quality_unittest=false",
+            'rust_verified_distribution={"compatibility":"standard"}',
+            "rust_packaged_smoke_script=tests/release_smoke.py",
+        )
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(json.loads((root / ".github/release.json").read_text())["publication"]["rust"]["targets"], TARGETS[:1])
-        for invalid in ([], ["i686-pc-windows-msvc"]):
-            result, _ = self.copy_template("use_rust=true", "use_gh_actions_release=true", "rust_release_targets=" + json.dumps(invalid))
-            self.assertNotEqual(result.returncode, 0, result.stdout)
+        answers = yaml.safe_load((root / ".copier-answers.yml").read_text())
+        self.assertEqual({k for k in answers if k.startswith("rust_")}, {"rust_version", "rust_quality_ffmpeg"})
+        self.assertEqual(json.loads((root / ".github/release.json").read_text())["publication"]["rust"]["targets"], TARGETS)
+        self.assertIn('[profile.release]', (root / "Cargo.toml").read_text())
+        gate = (root / ".github/workflows/rust-quality-checks.yml").read_text()
+        for command in ("cargo test --locked", "cargo build --release --locked", "python3 -m unittest"):
+            self.assertIn(command, gate)
+        self.assertFalse((root / ".github/scripts/rust-verified-distribution.py").exists())
+        self.assertTrue((root / ".github/scripts/rust-native-pr.py").exists())
+
+    def test_tauri_isolation(self):
         result, root = self.copy_template("use_tauri=true", "use_gh_actions_tauri_build=true")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("rust-builds", (root / ".github/workflows/tauri-build.yml").read_text())
         self.assertNotIn("rust", json.loads((root / ".github/release.json").read_text())["publication"])
 
-    def test_copier_update_adds_targets_and_preserves_product_staging_hook(self):
+    def test_copier_update_preserves_targets_and_product_staging_hook(self):
         template = self.copy_template_repository()
         self.commit_repository(template, "initial template")
         project = self.create_versioned_project(template, "use_rust=true", "use_gh_actions_release=true")
@@ -375,7 +390,7 @@ class RustReleaseTemplateTest(unittest.TestCase):
         self.commit_repository(project, "project packaging hook")
         (template / "README.md").write_text("Template update fixture.\n")
         self.commit_repository(template, "template update")
-        result = self.update_versioned_project(project, "rust_release_targets=" + json.dumps(TARGETS))
+        result = self.update_versioned_project(project)
         self.assertEqual(result.returncode, 0, result.stdout)
         policy = json.loads(policy_path.read_text())
         self.assertEqual(policy["publication"]["rust"]["targets"], TARGETS)

@@ -221,8 +221,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             "use_gh_actions_docker_release=true",
         )
         self.assert_publication_projects_are_formatted([
-            ("use_chrome_extension=true", "use_rust=true", "use_gh_actions_release=true",
-             'rust_release_targets=["x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc","aarch64-pc-windows-msvc","aarch64-apple-darwin"]'),
+            ("use_chrome_extension=true", "use_rust=true", "use_gh_actions_release=true"),
             chrome,
             tauri,
             tauri + ("use_rust=true",),
@@ -1064,7 +1063,7 @@ jobs:
             (
                 ("use_python=false", "use_rust=true"),
                 "rust-quality-checks.yml",
-                "cargo test --all-targets --all-features",
+                "cargo test --locked --all-targets --all-features",
             ),
         ]:
             with self.subTest(name=name):

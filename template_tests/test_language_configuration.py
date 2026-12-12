@@ -87,12 +87,12 @@ class LanguageConfigurationTest(unittest.TestCase):
     def write_json(path: Path, fields: dict) -> None:
         path.write_text(json.dumps(fields, indent=2) + "\n")
 
-    def test_rust_profile_is_opt_in_and_copier_preserves_existing_project(self) -> None:
+    def test_standard_rust_profile_and_copier_preserve_existing_project(self) -> None:
         self.copy("use_rust=true", "rust_version=stable")
         manifest = self.project / "Cargo.toml"
         original = manifest.read_text()
         self.assertEqual(self.read_toml(manifest)["package"]["edition"], "2024")
-        self.assertNotIn("profile", self.read_toml(manifest))
+        self.assertEqual(self.read_toml(manifest)["profile"]["release"], {"lto": "thin", "strip": True})
         self.assertFalse((self.project / "pyproject.toml").exists())
         manifest.write_text(
             original.replace('version = "0.1.0"', 'version = "4.12.7"\nrust-version = "1.85"')
@@ -118,7 +118,7 @@ class LanguageConfigurationTest(unittest.TestCase):
             baseline.read_text().replace('["rustfmt", "clippy"]', '["clippy", "rustfmt"]')
         )
         self.commit(self.template, "Update common Rust toolchain")
-        self.update("rust_cli_release_profile=thin-lto-strip")
+        self.update()
         merged = self.read_toml(manifest)
         self.assertEqual(merged["package"]["version"], "4.12.7")
         self.assertEqual(merged["package"]["rust-version"], "1.85")

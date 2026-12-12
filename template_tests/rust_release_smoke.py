@@ -24,7 +24,6 @@ def export_fixture(destination):
     subprocess.run([
         "copier", "copy", "--trust", "--defaults", "-d", "use_rust=true",
         "-d", "use_gh_actions_release=true",
-        "-d", "rust_release_targets=" + json.dumps(NATIVE_TARGETS),
         str(root), str(destination),
     ], check=True)
     (destination / "src/main.rs").write_text('fn main() { println!("Rust release smoke"); }\n')
@@ -52,6 +51,7 @@ def native_smoke(root, target):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     subprocess.run(["rustup", "target", "add", target], cwd=root, check=True)
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
     policy = json.loads((root / ".github/release.json").read_text())
     policy["publication"]["rust"] = {
         "targets": [target], "smoke_args": ["--help"],
