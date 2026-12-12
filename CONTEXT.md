@@ -6,7 +6,7 @@
 
 **Runtime support**: The generated source layout, tool configuration and quality gate for Python, Rust, Chrome Extension or Tauri.
 
-**Python application runtime support**: Directly executed modules at the src root by default, with optional editable installation and project-owned build configuration.
+**Python application runtime support**: Editable installation with project-owned build configuration, flat modules or regular Python packages, and project-owned type stubs.
 
 **Copier-managed codebase**: Generated configuration and source updated through Copier three-way merge. Project-specific implementation remains in the destination project.
 
@@ -34,7 +34,7 @@
 
 Generated CONTRIBUTING.md is the sole prose authority for publication policy, release-classification criteria, label/no-publication policy and maintainer labeling for contributors without label permissions. Human PR instructions, AGENTS.md and release documentation point to it. Ordinary read-only test/lint CI still runs before squash merge. Actions verifies the latest PR merged on main and requires its classification to number and publish current main. Upstream-revision uses the same classification check and preserves the upstream version with revision numbering. The next classified PR that qualifies for publication includes earlier unpublished changes. Actions determines PR merge order from main ancestry and merge events. Without a new merged PR, no new number is allocated.
 
-The standard GITHUB_TOKEN atomically pushes a numbering commit and its annotated tag. The optional tag modes for Tauri and standard Python releases store the numbering commit under its annotated tag and preserve the source on the first-parent history of main. Subsequent jobs check out the numbering commit and build, validate, and publish in the same run. A run ID identifies the same commit on rerun. Remote state is checked after uncertain push results, and old runs cannot roll back latest.
+The standard GITHUB_TOKEN atomically pushes a numbering commit and its annotated tag. Tauri's optional tag mode and standard Python releases on protected main store the numbering commit under its annotated tag and preserve the source on the first-parent history of main. Subsequent jobs check out the numbering commit and build, validate, and publish in the same run. Standard Python releases record the main protection decision on the candidate. A run ID identifies the same commit on rerun. Remote state is checked after uncertain push results, and old runs cannot roll back latest.
 
 CI definitions are accepted through ordinary PR review. No separate CI admission, App controller, candidate sandbox, signed publication plan or bootstrap protocol is generated. Project publication credentials are scoped to the jobs that need them; PR CI receives read-only permissions and no secrets.
 

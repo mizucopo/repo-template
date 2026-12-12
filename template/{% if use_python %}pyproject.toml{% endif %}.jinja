@@ -13,33 +13,33 @@ dependencies = [
 dev = [
     "mypy>=2.3.0",
     "pytest>=9.1.1",
-{% if python_pytest_coverage_minimum %}    "pytest-cov>=7.1.0",
-{% endif %}    "pytest-mock>=3.15.1",
-{% if python_include_legacy_stub_dependencies %}    "python-decouple-stubs>=3.8.0.4",
-{% endif %}    "ruff>=0.16.2",
+    "pytest-mock>=3.15.1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.16.2",
     "taskipy>=1.14.1",
-{% if python_include_legacy_stub_dependencies %}    "types-requests>=2.33.0.20260712",
-{% endif %}    "vulture>=2.16",
+    "vulture>=2.16",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]
 testpaths = ["tests"]
-{% if python_pytest_test_prefix_only %}python_files = ["test_*.py"]
+python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-{% endif %}{% if python_pytest_coverage_minimum or python_pytest_verbose or python_pytest_strict_markers %}addopts = [
-{% if python_pytest_verbose %}    "-v",
-{% endif %}{% if python_pytest_strict_markers %}    "--strict-markers",
-{% endif %}{% if python_pytest_coverage_minimum %}    "--cov=src",
+addopts = [
+    "-v",
+    "--strict-markers",
+    "--cov=src",
     "--cov-report=term-missing",
     "--cov-report=html:htmlcov",
-    "--cov-fail-under={{ python_pytest_coverage_minimum }}",
-{% endif %}]
-{% endif %}{% if python_pytest_markers %}markers = [
-{% for marker in python_pytest_markers %}    "{{ marker | replace('\\', '\\\\') | replace('"', '\\"') }}",
-{% endfor %}]
-{% endif %}
+    "--cov-fail-under=80",
+]
+markers = [
+    "unit: Unit tests",
+    "integration: Integration tests",
+    "slow: Slow tests",
+]
+
 [tool.ruff]
 line-length = 88
 target-version = "py{{ python_version | replace('.', '') }}"
@@ -55,7 +55,7 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = {{ (['D'] + python_ruff_extra_test_ignores) | tojson }}
+"tests/**/*.py" = ["D", "ARG", "SIM117"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -67,9 +67,8 @@ python_version = "{{ python_version }}"
 # Discover both roots together so an empty src/ is allowed.
 files = ["."]
 exclude = ["^(?!(src|tests)/)"]
-{% if python_mypy_explicit_package_bases %}explicit_package_bases = true
-{% endif %}
-mypy_path = "{{ '.' if python_mypy_import_root == 'repository' else 'src' }}:stubs"
+
+mypy_path = ".:stubs"
 
 [tool.taskipy.tasks]
 check = "ruff check src tests stubs && ruff format --check src tests stubs && mypy && python tests/run_pytest.py"
@@ -78,4 +77,4 @@ test = "task check"
 
 {# Keep the generated blank line for Copier merges with project-owned UV and build settings. #}
 [tool.uv]
-package = {{ python_application_editable | lower }}
+package = true

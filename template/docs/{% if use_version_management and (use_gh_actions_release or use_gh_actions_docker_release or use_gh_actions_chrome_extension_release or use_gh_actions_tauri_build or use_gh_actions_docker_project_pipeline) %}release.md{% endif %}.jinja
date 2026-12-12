@@ -1,7 +1,5 @@
 {% set tauri_tag_numbering = use_tauri and use_gh_actions_tauri_build and tauri_release_commit == 'tag' -%}
 {% set python_standard_release = use_python and use_gh_actions_release and not (use_rust or use_tauri or use_chrome_extension) -%}
-{% set python_tag_numbering = python_standard_release and python_release_commit == 'tag' -%}
-{% set tag_numbering = tauri_tag_numbering or python_tag_numbering -%}
 # 採番・公開
 
 ## 設定
@@ -10,7 +8,7 @@
 {% if use_gh_actions_docker_release and docker_release_push_only %}- 公開は main への push から起動する。失敗した公開は元の Actions run を再実行する。
 {% else %}- 手動公開では main branch を指定する。main 以外の branch・tag を指定すると、checkout・認証設定・採番の前に失敗し、main を指定する案内を表示する。
 {% endif %}{% if tauri_tag_numbering %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。`tauri_release_commit=tag` は採番 commit を指すタグを作成する。main は通常の PR で更新する。
-{% elif python_tag_numbering %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。`python_release_commit=tag` では、標準 GITHUB_TOKEN が公開タグを作成できる設定を使う。main の PR 必須ルールはそのまま適用する。
+{% elif python_standard_release %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許し、公開タグを作成できるようにする。採番先は main の保護状態で自動的に決まる。
 {% else %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
 {% endif -%}
 - Docker Hub は DOCKERHUB_TOKEN、ECR は AWS_ROLE_ARN と OIDC の権限を設定する。採番時にも公開先を照会するため、image の照会権限が必要。
@@ -20,7 +18,7 @@ Tauri の配布ジョブは起動時の main コミットから検証スクリ�
 
 ## 通常の流れ
 
-PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を固定 → 同じ Actions run でビルド・検証 → 競合を再確認 → {% if tag_numbering %}検証済み commit を指す正式タグを push{% else %}検証済み commit と正式タグを atomic push{% endif %} → 検証済み成果物を公開。
+PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を固定 → 同じ Actions run でビルド・検証 → 競合を再確認 → {% if python_standard_release %}採番先に従って正式タグを push{% elif tauri_tag_numbering %}検証済み commit を指す正式タグを push{% else %}検証済み commit と正式タグを atomic push{% endif %} → 検証済み成果物を公開。
 
 公開 workflow 全体は release-main の concurrency group に入り、queue:max、cancel-in-progress:false で直列化する。実行定義・script・設定が待機中に変わった場合は、その変更の新しい run に任せる。開始時点の最新 main の履歴を新しい順に確認し、前回採番以後で最後にマージされた PR 一つを選ぶ。どの方式でも、その PR の分類で公開の可否を判断する。main 上の commit と PR のマージイベントの対応で選び、作成日時・PR 番号・run の待機順をマージ順の代用にしない。未マージ PR、別 branch へのマージ、採番 commit は新しい公開の対象 PR にしない。
 
@@ -44,7 +42,7 @@ Git tag、draft を含む Release、設定した image tag の未使用を確認
 
 Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI からルート crate を参照するには、依存関係を `path = ".."` で指定すると次の採番にも追随できる。採番時には `src-tauri/Cargo.lock` 内のルート crate のバージョンも更新する。配布する ZIP には GUI を収録する。{% endif %}
 
-採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID、前回採番の基準を trailer に記録する。候補を `refs/heads/automation/release-candidates/<run-id>` に保存し、再実行時も同じ SHA を取得する。候補 ref への push を許可する設定が必要になる。{% if tag_numbering %}採番 commit と更新済みのマニフェスト・ロックファイルは公開用の注釈付きタグから参照する。次の採番では、タグの記録を main のマージ順で読み、直近の採番済みバージョンを使う。main でバージョンを明示する場合は全ソースを揃える。採番記録に使うタグは保持する。{% else %}main とタグを一度に push する。{% endif %}確定時に main または採番の基準が変わったり、予定していたタグ・Release・配布用イメージタグが使われたりした場合は停止する。後続の run が最新 main から採番・検証する。保護設定や認証の拒否でも停止する。{% if tauri_tag_numbering %}
+採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID、前回採番の基準を trailer に記録する。候補を `refs/heads/automation/release-candidates/<run-id>` に保存し、再実行時も同じ SHA を取得する。候補 ref への push を許可する設定が必要になる。{% if tauri_tag_numbering or python_standard_release %}採番 commit と更新済みのマニフェスト・ロックファイルは公開用の注釈付きタグから参照する。次の採番では、タグの記録を main のマージ順で読み、直近の採番済みバージョンを使う。main でバージョンを明示する場合は全ソースを揃える。採番記録に使うタグは保持する。{% else %}main とタグを一度に push する。{% endif %}確定時に main または採番の基準が変わったり、予定していたタグ・Release・配布用イメージタグが使われたりした場合は停止する。後続の run が最新 main から採番・検証する。保護設定や認証の拒否でも停止する。{% if tauri_tag_numbering %}
 
 main に採番していた既存プロジェクトでは、切り替え前に旧方式の公開実行を完了させる。切り替え後の再実行には、タグに採番記録を保存する方式で開始した Actions run を使う。{% endif %}
 
@@ -60,14 +58,14 @@ Release の分類は共通公開計画で採番済み VERSION と方式から決
 
 ## Python と保護された main
 
-通常の `python_release_commit=main` では、採番後に main を checkout し直してインストールすると採番済みバージョンになる。`python_release_commit=tag` では、採番時にタグが指すコミットの `pyproject.toml` と `uv.lock` を更新する。元の main からインストールした環境のパッケージメタデータには、main の `pyproject.toml` に記載したバージョンが入る。例えば main が `1.2.2` のまま `1.2.3` を公開した場合、main から入れ直しても `importlib.metadata.version()` は `1.2.2` を返す。アプリが `pyproject.toml` から直接バージョンを表示する場合も、実行した checkout の値を使う。Python のパッケージメタデータでは、プレリリース表記などが PEP 440 に沿って正規化される場合がある。
+標準 Python Release では `pyproject.toml` と `uv.lock` を両方コミットする。新しい候補を作るとき、GitHub Actions の [`GITHUB_REF_PROTECTED`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) で main の保護状態を確認する。
 
-採番専用 PR を squash merge して main のバージョンを更新する方式でも、main の checkout を使う利用先に採番済みバージョンを届けられる。専用 PR には通常の保護ルールと品質チェックが適用される。標準 GITHUB_TOKEN が作成・更新した PR の workflow 実行には承認が要るため、このテンプレートの保護ブランチ対応には同じ run 内で公開できるタグ方式を使う。
-[GitHub Actions の起動条件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+- `false` なら、採番コミットを main に反映し、正式タグと同時に push する。
+- `true` なら、採番コミットを指す正式タグだけを push する。PR 必須以外のブランチ保護やルールセットも対象になる。main のバージョンは変わらない。
 
-1. 旧方式の公開実行を完了させ、`copier update --trust --defaults -d python_release_commit=tag` で更新する。`uv lock --check` で main の lockfile を確認し、更新を通常の PR で取り込む。
-2. 公開済みバージョンが必要な利用先は、GitHub Release のタグへ固定する。Git からパッケージをインストールする場合は参照先の `@main` を公開タグ（例 `@1.2.3`）に変更し、利用側の lockfile とインストールを更新する。checkout から実行する場合は、`git fetch --tags`、`git switch --detach refs/tags/1.2.3`、`uv sync --locked` の順で切り替える。
-3. 切り替え後の公開で、Release 名とタグ、タグ上の `pyproject.toml` と `uv.lock`、利用環境の実行時バージョンを確認する。公開が中断した場合は元の run を再実行する。{% endif %}
+候補の `Release-Python-Commit` に `main` または `tag` を記録する。同じ run では、保護状態が変わっても記録済みの方式で再開する。新規の採番で保護状態を判定できない場合や GitHub が push を拒否した場合は停止する。
+
+旧方式から更新する前に進行中の公開を完了する。保護された main からインストールすると、`importlib.metadata.version()` は main の版数を返す。公開版が必要な環境では GitHub Release のタグを指定する。例えば `git fetch --tags`、`git switch --detach refs/tags/1.2.3`、`uv sync --locked` の順で切り替え、実行時の版数を確認する。{% endif %}
 
 Docker image tag は展開後の `+` を `_` に変換する（例 `1.2.3+build.1` → `1.2.3_build.1`）。SemVer に `_` は使えないため prerelease の `-` と衝突せず、Git version・tag・Release 名は元の値を保持する。有効な既存 image tag は変わらない。変換後にも tag の長さ・形式・使用済み状態・所有者を検証する。
 

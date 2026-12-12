@@ -27,30 +27,16 @@
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `use_python` | `false` | `true` で Python アプリケーションのひな形と uv・Ruff・mypy・pytest の設定を生成します。`use_version_management=true` が必要です。 |
+| `python_version` | `3.14` | `use_python=true` で表示。`.python-version` と共通の実行環境で使う Python バージョン。 |
 
-以下の質問は `use_python=true` のときに表示されます。
+uv はアプリケーションを editable install します。mypy はリポジトリ直下と `stubs/` を探索し、`__init__.py` でパッケージを識別します。アプリ固有の型スタブは各プロジェクトの開発依存で管理してください。
 
-| 変数名 | 既定値 | 何が変わるか・選び方 |
-| --- | --- | --- |
-| `python_version` | `3.14` | `.python-version` と共通の実行環境で使う Python バージョン。 |
-| `python_mypy_import_root` | `src` | `src` は `src/` 直下を起点に探索する平坦な import 向け、`repository` はリポジトリを起点に探索する `src.*` import 向けです。 |
-| `python_mypy_explicit_package_bases` | `true` | mypy で明示的な package bases を使います。既存の `src` パッケージを通常の方法で探索する構成では `false` を選べます。 |
-| `python_application_editable` | `false` | `false` なら uv で依存だけをインストールします。既存アプリが自身の editable install を必要とする場合は `true` を選び、ビルド設定はプロジェクトで管理します。 |
-| `python_pytest_coverage_minimum` | `0` | `1`〜`100` の整数で `src` のカバレッジ下限を指定します。`0` ではカバレッジ検査を追加しません。 |
-| `python_pytest_verbose` | `false` | `true` で pytest に `-v` を追加します。 |
-| `python_pytest_strict_markers` | `false` | `true` で未登録の pytest マーカーをエラーにします。 |
-| `python_pytest_test_prefix_only` | `false` | `true` で収集対象ファイルを `test_*.py` に限定します。`false` では pytest 標準のパターンを使います。 |
-| `python_pytest_markers` | `[]` | pytest のマーカー宣言を文字列リストで指定します。名前は英字か `_` で始まり、以降は英数字と `_` を使えます。名前は重複不可で、任意の説明は `: ` に続く 1 行です。 |
-| `python_ruff_extra_test_ignores` | `[]` | 互換性維持のため `tests/**/*.py` にだけ追加する Ruff の除外。`ARG`、`SIM117` を複数選択できます。 |
-| `python_include_legacy_stub_dependencies` | `true` | decouple と requests の型スタブを開発依存に含めます。不要なプロジェクトでは `false` を選びます。 |
+Python のテスト設定は全プロジェクト共通です。
 
-マーカーを登録し、登録漏れを検出する例です。
-
-```yaml
-use_python: true
-python_pytest_strict_markers: true
-python_pytest_markers: ["integration: Integration tests"]
-```
+- pytest は `tests/` 以下の `test_*.py` から `test_*` 関数と `Test*` クラスの `test_*` メソッドを収集し、結果を詳細表示します。
+- `unit`、`integration`、`slow` を登録し、未登録のマーカーはエラーにします。
+- `src` 全体のカバレッジ下限は 80% です。結果を端末と `htmlcov/index.html` に出力します。
+- Ruff は `tests/**/*.py` に限り `D`、`ARG`、`SIM117` を除外します。
 
 インストールと品質チェックの手順は生成先の `.codex/languages/python.md` を参照してください。
 
@@ -166,7 +152,6 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 | `use_version_management` | `true` | プロジェクトのバージョンを管理します。Python、Rust CLI、Chrome 拡張、Tauri では必須です。バージョンを持たない文書・設定のリポジトリでは `false` を選べます。公開は各公開ワークフローの回答で有効にします。 |
 | `project_version` | `0.1.0` | `use_version_management=true` で表示。プロジェクトの初期バージョン。先頭ゼロやプレリリース・ビルドメタデータを含まない `MAJOR.MINOR.PATCH` 形式で指定します。 |
 | `use_gh_actions_release` | `false` | バージョン管理が有効で標準 Docker Release が無効なときに表示。`true` で Git タグと GitHub Release を公開します。Rust CLI と Tauri の併用構成では使えません。 |
-| `python_release_commit` | `main` | Python の通常 Release が有効で、Rust CLI・Chrome 拡張・Tauri を併用しないときに表示。`main` は採番コミットを main に保存し、`tag` は公開タグが指すコミットに保存します。main への変更に PR が必須なら `tag` を選びます。 |
 | `use_gh_actions_chrome_extension_release` | `false` | Chrome 拡張とバージョン管理が有効なときに表示。`true` で配布用 ZIP を公開します。通常 Release・標準 Docker Release・プロジェクト Docker パイプラインとは排他です。 |
 
 ### 配布ターゲット

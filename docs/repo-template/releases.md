@@ -44,7 +44,9 @@ SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `rel
 
 たとえば [prefect-flows の設定](https://github.com/mizucopo/prefect-flows/blob/main/.github/release.json)で、前回の採番が `1.2.3`、今回の PR が `release:patch` なら、採番元の `pyproject.toml` にある `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `prefect-flows` のバージョン欄を同じ値に同期します。そのコミットを検証し、成功後に同じ SHA へ `1.2.4` タグを付けて GitHub Release に掲載します。
 
-既定方式では、検証が成功してから標準の `GITHUB_TOKEN` で採番コミットと正式 Git タグを同時に push し、採番結果を `main` に反映します。`main` の変更に PR が必須なら、標準 Python Release の `python_release_commit=tag` や Tauri 配布の `tauri_release_commit=tag` を選べます。この方式では、採番時に `main` を維持し、更新済みのマニフェストとロックファイルを Git タグが指すコミットに保存します。GitHub が必要な push を拒否すると、公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
+通常は検証後に標準の `GITHUB_TOKEN` で採番コミットと正式タグを同時に push し、採番結果を `main` に反映します。標準 Python Release では、候補作成時に [`GITHUB_REF_PROTECTED`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) が `true` なら、採番コミットを指すタグだけを push します。PR 必須以外の保護やルールセットも対象です。`false` なら通常どおり `main` にも反映します。再実行では候補に記録した採番先を維持します。
+
+Tauri 配布では `tauri_release_commit=tag` でタグだけに保存できます。タグだけに保存する場合、`main` のバージョンは更新されません。公開版を使う環境ではタグを指定してください。GitHub が必要な push を拒否すると公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
 
 ### 図2 Docker の単一イメージ公開
 

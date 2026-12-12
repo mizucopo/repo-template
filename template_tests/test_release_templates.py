@@ -340,6 +340,11 @@ class ReleaseTemplateTest(unittest.TestCase):
                         self.assertTrue((root / source).is_file(), source)
                     self.assertNotIn("revision_path", policy["version"])
                     self.assertFalse((root / "revision").exists())
+                    if runtime == ("use_python=true",) and publication == ("use_gh_actions_release=true",):
+                        self.assertEqual(policy["publication"]["python_tag_numbering"], "auto")
+                        self.assertFalse(policy["version"]["locks"][0]["optional"])
+                    else:
+                        self.assertNotIn("python_tag_numbering", policy["publication"])
                     if build_inputs:
                         # The destination owns the Dockerfile required by this workflow.
                         workflow = (root / ".github/workflows/docker-release.yml").read_text()
@@ -365,6 +370,7 @@ class ReleaseTemplateTest(unittest.TestCase):
                 root = self.render(*answers, "use_gh_actions_release=true")
                 policy = json.loads((root / ".github/release.json").read_text())
                 self.assertEqual(policy["publication"]["release_paths"], sources)
+                self.assertNotIn("python_tag_numbering", policy["publication"])
                 for source in sources:
                     self.assertTrue((root / source).is_file(), source)
 
@@ -888,10 +894,6 @@ else:
     def test_all_publication_jobs_checkout_numbered_commit(self):
         cases = [
             ("release.yml", ("use_python=true", "use_gh_actions_release=true")),
-            (
-                "release.yml",
-                ("use_python=true", "use_gh_actions_release=true", "python_release_commit=tag"),
-            ),
             (
                 "release.yml",
                 ("use_python=false", "use_rust=true", "use_gh_actions_release=true"),

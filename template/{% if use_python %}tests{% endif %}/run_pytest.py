@@ -28,11 +28,22 @@ class CollectionTracker:
         if items:
             self.has_tests = True
 
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        if not session.items:
+            # pytest-cov reads the early options. Preserve pytest's no-tests exit code.
+            options = session.config.known_args_namespace
+            options.cov_report = {}
+            options.cov_fail_under = None
+
 
 def main() -> int:
     tracker = CollectionTracker()
     exit_code = pytest.main(sys.argv[1:], plugins=[tracker])
-    if exit_code == pytest.ExitCode.NO_TESTS_COLLECTED and not tracker.has_tests:
+    if (
+        exit_code == pytest.ExitCode.NO_TESTS_COLLECTED
+        and not tracker.has_tests
+        and not any(Path("src").rglob("*.py"))
+    ):
         print("No user test files or items collected; skipping test execution.")
         return 0
     return int(exit_code)

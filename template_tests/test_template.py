@@ -649,12 +649,17 @@ rust_release_verify_existing_script: tests/smoke.py
         answers = (destination / ".copier-answers.yml").read_text()
         self.assertIn("repo_template_tauri_branding_assets_created: true", answers)
 
-    def test_python_application_is_not_installed_as_a_package(self) -> None:
-        result, destination = self.copy_template("use_python=true")
+    def test_python_application_keeps_only_the_version_answer(self) -> None:
+        result, destination = self.copy_template(
+            "use_python=true", "use_gh_actions_release=true", "python_version=3.13"
+        )
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        pyproject = (destination / "pyproject.toml").read_text()
-        self.assertIn("[tool.uv]\npackage = false", pyproject)
+        answers = yaml.safe_load((destination / ".copier-answers.yml").read_text())
+        self.assertEqual(
+            {k: v for k, v in answers.items() if k.startswith("python_")},
+            {"python_version": "3.13"},
+        )
         self.assertTrue((destination / "src/.gitkeep").is_file())
         self.assertFalse((destination / "src/__init__.py").exists())
 
@@ -922,6 +927,11 @@ rust_release_verify_existing_script: tests/smoke.py
         )
 
         (destination / "src/config.py").write_text("VALUE = 1\n")
+        untested = self.run_process(
+            ["uv", "run", "python", "tests/run_pytest.py"], destination
+        )
+        self.assertEqual(untested.returncode, 5, untested.stdout)
+
         test_path = destination / "tests/test_config.py"
         test_path.write_text(
             "from config import VALUE\n\n\n"
@@ -932,6 +942,13 @@ rust_release_verify_existing_script: tests/smoke.py
         self.assertEqual(checked.returncode, 0, checked.stdout)
 
         unimported_source = destination / "src/unimported.py"
+        unimported_source.write_text("OTHER = 2\n")
+        below_floor = self.run_process(
+            ["uv", "run", "python", "tests/run_pytest.py"], destination
+        )
+        self.assertEqual(below_floor.returncode, 1, below_floor.stdout)
+        self.assertIn("Coverage failure", below_floor.stdout)
+
         unimported_source.write_text('value: int = "wrong type"\n')
         type_error = self.run_process(["uv", "run", "mypy"], destination)
         self.assertEqual(type_error.returncode, 1, type_error.stdout)
@@ -981,7 +998,7 @@ rust_release_verify_existing_script: tests/smoke.py
         pyproject = destination / "pyproject.toml"
         pyproject.write_text(
             pyproject.read_text().replace(
-                'testpaths = ["tests"]',
+                'testpaths = ["tests"]\npython_files = ["test_*.py"]',
                 'testpaths = ["specs"]\npython_files = ["spec_*.py"]',
             )
         )
@@ -1106,7 +1123,7 @@ rust_release_verify_existing_script: tests/smoke.py
                 pyproject = destination / "pyproject.toml"
                 pyproject.write_text(
                     pyproject.read_text().replace(
-                        'testpaths = ["tests"]',
+                        'testpaths = ["tests"]\npython_files = ["test_*.py"]',
                         f'testpaths = ["{testpaths}"]\npython_files = ["*.py"]',
                     )
                 )

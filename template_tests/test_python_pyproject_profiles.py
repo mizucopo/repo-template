@@ -16,48 +16,37 @@ class PythonPyprojectProfileTest(unittest.TestCase):
         self.helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(self.helper.doCleanups)
 
-    def render(self, *answers: str) -> Path:
-        result, root = self.helper.copy_template("use_python=true", *answers)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        return root
-
     @staticmethod
     def manifest(root: Path) -> dict:
         return tomllib.loads((root / "pyproject.toml").read_text())
 
-    def test_common_development_tools_are_independent_of_legacy_stubs(self) -> None:
-        baseline = self.manifest(self.render())
-        minimal = self.manifest(
-            self.render("python_include_legacy_stub_dependencies=false")
+    def test_coverage_update_preserves_a_local_pytest_plugin(self) -> None:
+        template = self.helper.copy_template_repository()
+        source = template / "template" / PYPROJECT_TEMPLATE
+        current = source.read_text()
+        source.write_text(current.replace('    "pytest-cov>=7.1.0",\n', ""))
+        self.helper.commit_repository(template, "Before adding pytest-cov")
+        root = self.helper.create_versioned_project(template, "use_python=true")
+        before = self.manifest(root)["dependency-groups"]["dev"]
+        self.assertFalse(any(req.startswith("pytest-cov") for req in before))
+        manifest = root / "pyproject.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                '    "pytest>=9.1.1",',
+                '    "pytest>=9.1.1",\n    "pytest-anyio>=0.0.0",',
+            )
         )
-        self.assertEqual(
-            [
-                requirement
-                for requirement in baseline["dependency-groups"]["dev"]
-                if not requirement.startswith(
-                    ("python-decouple-stubs", "types-requests")
-                )
-            ],
-            minimal["dependency-groups"]["dev"],
-        )
-        self.assertEqual(minimal["tool"], baseline["tool"])
-        self.assertEqual(len(baseline["dependency-groups"]["dev"]), 8)
-        self.assertEqual(len(minimal["dependency-groups"]["dev"]), 6)
+        self.helper.commit_repository(root, "Add local pytest plugin")
 
-    def test_mypy_import_root_is_configurable(self) -> None:
-        flat = self.manifest(self.render())
-        qualified_root = self.render("python_mypy_import_root=repository")
-        qualified = self.manifest(qualified_root)
-        self.assertEqual(flat["tool"]["mypy"]["mypy_path"], "src:stubs")
-        self.assertEqual(qualified["tool"]["mypy"]["mypy_path"], ".:stubs")
-        self.assertEqual(
-            yaml.safe_load((qualified_root / ".copier-answers.yml").read_text())[
-                "python_mypy_import_root"
-            ],
-            "repository",
-        )
+        source.write_text(current)
+        self.helper.commit_repository(template, "Add shared coverage dependency")
+        updated = self.helper.update_versioned_project(root)
+        self.assertEqual(updated.returncode, 0, updated.stdout)
+        dev = self.manifest(root)["dependency-groups"]["dev"]
+        self.assertIn("pytest-anyio>=0.0.0", dev)
+        self.assertIn("pytest-cov>=7.1.0", dev)
 
-    def customize_project(self, root: Path, editable: bool) -> None:
+    def customize_project(self, root: Path, custom_build: bool) -> None:
         manifest = root / "pyproject.toml"
         text = manifest.read_text()
         text = text.replace(
@@ -70,7 +59,7 @@ class PythonPyprojectProfileTest(unittest.TestCase):
             "[dependency-groups]\ndev = [",
             '[dependency-groups]\ndev = [\n    "packaging>=24",',
         )
-        if editable:
+        if custom_build:
             (root / "src/__init__.py").write_text("")
             text = text.replace(
                 "[tool.uv]\n",
@@ -82,26 +71,14 @@ class PythonPyprojectProfileTest(unittest.TestCase):
         manifest.write_text(text)
         (root / "README.md").write_text("# Local project documentation\n")
         (root / "src/calc.py").write_text("def answer() -> int:\n    return 42\n")
-        module = "src.calc" if editable else "calc"
+        module = "src.calc" if custom_build else "calc"
         (root / "tests/test_calc.py").write_text(
             f"from {module} import answer\n\n\ndef test_answer() -> None:\n"
             "    assert answer() == 42\n"
         )
 
     def test_existing_python_applications_keep_local_values_on_update(self) -> None:
-        profiles = {
-            "editable": (
-                "python_application_editable=true",
-                "python_mypy_import_root=repository",
-                "python_include_legacy_stub_dependencies=false",
-            ),
-            "flat": (
-                "use_docker=true",
-                "python_mypy_explicit_package_bases=false",
-                "python_mypy_import_root=src",
-                "python_pytest_coverage_minimum=80",
-            ),
-        }
+        profiles = {"custom_build": (), "flat": ("use_docker=true",)}
         for profile, options in profiles.items():
             with self.subTest(profile=profile):
                 template = self.helper.copy_template_repository()
@@ -122,7 +99,7 @@ class PythonPyprojectProfileTest(unittest.TestCase):
                     yaml.safe_load(answers_path.read_text())["python_project_kind"],
                     "application",
                 )
-                self.customize_project(root, editable=profile == "editable")
+                self.customize_project(root, custom_build=profile == "custom_build")
 
                 locked = self.helper.run_process(["uv", "lock"], root)
                 self.assertEqual(locked.returncode, 0, locked.stdout)
@@ -156,5 +133,4 @@ class PythonPyprojectProfileTest(unittest.TestCase):
                     ["uv", "run", "--frozen", "task", "check"], root
                 )
                 self.assertEqual(checked.returncode, 0, checked.stdout)
-                if profile == "flat":
-                    self.assertIn("Total coverage:", checked.stdout)
+                self.assertIn("Total coverage:", checked.stdout)

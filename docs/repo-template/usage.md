@@ -36,6 +36,8 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 
 ### 更新差分を確認する
 
+- Python は `[tool.uv]` の `package = true` を使います。競合した場合は `package = true` と、`constraint-dependencies` などのプロジェクト固有の設定を両方残してください。`python-decouple-stubs` と `types-requests` は必要なプロジェクトだけ開発依存に追加し、`uv lock` で `uv.lock` を更新します。mypy で同じファイルを別名で検出する場合は、パッケージの `__init__.py` を確認してください。
+- Python は `tests/` 以下の `test_*.py` を収集し、`src` 全体のカバレッジを 80% 以上とします。`*_test.py` だけに一致するファイルは `test_*.py` に変更してください。`uv run --frozen task check` で検証します。標準 Python Release の採番先は [main の保護状態](releases.md#採番から公開まで) で決まります。
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
 - Docker のスモークは PR と公開のどちらかがオフラインなら `docker_smoke_offline=true` を引き継ぎます。Rust の `rust_packaged_smoke_script` は旧 PR のスクリプトを優先し、空の場合は旧公開用を引き継ぎます。
 - Rust CLI は `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。
@@ -62,8 +64,10 @@ copier update --trust --defaults --vcs-ref=:current: -d use_gh_actions_bandit=tr
 | リンター | Ruff | `uv run ruff check src tests stubs` |
 | コード整形 | Ruff | `uv run ruff format --check src tests stubs` |
 | 型チェック | mypy | `uv run mypy` |
-| テスト | pytest | `uv run python tests/run_pytest.py` |
+| テスト・カバレッジ | pytest・pytest-cov | `uv run python tests/run_pytest.py` |
 | 品質チェックをまとめて実行 | Taskipy | `uv run task check` |
+
+生成直後の空のひな形ではテストをスキップします。`src/` に Python ファイルを追加すると、テストが 1 件も収集されない場合は品質チェックが失敗します。個別のテストを実行するときは `uv run pytest --no-cov -k test_name` で全体のカバレッジ判定を省けます。
 
 ### Rust
 
