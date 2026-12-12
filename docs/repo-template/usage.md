@@ -56,7 +56,9 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。
 - 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。
 - Tauri の起動確認は全件で実行します。製品固有の検査は `tests/gui-smoke.sh` に移し、PR と公開で標準検査に続けて実行します。Tap の通知を停止するには `-d homebrew_tap_repository=` を指定します。
-- Docker の標準スモークは PR と公開の両方で `--network none` を使います。追加コマンドは `tests/docker_smoke.sh` に移し、旧 `docker_release_unittest` が有効なら、更新前に `tests/docker_release_checks.sh` にテストを移してコミットします。旧テストステージは `test` に統一します。品質フック `.github/scripts/docker-quality-hook.sh` は存在すれば実行します。
+- Docker の起動検査は標準コマンドも含めて `tests/docker_smoke.sh` に移し、更新前にコミットします。PR と標準公開が同じスクリプトにイメージ名を渡すため、スクリプト側で `--network none` を指定します。[起動検査の例](copier-options.md#標準-pr-品質チェック)を参照し、品質フックからの二重呼び出しを取り除いてください。
+- 旧 `docker_release_unittest` が有効なら、更新前に `tests/docker_release_checks.sh` にテストを移してコミットします。旧テストステージは `test` に統一します。品質フック `.github/scripts/docker-quality-hook.sh` は存在すれば実行します。
+- Tauri のパッケージ名は `project_name` に揃います。従来の名前が異なる場合は npm と Cargo のロックファイル、Rust の参照先、実行ファイルの起動手順を確認します。ルートと Tauri の同名パッケージが依存関係で衝突するときは [Tauri の設定](copier-options.md#tauri-の名前と認証情報) を参照してください。
 - Docker Hub では `DOCKERHUB_TOKEN` だけを使います。旧名 `DOCKER_TOKEN` のみを登録している場合は、次回の公開までに新名で登録してください。外部の必須チェックと自動化は `release-classification` に合わせます。
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
@@ -138,7 +140,7 @@ PR では配布用 ZIP を自動で作成し、展開と起動を検証します
 | --- | --- | --- |
 | ビルド設定の検証 | Docker Buildx | `docker buildx build --check --file Dockerfile .` |
 | イメージのビルド | Docker Buildx | `docker buildx build --load --tag my-app --file Dockerfile .` |
-| 起動検証 | Docker | `docker run --rm --network none --entrypoint sh my-app -eu -c 'my-app --help'` |
+| 起動検証 | Docker | `bash tests/docker_smoke.sh my-app`（スクリプトがある場合） |
 
 ## CI と依存更新
 
