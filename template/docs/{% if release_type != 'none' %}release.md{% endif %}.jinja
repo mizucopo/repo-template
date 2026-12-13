@@ -129,7 +129,7 @@ upstream-revision でも公開する PR には [分類ラベルと理由](../CON
 
 汎用 Release・Docker Release・Docker project pipeline は、添付済み asset と公開設定の image を本文の管理ブロックに案内する。既存のリリースノート・手書き本文は保持し、再実行では同じブロックを更新する。Docker Hub はリンクと実際の version tag の PULL コマンドを載せ、ECR は ECR の PULL コマンドを載せる。公開先の照会失敗・未提供 image は公開前に停止する。
 
-Docker Release（Rust の有無にかかわらず）と Docker project pipeline は新規 Release を draft として作り、最終 image 照会と配布案内の本文更新が成功した時点で公開する。照会・本文更新が失敗した場合は draft のまま元 run を再実行する。{% if release_type == 'docker-project' and docker_project_build %}
+Docker Release（Rust の有無にかかわらず）と Docker project pipeline は新規 Release を draft として作り、最終 image 照会と配布案内の本文更新が成功した時点で公開する。照会・本文更新が失敗した場合は draft のまま元 run を再実行する。{% if release_type == 'docker-project' %}
 
 宣言ビルドの古い run を再実行すると、元の採番 commit のスクリプトを使う。未公開の draft に旧スクリプトが生成したイメージ一覧がある場合は、再実行前に該当する見出し、一覧、Docker Hub の URL 行を draft から取り除く。変更一覧、手書きの本文、その他の配布案内は残す。公開時に配布処理が Docker Hub リンクと固定タグの `docker pull` を追加する。{% endif %}
 

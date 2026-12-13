@@ -86,7 +86,7 @@ class TemplatePolicyTests(unittest.TestCase):
             create_canonical_template(canonical)
             subprocess.run(
                 [sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks",
-                 "--defaults", "--vcs-ref", "HEAD", "-d", "use_python=true",
+                 "--defaults", "--vcs-ref", "HEAD", "-d", "use_python=true", "-d", "use_docker=true",
                  str(canonical), str(base)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=True, timeout=120,
@@ -116,6 +116,14 @@ class TemplatePolicyTests(unittest.TestCase):
                 return output
 
             verify(True)
+            for path in (".dockerignore", "Dockerfile.dockerignore", "Dockerfile.dev.dockerignore"):
+                with self.subTest(path=path):
+                    target = head / path
+                    with target.open("a") as file:
+                        file.write("!.env\n")
+                    record(head, "Allow extra build inputs")
+                    verify(False, path)
+                    git(head, "reset", "--hard", original)
             self.assertNotIn("use_repo_template_policy:", content)
             (head / ".copier-answers.yml").write_text(content + "use_repo_template_policy: false\n")
             record(head, "Try to disable the mandatory policy with a legacy answer")

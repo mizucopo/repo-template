@@ -6,37 +6,49 @@ Select use_docker and release_type=docker-project. Set docker_registry, project_
 
 `.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. Publication requires the latest eligible squash-merged PR to meet the classification rules in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
 
-The generated `release_paths` lists release plan inputs, including the selected runtime's version sources. It includes `.github/release.json` and the Dockerfiles and verification script from the build declaration. Hook mode includes `Dockerfile` and `.github/scripts/docker-image-project.sh`. See [upstream-revision migration](release.md#upstream-revision-への更新) for existing projects.
+PR checks and publication resolve `release_paths` against the same Git tree as
+`.github/release.json`. For upstream numbering, `resolve_project_inputs` adds
+the declared Dockerfiles, optional verification script and build declaration to
+the version sources, revision and policy file. The hook variant includes
+`Dockerfile` and `.github/scripts/docker-image-project.sh`. Historical numbered
+commits keep their recorded inputs. See [upstream-revision migration](release.md#upstream-revision-への更新).
 
 For an upstream version, select `docker_version_scheme=upstream-revision`.
 The default revision path is `revision`. A missing revision or `r0` emits no
 revision suffix. Set `docker_version_scheme=upstream-revision-python` for
 upstream tags such as `3.9.6-python3.14`. The fixed image tag includes the
 upstream version and any revision suffix. The pipeline also promotes a stable
-publication to `latest`. The optional `docker_release_tag_prefix=v` applies to
-the Git tag only.
+publication to `latest`. New Git tags use the same version without a `v` prefix.
 
 The PR classification job is `release-classification`. Use this name in required checks and external automation. PR quality hooks do not receive Docker Hub credentials.
 
 ## Declarative build with automatic numbering
 
-For an existing single-image project with automatic upstream-revision numbering,
-use `docker_project_build` with the `extended` image. The same builder uses the
-numbered checkout and frozen plan, without changing numbering, main push,
-manual dispatch, immutable tags, recovery, or the stable Latest promotion.
+For automatic upstream numbering with a plain `version` file, commit
+`.github/docker-project-build.json` with the `extended` image. Copier leaves this
+file under project ownership. Keep the existing JSON when upgrading and restore
+it from Git before updating if it is missing. Edit the JSON directly for future
+build changes. Commit exactly one of this declaration and the project hook.
+The PR and release jobs validate the same declaration before using it.
+Omit `context` or use `.` so every build uses the shared root `.dockerignore`.
+Upstream numbering uses the `docker-quality-checks` job, including projects
+using the legacy hook. When migrating a hook, update any required check
+named `docker-project-quality-checks`. SemVer projects retain that name.
 
-```yaml
-docker_project_build:
-  shellcheck: true
-  verify_script: scripts/verify-image-inputs.sh
-  images:
-    extended:
-      dockerfile: Dockerfile
-      platform: linux/amd64
-      check: true
-      args:
-        UPSTREAM_VERSION: { version: true }
-      smoke: [[/bin/sh, -ec, "runtime --version"]]
+```json
+{
+  "shellcheck": true,
+  "verify_script": "scripts/verify-image-inputs.sh",
+  "images": {
+    "extended": {
+      "dockerfile": "Dockerfile",
+      "platform": "linux/amd64",
+      "check": true,
+      "args": { "UPSTREAM_VERSION": { "version": true } },
+      "smoke": [["/bin/sh", "-ec", "runtime --version"]]
+    }
+  }
+}
 ```
 
 The common pipeline checks and builds the image, runs the smoke argv entries,
@@ -52,7 +64,7 @@ Docker Hub link and a `docker pull` command for the immutable tag. Set
 
 ## Project hook
 
-Add .github/scripts/docker-image-project.sh. It remains project-owned. The current PR hook is used by read-only PR CI; the exact numbering commit's hook is used for release.
+For SemVer or a project that needs a custom build, commit `.github/scripts/docker-image-project.sh` and omit the JSON declaration. The hook remains project-owned. The current PR hook is used by read-only PR CI; the exact numbering commit's hook is used for release.
 
 | Operation              | Behavior                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |

@@ -334,7 +334,8 @@ rust_release_verify_existing_script: tests/release_smoke.py
             self.assertEqual(workflow["on"], expected_triggers)
             publication = json.loads((project / policy_path).read_text())["publication"]
             self.assertNotIn("filter_release_push", publication)
-            self.assertIn("Dockerfile", publication["release_paths"])
+            self.assertTrue(publication["resolve_project_inputs"])
+            self.assertEqual(publication["release_paths"], ["version", "revision", ".github/release.json"])
 
         copied, fresh = self.copy_template(*options)
         self.assertEqual(copied.returncode, 0, copied.stdout)
@@ -468,10 +469,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         return "\n".join(lines) + "\n"
 
     def test_docker_build_context_policy_is_generated_only_for_docker(self) -> None:
-        expected_policy = """# Exclude every build input unless the project explicitly allows it.
-**
-!Dockerfile
-"""
+        expected_policy = None
         configurations = {
             "default": ((), False),
             "default_ignored_context": (("docker_quality_context=elsewhere",), False),
@@ -501,14 +499,13 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 self.assertEqual((destination / "docs/docker-build-context.md").exists(), expected)
                 if expected:
                     policy = dockerignore.read_text()
-                    self.assertTrue(policy.startswith(expected_policy))
-                    allowed = {line[1:] for line in policy.splitlines() if line.startswith("!")}
-                    inputs = {"Dockerfile"}
-                    if "use_rust=true" in answers:
-                        inputs.update(("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/", "src/**"))
-                    if "use_python=true" in answers:
-                        inputs.update(("pyproject.toml", "uv.lock", ".python-version", "src/", "src/**"))
-                    self.assertEqual(allowed, inputs)
+                    if expected_policy is None:
+                        expected_policy = policy
+                    self.assertEqual(policy, expected_policy)
+                    self.assertEqual(policy.splitlines()[1], "**")
+                    self.assertIn("!Dockerfile", policy.splitlines())
+                    self.assertNotIn("!src/**", policy.splitlines())
+                    self.assertNotIn("!tests/fixtures/**", policy.splitlines())
 
     def test_legacy_context_cannot_relocate_build_inputs(self) -> None:
         result, project = self.copy_template(
@@ -532,19 +529,22 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 self.assertEqual(result.returncode, 0, result.stdout)
                 build_context = destination
                 dockerfile = "Dockerfile"
-                policy = build_context / ".dockerignore"
-                policy.write_text(policy.read_text() + "!public.txt\n")
                 if (build_context / "src").exists():
                     shutil.rmtree(build_context / "src")
-                allowed = {"Dockerfile", "public.txt"}
-                if "use_rust=true" in languages:
-                    allowed.update(("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/main.rs", "src/target/public.txt"))
-                if "use_python=true" in languages:
-                    allowed.update(("pyproject.toml", "uv.lock", ".python-version", "src/app.py"))
+                allowed = {
+                    "Dockerfile", "README.md", "Cargo.toml", "Cargo.lock",
+                    "rust-toolchain.toml", "src/main.rs", "src/target/public.rs",
+                    "pyproject.toml", "uv.lock", ".python-version", "src/app.py",
+                    "src/entrypoint.sh", "src/bin/helper.sh", "tests/contract.rs",
+                    "tests/fixtures/public/mock/data.pem",
+                }
                 excluded = {
-                    ".env", ".git/config", "target/local.txt", "tests/private.txt",
+                    ".env", ".git/config", "target/local.txt", "tests/private.txt", "Dockerfile.dev",
                     "src/.env", "src/nested/.env.local", "src/.git/config",
-                    "src/__pycache__/app.pyc", "src/.venv/local.txt",
+                    "src/__pycache__/app.pyc", "src/.venv/local.py", "src/.git/post.sh",
+                    "src/.env.private.py", "src/secrets.pem", "src/unrelated.txt",
+                    "tests/private.sh", "tests/fixtures/private.pem", "tests/fixtures/public/.env",
+                    "tests/fixtures/public/.git/config", "docker/private.sh",
                 }
                 for name in allowed | excluded:
                     fixture = build_context / name
@@ -625,12 +625,8 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(
             dockerignore.read_text(),
-            """# Exclude every build input unless the project explicitly allows it.
-**
-!Dockerfile
-""",
+            (TEMPLATE / "{% if use_docker %}.dockerignore{% endif %}.jinja").read_text(),
         )
-
 
     def test_answers_file_does_not_record_legacy_starter_ownership(self) -> None:
         result, destination = self.copy_template(
@@ -2225,19 +2221,19 @@ except m.PreparationError as exc:
     def test_docker_release_platform_selection_controls_build_and_emulation(self) -> None:
         selections = {
             "unspecified": ((), None, False),
-            "empty": (("docker_release_platforms=[]",), None, False),
+            "empty": (("docker_quality_targets=[]",), None, False),
             "amd64": (
-                ("docker_release_platforms=[linux/amd64]",),
+                ("docker_quality_targets=[amd64]",),
                 'platforms: "linux/amd64"',
                 False,
             ),
             "arm64": (
-                ("docker_release_platforms=[linux/arm64]",),
+                ("docker_quality_targets=[arm64-qemu]",),
                 'platforms: "linux/arm64"',
                 True,
             ),
             "both": (
-                ("docker_release_platforms=[linux/amd64,linux/arm64]",),
+                ("docker_quality_targets=[amd64,arm64-native]",),
                 'platforms: "linux/amd64,linux/arm64"',
                 True,
             ),
@@ -2304,28 +2300,10 @@ except m.PreparationError as exc:
                 result, _ = self.copy_template(
                     "use_docker=true",
                     "release_type=docker",
-                    f"docker_release_platforms={platforms}",
+                    f"docker_quality_targets={platforms}",
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("docker_release_platforms", result.stdout)
-
-    def test_docker_release_platform_answer_is_only_saved_for_docker_release(self) -> None:
-        for answers in (
-            (),
-            ("use_docker=true",),
-            ("use_docker=true", "project_version="),
-            ("use_docker=true",),
-        ):
-            with self.subTest(answers=answers):
-                result, destination = self.copy_template(*answers)
-                self.assertEqual(result.returncode, 0, result.stdout)
-                self.assertNotIn(
-                    "docker_release_platforms:",
-                    (destination / ".copier-answers.yml").read_text(),
-                )
-                self.assertFalse(
-                    (destination / ".github/workflows/docker-release.yml").exists()
-                )
+                self.assertIn("docker_quality_targets", result.stdout)
 
     def test_docker_release_platform_selection_survives_updates_and_can_be_cleared(
         self,
@@ -2338,25 +2316,25 @@ except m.PreparationError as exc:
         answers_path = project / ".copier-answers.yml"
         workflow_path = project / ".github/workflows/docker-release.yml"
         native_workflow = workflow_path.read_text()
-        self.assertIn("docker_release_platforms: []\n", answers_path.read_text())
+        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
 
         # Existing projects have no saved answer for the newly added question.
         answers_path.write_text(
-            answers_path.read_text().replace("docker_release_platforms: []\n", "")
+            answers_path.read_text().replace("docker_quality_targets: []\n", "")
         )
         self.commit_repository(project, "answers without platform selection")
         updated = self.update_versioned_project(project)
         self.assertEqual(updated.returncode, 0, updated.stdout)
         self.assertEqual(workflow_path.read_text(), native_workflow)
-        self.assertIn("docker_release_platforms: []\n", answers_path.read_text())
+        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
         self.commit_repository(project, "default to native platform")
 
         updated = self.update_versioned_project(
-            project, "docker_release_platforms=[linux/amd64,linux/arm64]"
+            project, "docker_quality_targets=[amd64,arm64-native]"
         )
         self.assertEqual(updated.returncode, 0, updated.stdout)
         self.assertIn(
-            "docker_release_platforms:\n- linux/amd64\n- linux/arm64\n",
+            "docker_quality_targets:\n- amd64\n- arm64-native\n",
             answers_path.read_text(),
         )
         multi_platform_workflow = workflow_path.read_text()
@@ -2368,10 +2346,10 @@ except m.PreparationError as exc:
         self.assertEqual(updated.returncode, 0, updated.stdout)
         self.assertEqual(workflow_path.read_text(), multi_platform_workflow)
 
-        updated = self.update_versioned_project(project, "docker_release_platforms=[]")
+        updated = self.update_versioned_project(project, "docker_quality_targets=[]")
         self.assertEqual(updated.returncode, 0, updated.stdout)
         self.assertEqual(workflow_path.read_text(), native_workflow)
-        self.assertIn("docker_release_platforms: []\n", answers_path.read_text())
+        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
 
     def test_docker_hub_ignores_legacy_login_and_image_overrides(
         self,

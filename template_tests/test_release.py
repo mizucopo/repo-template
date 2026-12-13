@@ -371,6 +371,10 @@ class NumberingRepository(unittest.TestCase):
             destination.write_bytes(
                 m.write_field((project / path).read_bytes(), source, version)
             )
+        if "release_type=docker-project" in answers:
+            hook = self.root / ".github/scripts/docker-image-project.sh"
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text("#!/bin/sh\nexit 0\n")
         (self.root / m.POLICY).write_bytes((project / m.POLICY).read_bytes())
         spec = importlib.util.spec_from_file_location(
             "rendered_numbering", project / ".github/scripts/release.py"

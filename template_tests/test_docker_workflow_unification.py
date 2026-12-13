@@ -73,18 +73,18 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.render(
             release_type="docker-project",
             docker_version_scheme="upstream-revision",
-            docker_project_build={
-                "verify_script": "scripts/verify-version.sh",
-                "images": {
-                    "extended": {
-                        "platform": "linux/amd64", "dockerfile": "Dockerfile",
-                        "args": {"UPSTREAM_VERSION": {"version": True}},
-                        "check": True, "smoke": [["/bin/sh", "-ec", "test -x /bin/sh"]],
-                    }
-                },
-                "notes": {"labels": {"extended": "Extended image"}},
-            },
         )
+        (self.repo / ".github/docker-project-build.json").write_text(json.dumps({
+            "verify_script": "scripts/verify-version.sh",
+            "images": {
+                "extended": {
+                    "platform": "linux/amd64", "dockerfile": "Dockerfile",
+                    "args": {"UPSTREAM_VERSION": {"version": True}},
+                    "check": True, "smoke": [["/bin/sh", "-ec", "test -x /bin/sh"]],
+                }
+            },
+            "notes": {"labels": {"extended": "Extended image"}},
+        }))
         (self.repo / "Dockerfile").write_text(
             "FROM alpine:3.22\nARG UPSTREAM_VERSION\nRUN test \"$UPSTREAM_VERSION\" = 2.3.4\n"
         )
@@ -109,7 +109,8 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.assertEqual(release["on"], {"push": {"branches": ["main"]}, "workflow_dispatch": ""})
         self.assertIn("prepare", release["jobs"])
         self.assertIn("promote-latest", release["jobs"])
-        policy = json.loads((self.repo / ".github/release.json").read_text())
+        controller = script.release_controller()
+        policy = controller.policy_at(controller.Git(self.repo), "HEAD")
         self.assertEqual(policy["publication"]["release_paths"], [
             "version", "revision", "Dockerfile", ".github/release.json",
             "scripts/verify-version.sh", ".github/docker-project-build.json",
@@ -145,11 +146,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                 ))
             plan = script.resolve_plan()
             build = script.read_build_spec(plan)
-            controller = script.release_controller()
-            directory = self.repo / ".github" / "release.json"
-            publication = controller.publication(
-                json.loads(directory.read_text()), "2.3.4", "r0",
-            )
+            publication = controller.publication_at(controller.Git(), "HEAD")
             digest = "sha256:" + "a" * 64
             with (
                 mock.patch.object(controller, "GitHub"),
@@ -181,6 +178,51 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             self.assertEqual(publish.call_args.args[-1], {"extended": digest})
             self.assertEqual(draft_notes, [""])
             output.assert_called_once_with("promote_latest", "true")
+
+    def test_build_declaration_and_hook_are_exclusive_and_commit_scoped(self):
+        self.numbered()
+        controller = self.import_script("release")
+        git = controller.Git(self.repo)
+        declaration = self.repo / ".github/docker-project-build.json"
+        hook = self.repo / ".github/scripts/docker-image-project.sh"
+        initial = git.text("rev-parse", "HEAD")
+        original = json.loads(declaration.read_text())
+
+        def commit():
+            self.git("add", ".")
+            self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "commit", "-qm", "Change build inputs")
+            return git.text("rev-parse", "HEAD")
+
+        declaration.unlink()
+        with self.assertRaisesRegex(controller.PreparationError, "exactly one"):
+            controller.publication_at(git, commit())
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(controller.publication_at(git, commit())["release_paths"], [
+            "version", "revision", "Dockerfile", ".github/release.json",
+            ".github/scripts/docker-image-project.sh",
+        ])
+        declaration.write_text(json.dumps(original))
+        with self.assertRaisesRegex(controller.PreparationError, "exactly one"):
+            controller.publication_at(git, commit())
+        hook.unlink()
+        entry = original["images"]["extended"]
+        entry["context"] = "scripts"
+        declaration.write_text(json.dumps(original))
+        with self.assertRaisesRegex(controller.PreparationError, "repository root"):
+            controller.publication_at(git, commit())
+        entry["context"] = "."
+        declaration.write_text(json.dumps(original))
+        self.assertEqual(controller.publication_at(git, initial), controller.publication_at(git, commit()))
+        for path in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*",
+                     "missing/Dockerfile"):
+            with self.subTest(path=path):
+                original["images"]["extended"]["dockerfile"] = path
+                declaration.write_text(json.dumps(original))
+                with self.assertRaises(controller.PreparationError):
+                    controller.publication_at(git, commit())
+        self.assertIn("scripts/verify-version.sh",
+                      controller.publication_at(git, initial)["release_paths"])
 
     def test_numbered_single_image_draft_has_one_generated_distribution_section(self):
         self.numbered()
@@ -297,7 +339,7 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         )
         rules = (self.repo / ".dockerignore").read_text().splitlines()
         self.assertLess(rules.index("tests/**"), rules.index("!tests/*.rs"))
-        self.assertGreater(rules.index("**/.git"), rules.index("!tests/fixtures/**"))
+        self.assertGreater(rules.index("**/.git"), rules.index("!tests/fixtures/public/**"))
         tool = shutil.which("actionlint")
         self.assertIsNotNone(tool)
         subprocess.run([tool, ".github/workflows/docker-release.yml"],
@@ -323,39 +365,37 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         self.assertIn("PATH", exported)
         self.assertFalse(exported.intersection(credential_names))
 
-    def test_context_for_copy_only_includes_declared_paths(self):
+    def test_docker_migrates_old_release_targets_without_dropping_arm(self):
+        self.render(release_type="docker", docker_quality_platforms=[],
+                    docker_release_platforms=["linux/amd64", "linux/arm64"])
+        answers = yaml.safe_load((self.repo / ".copier-answers.yml").read_text())
+        self.assertNotIn("docker_release_platforms", answers)
+        self.assertEqual(answers["docker_quality_targets"], ["amd64", "arm64-native"])
+        self.assertIn('platforms: "linux/amd64,linux/arm64"',
+                      (self.repo / ".github/workflows/docker-release.yml").read_text())
+
+    def test_docker_rejects_loss_of_existing_release_targets(self):
+        result = self.copy(release_type="docker", docker_quality_targets=["amd64"],
+                           docker_release_platforms=["linux/amd64", "linux/arm64"])
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("docker_quality_targets", result.stdout + result.stderr)
+
+    def test_legacy_context_cannot_override_the_common_rules(self):
         self.render(
             release_type="docker",
             docker_version_scheme="upstream-revision",
-            docker_build_context_rules=["!docker/", "docker/**", "!docker/ffmpeg.sh"],
+            docker_build_context_rules=["!private.sh", "!../hidden", "!.env"],
         )
         self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
         self.assertEqual(self.yaml("docker-release.yml")["on"], {"push": {"branches": ["main"]}, "workflow_dispatch": ""})
         rules = (self.repo / ".dockerignore").read_text().splitlines()
-        self.assertIn("!docker/ffmpeg.sh", rules)
-        self.assertNotIn("!docker/**", rules)
+        self.assertFalse({"!private.sh", "!../hidden", "!.env"}.intersection(rules))
+        answers = yaml.safe_load((self.repo / ".copier-answers.yml").read_text())
+        self.assertNotIn("docker_build_context_rules", answers)
 
-    def test_python_context_matches_narrow_source_copy(self):
-        self.render(
-            use_python=True,
-            docker_build_context_rules=["!Dockerfile.dev", "!README.md",
-                                       "src/**", "!src/*.py"],
-        )
-        rules = (self.repo / ".dockerignore").read_text().splitlines()
-        for name in ("!Dockerfile.dev", "!README.md", "!.python-version",
-                     "!pyproject.toml", "!uv.lock", "!src/*.py"):
-            self.assertIn(name, rules)
-        self.assertGreater(rules.index("src/**"), rules.index("!src/**"))
-        self.assertGreater(rules.index("**/.env.*"), rules.index("!src/*.py"))
-
-    def test_unsafe_script_or_context_is_rejected(self):
-        for answers in (
-            {"rust_packaged_smoke_script": ".git/test.py"},
-            {"docker_build_context_rules": ["!../hidden"]},
-        ):
-            with self.subTest(answers=answers):
-                result = self.copy(release_type="docker", use_rust=True, **answers)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_unsafe_script_is_rejected(self):
+        result = self.copy(release_type="docker", use_rust=True, rust_packaged_smoke_script=".git/test.py")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get("REPO_TEMPLATE_DOCKER_ENGINE") == "1", "Docker engine opt-in")
     def test_numbered_pipeline_real_docker_quality(self):
@@ -367,6 +407,8 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
             original = path.read_text()
             self.assertIn('"extended"', original)
             path.write_text(original.replace('"extended"', json.dumps(name)))
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qam", "Use an isolated image name")
         self.addCleanup(subprocess.run, ["docker", "image", "rm", f"repo-template-{name}:pr"],
                         capture_output=True, check=False)
         subprocess.run(

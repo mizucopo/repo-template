@@ -148,12 +148,14 @@ def release_notes(git, gh, plan, releases, supplement=""):
     )
 
 
-{% if release_type == 'docker-project' and docker_project_build %}def remove_legacy_docker_summary(git, plan, supplement):
+{% if release_type == 'docker-project' %}def remove_legacy_docker_summary(git, plan, supplement):
     if "## " not in supplement:
         return supplement
     # Match the entire summary emitted by the legacy declarative builder,
     # including the configured labels, immutable refs and registry link.
     spec = Path(git.root, ".github/docker-project-build.json")
+    if not spec.is_file():
+        return supplement
     notes = json.loads(spec.read_text()).get("notes", {})
     introduction = notes.get("introduction", "")
     lines = [f"## {notes.get('heading', 'Docker images')}", ""]
@@ -220,7 +222,7 @@ def release_notes(git, gh, plan, releases, supplement=""):
             supplement = body[link.end() :]
         else:
             return release_notes(git, gh, plan, gh.pages("/releases"), body)
-{% if release_type == 'docker-project' and docker_project_build %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
+{% if release_type == 'docker-project' %}    supplement = remove_legacy_docker_summary(git, plan, supplement)
 {% endif %}    return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 

@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  {{ 'docker-quality-checks' if docker_project_build else 'docker-project-quality-checks' }}:
+  {{ 'docker-quality-checks' if docker_version_scheme != 'semver' else 'docker-project-quality-checks' }}:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
