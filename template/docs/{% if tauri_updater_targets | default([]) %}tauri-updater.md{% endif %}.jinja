@@ -51,6 +51,10 @@ Apple Silicon で旧 Cask からの移行、署名拒否時の旧版保持、同
 {% endif -%}
 ## 共通ダイアログを組み込む
 
+{% if 'x86_64-unknown-linux-gnu' in tauri_updater_targets -%}
+Linux x86_64 の AppImage を更新する既存アプリでは、`src-tauri/src/appimage.rs` を取り込み、生成された `lib.rs` と同様に `download_appimage` と `install_appimage` を登録します。署名と版を検証した新版を元の AppImage と同じファイルシステムに準備し、実行権限を引き継いで同期してから元のパスに置き換えます。{% if tauri_updater_targets | length > 1 %}他の OS で使うプラグインのダウンロード・インストール権限は `src-tauri/capabilities/updater-install.json` に分けています。{% endif %}
+
+{% endif -%}
 `src/lib/updater.ts` の `startUpdater(isBusy)` を、メイン画面をマウントしたあとに一度だけ呼びます。戻り値の関数を、配信や編集中などの作業状態が変わるたびに呼びます。作業中の定義と見た目はアプリ側で設定してください。インストール開始後に新たな処理が始まらないよう、アプリ側の起動経路も確認してください。
 
 {% if 'aarch64-apple-darwin' in tauri_updater_targets -%}

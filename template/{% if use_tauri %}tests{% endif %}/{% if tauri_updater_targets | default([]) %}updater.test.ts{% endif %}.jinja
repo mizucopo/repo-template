@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 
-import { relaunch } from "@tauri-apps/plugin-process";
+{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
+{% if linux_appimage %}import { BundleType, getBundleType } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+{% endif %}import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startUpdater } from "../src/lib/updater.js";
 
-vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
+{% if linux_appimage %}vi.mock("@tauri-apps/api/app", { spy: true });
+vi.mock("@tauri-apps/api/core", { spy: true });
+{% endif %}vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 
 // jsdom implements the open attribute but omits the native dialog methods.
@@ -27,7 +32,8 @@ const checkMock = vi.mocked(check);
 
 function offer(version = "1.2.3") {
   const update = {
-    version,
+{% if linux_appimage %}    rid: 7,
+{% endif %}    version,
     currentVersion: "1.2.2",
     close: vi.fn().mockResolvedValue(undefined),
     download: vi.fn().mockResolvedValue(undefined),
@@ -56,7 +62,8 @@ describe("startup updater", () => {
     document.body.replaceChildren();
     localStorage.clear();
     vi.resetAllMocks();
-  });
+{% if linux_appimage %}    vi.mocked(getBundleType).mockResolvedValue(BundleType.Nsis);
+{% endif %}  });
 
   it("renders immediately and silently skips an unavailable connection or release", async () => {
     checkMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(null);
@@ -134,7 +141,39 @@ describe("startup updater", () => {
     expect(update.install).toHaveBeenCalledOnce();
   });
 
-  it("keeps the dialog open after invalid download signature", async () => {
+{% if linux_appimage %}  it("keeps the verified AppImage while busy and only relaunches after replacement", async () => {
+    vi.mocked(getBundleType).mockResolvedValue(BundleType.AppImage);
+    const update = offer();
+    let busy = false;
+    const refresh = await start(() => busy);
+    vi.mocked(invoke)
+      .mockImplementationOnce(async () => {
+        busy = true;
+        refresh();
+        return 11;
+      })
+      .mockRejectedValueOnce(new Error("write failed"))
+      .mockResolvedValueOnce(undefined);
+    getButton("更新して再起動").click();
+    await vi.waitFor(() => expect(getButton("更新して再起動").disabled).toBe(false));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("download_appimage", { rid: 7 });
+    busy = false;
+    refresh();
+    getButton("更新して再起動").click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toContain("適用できません"),
+    );
+    expect(relaunch).not.toHaveBeenCalled();
+    getButton("更新して再起動").click();
+    await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(invoke).toHaveBeenNthCalledWith(2, "install_appimage", { rid: 11 });
+    expect(invoke).toHaveBeenNthCalledWith(3, "install_appimage", { rid: 11 });
+    expect(update.download).not.toHaveBeenCalled();
+    expect(update.install).not.toHaveBeenCalled();
+  });
+
+{% endif %}  it("keeps the dialog open after invalid download signature", async () => {
     const update = offer();
     update.download.mockRejectedValueOnce(new Error("invalid signature"));
     await start();

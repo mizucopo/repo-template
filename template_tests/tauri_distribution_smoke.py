@@ -36,6 +36,9 @@ with tempfile.TemporaryDirectory() as directory:
             while time.monotonic() < deadline:
                 if ready.exists() and (status := ready.read_text()):
                     assert status == os.environ.get("TAURI_EXPECTED", "ready"), status
+                    if status == "partial-write":
+                        os.killpg(app.pid, signal.SIGKILL)
+                        app.wait(timeout=10)
                     break
                 if app.poll() is not None:
                     raise RuntimeError(f"Packaged Tauri app exited with {app.returncode}")
@@ -52,13 +55,25 @@ with tempfile.TemporaryDirectory() as directory:
 
 APPIMAGE_READY = '''#[tauri::command]
 fn fixture_ready(app: tauri::AppHandle) {
-    use tauri_plugin_updater::{Error, UpdaterExt};
+    use tauri::Manager;
+    use tauri_plugin_updater::Error;
     let version = &app.package_info().version;
-    let status = if let Ok(path) = std::env::var("TAURI_MANIFEST") {
+    let status = if let Ok(mode) = std::env::var("TAURI_WRITE_FAILURE") {
+        let installed = std::path::PathBuf::from(app.env().appimage.unwrap());
+        let result = appimage::replace(&installed, |staged| {
+            std::fs::write(staged, b"incomplete")?;
+            if mode == "kill" {
+                std::fs::write(std::env::var_os("TAURI_FIXTURE_READY").unwrap(), "partial-write")?;
+                loop { std::thread::park(); }
+            }
+            Err(std::io::Error::other("interrupted write").into())
+        });
+        assert!(matches!(result, Err(Error::Io(_))));
+        format!("{version}:write-failed")
+    } else if let Ok(path) = std::env::var("TAURI_MANIFEST") {
         let manifest = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let update = app.updater().unwrap().restore_update(manifest).unwrap().unwrap();
         let bytes = std::fs::read(std::env::var("TAURI_PACKAGE").unwrap()).unwrap();
-        match update.install(bytes) {
+        match appimage::install(&app, manifest, &bytes) {
             Ok(()) => format!("{version}:installed"),
             Err(Error::Minisign(_)) => format!("{version}:bad-signature"),
             Err(Error::SignedVersionMismatch { .. }) => format!("{version}:bad-version"),
@@ -116,7 +131,7 @@ fn fixture_ready() {
     }
 }
 
-''') + backend.read_text(encoding="utf-8").replace("generate_handler![greet]", "generate_handler![greet, fixture_ready]"),
+''') + backend.read_text(encoding="utf-8").replace("generate_handler![", "generate_handler![fixture_ready, "),
         encoding="utf-8",
     )
     workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
@@ -126,9 +141,17 @@ fn fixture_ready() {
     frontend = root / "src/main.ts"
     if appimage:
         # Exercise the real updater with local release bytes, without querying GitHub.
-        frontend.write_text(frontend.read_text().replace("startUpdater(() => false);", "void startUpdater;"))
+        frontend.write_text(
+            'import { BundleType, getBundleType } from "@tauri-apps/api/app";\n'
+            + frontend.read_text().replace("startUpdater(() => false);", "void startUpdater;")
+        )
     with frontend.open("a", encoding="utf-8") as stream:
-        stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
+        if appimage:
+            stream.write('\nwindow.addEventListener("load", async () => {\n'
+                         '  if ((await getBundleType()) === BundleType.AppImage) await invoke("fixture_ready");\n'
+                         '});\n')
+        else:
+            stream.write('\nwindow.addEventListener("load", () => { void invoke("fixture_ready"); });\n')
 
 
 def number_fixture(root, run_id):
@@ -184,29 +207,39 @@ def verify_appimage_upgrade(root, env, scratch, git, verify, package, signed_bui
     verify.verify_signature(old, old_signature, updater.key, previous)
     installed = scratch / "Installed.AppImage"
     shutil.copy2(old, installed)
+    installed.chmod(0o751)
 
     def digest(path):
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").digest()
 
-    def launch(expected, update=None):
+    def launch(expected, update=None, failure=None):
         launch_env = {**env, "TAURI_EXPECTED": expected, "APPIMAGE_EXTRACT_AND_RUN": "1",
                       "WEBKIT_DISABLE_DMABUF_RENDERER": "1"}
         if update:
             path = scratch / "latest.json"
             path.write_text(json.dumps(update))
             launch_env.update(TAURI_MANIFEST=str(path), TAURI_PACKAGE=str(package))
+        if failure:
+            launch_env["TAURI_WRITE_FAILURE"] = failure
         subprocess.run(["dbus-run-session", "--", "xvfb-run", "-a", sys.executable,
                         "scripts/verify-launch.py", str(installed)], cwd=root, env=launch_env,
                        timeout=120, check=True)
 
     wrong_pair = {**linux, "signature": old_signature.read_text()}
-    launch(previous + ":bad-signature", {**manifest, "platforms": {"linux-x86_64": wrong_pair}})
-    assert digest(installed) == digest(old)
-    launch(previous + ":bad-version", {**manifest, "version": "9.9.9"})
-    assert digest(installed) == digest(old)
+    for expected, update, failure in (
+        (previous + ":bad-signature", {**manifest, "platforms": {"linux-x86_64": wrong_pair}}, None),
+        (previous + ":bad-version", {**manifest, "version": "9.9.9"}, None),
+        (previous + ":write-failed", None, "error"),
+        ("partial-write", None, "kill"),
+    ):
+        launch(expected, update, failure)
+        assert digest(installed) == digest(old)
+        assert installed.stat().st_mode & 0o777 == 0o751
+        launch(previous)
     launch(previous + ":installed", manifest)
     assert digest(installed) == digest(package)
+    assert installed.stat().st_mode & 0o777 == 0o751
     launch(VERSION)
     print(f"Verified AppImage {previous} -> {VERSION}, including signature and version rejection")
 
@@ -304,6 +337,7 @@ def build(root, target, runner_os, bash_path, scratch):
         assert package == assets / name and package.stat().st_size > 0
         if appimage:
             assert not any(step_id.endswith("-zip") for step_id in outputs)
+            subprocess.run([bash_path, "-ec", "npm run test:run"], cwd=root, env=env, check=True)
             signed_build = next(s["run"] for s in job["steps"] if s["name"] == "Build signed Linux updater bundle")
             verify_appimage_upgrade(root, env, scratch, git, verify, package, signed_build, key)
             return

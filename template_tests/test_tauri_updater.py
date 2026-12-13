@@ -138,6 +138,19 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout)
                 capability = json.loads((project / "src-tauri/capabilities/updater.json").read_text())
                 self.assertEqual(capability["platforms"], expected)
+                installer = project / "src-tauri/capabilities/updater-install.json"
+                self.assertEqual(installer.exists(), LINUX in targets and len(targets) > 1)
+                guide = (project / "docs/tauri-updater.md").read_text()
+                self.assertEqual("updater-install.json" in guide, installer.exists())
+                self.assertEqual("install_appimage" in guide, LINUX in targets)
+                self.assertEqual("updater:allow-install" in capability["permissions"], LINUX not in targets)
+                if installer.exists():
+                    direct = json.loads(installer.read_text())
+                    self.assertEqual(direct["platforms"], [os for os in expected if os != "linux"])
+                    self.assertEqual(direct["permissions"], ["updater:allow-download", "updater:allow-install"])
+                self.assertEqual((project / "src-tauri/src/appimage.rs").exists(), LINUX in targets)
+                for path in ("src/lib/updater.ts", "src-tauri/src/lib.rs"):
+                    self.assertEqual("install_appimage" in (project / path).read_text(), LINUX in targets)
                 for path in ("src-tauri/Cargo.toml", "src-tauri/src/lib.rs"):
                     self.assertEqual('target_os = "linux"' in (project / path).read_text(), LINUX in targets)
                 release, pr = [project / f".github/workflows/tauri-{name}.yml"
