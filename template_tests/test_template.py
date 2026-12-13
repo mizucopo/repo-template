@@ -3585,7 +3585,10 @@ except m.PreparationError as exc:
         self.assertNotIn("tauri_package_name", (destination / ".copier-answers.yml").read_text())
 
     def test_unmapped_release_input_blocks_upgrade(self):
-        result, _ = self.copy_template(
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (destination / ".copier-answers.yml").write_text("release_type: docker-project\n")
+        result = self.copy_template_into(
+            destination,
             "use_docker=true", "release_type=docker-project",
             "docker_project_release_paths=[Dockerfile, scripts/custom.sh]",
         )
@@ -3593,11 +3596,13 @@ except m.PreparationError as exc:
         self.assertIn("公開パス", result.stdout)
 
     def test_invalid_docker_build_paths_fail(self):
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (destination / ".copier-answers.yml").write_text("release_type: docker-project\n")
         for name in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*"):
             with self.subTest(name=name):
                 spec = {"images": {"extended": {"dockerfile": name}}}
-                result, _ = self.copy_template(
-                    "use_docker=true", "release_type=docker-project",
+                result = self.copy_template_into(
+                    destination, "use_docker=true", "release_type=docker-project",
                     "docker_version_scheme=upstream-revision",
                     f"docker_project_build={json.dumps(spec)}",
                 )

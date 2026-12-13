@@ -237,6 +237,19 @@ class DockerCommonizationTest(unittest.TestCase):
             "--base", str(base), "--head", str(project), "--template", str(template),
         ], check=True)
 
+    def test_policy_can_replay_retired_project_answers_in_empty_directory(self):
+        project = self.render(
+            release_type="docker-project", docker_project_version_scheme="upstream-revision",
+            docker_project_build={"images": {"extended": {"dockerfile": "Dockerfile"}}},
+            docker_project_release_paths=["version", "revision", "Dockerfile"],
+        )
+        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+        self.assertEqual(answers["release_type"], "docker")
+        self.assertEqual(answers["docker_version_scheme"], "upstream-revision")
+        self.assertNotIn("docker_project_build", answers)
+        self.assertNotIn("docker_project_release_paths", answers)
+        self.assertIn("linux/amd64,linux/arm64", self.workflows(project, "docker-release").read_text())
+
     def test_legacy_docker_answers_preserve_platforms_and_python_tags(self):
         project = self.render(
             release_type="docker", docker_project_version_scheme="upstream-revision",

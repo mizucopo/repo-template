@@ -360,13 +360,14 @@ docker_version_scheme:
   help: "Docker の採番方式（通常、上流タグ＋改訂、Python 版付き上流タグ＋改訂）"
   validator: >-
     {% from 'compose.jinja' import root with context %}
-    {% if (root ~ '/.copier-answers.yml') | fileglob and
-          ((root ~ '/.github/docker-project-build.json') | fileglob or
-           (root ~ '/.github/scripts/docker-image-project.sh') | fileglob) %}
+    {# Policy replays the old answers in an empty directory, without project inputs. #}
+    {% if (root ~ '/.copier-answers.yml') | fileglob %}
+    {% if (root ~ '/.github/docker-project-build.json') | fileglob or
+          (root ~ '/.github/scripts/docker-image-project.sh') | fileglob %}
     旧 Docker ビルド定義と公開フックをルートの Dockerfile と tests/docker_release_checks.sh・tests/docker_smoke.sh に移行し、旧ファイルと旧回答を整理してください。
-    {% endif %}
-    {% if docker_project_build or docker_project_release_paths %}
+    {% elif docker_project_build or docker_project_release_paths %}
     旧 Dockerfile のビルド定義と公開パスを移行し、旧回答を削除してください。
+    {% endif %}
     {% endif %}
     {% if docker_version_scheme != 'semver' and (use_chrome_extension or use_tauri) %}
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
