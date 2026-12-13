@@ -47,6 +47,9 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertFalse((project / ".github/scripts/tauri-updater.py").exists())
         self.assertFalse((project / "docs/tauri-updater.md").exists())
         self.assertFalse((project / "src/lib/updater.ts").exists())
+        self.assertFalse((project / "src/lib/update-preferences.ts").exists())
+        self.assertFalse((project / "src-tauri/src/update_policy.rs").exists())
+        self.assertFalse((project / "src-tauri/src/update_commands.rs").exists())
         self.assertFalse((project / "tests/updater.test.ts").exists())
         workflow = (project / ".github/workflows/tauri-build.yml").read_text()
         self.assertNotIn("TAURI_SIGNING", workflow)
@@ -168,19 +171,19 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout)
                 capability = json.loads((project / "src-tauri/capabilities/updater.json").read_text())
                 self.assertEqual(capability["platforms"], expected)
-                installer = project / "src-tauri/capabilities/updater-install.json"
-                self.assertEqual(installer.exists(), LINUX in targets and len(targets) > 1)
+                # No platform should expose a direct installer or restart around the Rust gate.
+                self.assertEqual(capability["permissions"], ["updater:allow-check"])
+                self.assertFalse((project / "src-tauri/capabilities/updater-install.json").exists())
                 guide = (project / "docs/tauri-updater.md").read_text()
-                self.assertEqual("updater-install.json" in guide, installer.exists())
-                self.assertEqual("install_appimage" in guide, LINUX in targets)
-                self.assertEqual("updater:allow-install" in capability["permissions"], LINUX not in targets)
-                if installer.exists():
-                    direct = json.loads(installer.read_text())
-                    self.assertEqual(direct["platforms"], [os for os in expected if os != "linux"])
-                    self.assertEqual(direct["permissions"], ["updater:allow-download", "updater:allow-install"])
+                for path in ("src/lib/update-preferences.ts", "src-tauri/src/update_policy.rs",
+                             "src-tauri/src/update_commands.rs"):
+                    self.assertTrue((project / path).is_file())
+                    self.assertIn(path, guide)
+                for token in ("begin_work()", "begin_update()", "skipped-update-version",
+                              "tauri-updater.skipped-version", "isBusy"):
+                    self.assertIn(token, guide)
                 self.assertEqual((project / "src-tauri/src/appimage.rs").exists(), LINUX in targets)
-                for path in ("src/lib/updater.ts", "src-tauri/src/lib.rs"):
-                    self.assertEqual("install_appimage" in (project / path).read_text(), LINUX in targets)
+                self.assertEqual("src-tauri/src/appimage.rs" in guide, LINUX in targets)
                 for path in ("src-tauri/Cargo.toml", "src-tauri/src/lib.rs"):
                     self.assertEqual('target_os = "linux"' in (project / path).read_text(), LINUX in targets)
                 release, pr = [project / f".github/workflows/tauri-{name}.yml"

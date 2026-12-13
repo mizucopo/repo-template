@@ -117,4 +117,4 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 | 公開設定、採番、再実行と復旧、配布フック、Copier 更新 | `docs/release.md` |
 | Docker のビルド入力と検査 | `docs/docker-build-context.md` |
 | Tap の通知先、資格情報、失敗時の対応 | `docs/homebrew-tap-notification.md` |
-| Updater の鍵、公開手順、共通ダイアログ | `docs/tauri-updater.md` |
+| Updater の鍵、公開手順、共通ダイアログと独自画面、スキップ設定の移行、作業と更新の排他制御 | `docs/tauri-updater.md` |
