@@ -21,6 +21,7 @@ from template_tests import test_template
 
 
 WINDOWS = "x86_64-pc-windows-msvc"
+WINDOWS_ARM = "aarch64-pc-windows-msvc"
 LINUX = "x86_64-unknown-linux-gnu"
 MACOS = "aarch64-apple-darwin"
 VERSION = "1.2.3"
@@ -87,18 +88,47 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         subprocess.run(["actionlint", str(project / ".github/workflows/tauri-build.yml")],
                        cwd=project, check=True)
 
-    def test_generated_guide_has_no_consecutive_blank_lines(self):
+    def test_guide_matches_distributed_formats_and_signed_targets(self):
         key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
-        for target in (MACOS, WINDOWS):
-            with self.subTest(target=target):
+        platforms = {
+            WINDOWS: ("Windows x64", "windows-x64.zip"),
+            WINDOWS_ARM: ("Windows ARM64", "windows-arm64.zip"),
+            LINUX: ("Linux x86_64", "linux-x86_64.zip"),
+            MACOS: ("macOS ARM64", "macos-arm64.zip"),
+        }
+        for distributed, updated, tap in (
+            (list(platforms), [LINUX, MACOS], "owner/tap"),
+            ([WINDOWS, LINUX, MACOS], [WINDOWS], "owner/tap"),
+            ([WINDOWS], [WINDOWS], ""),
+            ([LINUX], [LINUX], ""),
+            ([MACOS], [MACOS], ""),
+        ):
+            with self.subTest(distributed=distributed, updated=updated, tap=tap):
                 result, project = self.render(
-                    f"tauri_updater_targets=[{target}]",
+                    "tauri_release_targets=" + json.dumps(distributed),
+                    "tauri_updater_targets=" + json.dumps(updated),
                     f"tauri_updater_public_key={key}",
+                    f"homebrew_tap_repository={tap}",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
                 guide = (project / "docs/tauri-updater.md").read_text()
                 self.assertNotIn("\n\n\n", guide)
-                self.assertEqual("## macOS ARM64 で有効にする" in guide, target == MACOS)
+                for target, (name, archive) in platforms.items():
+                    self.assertEqual(name in guide, target in distributed, name)
+                    self.assertEqual(target in guide, target in distributed, target)
+                    zip_expected = target in distributed and not (target == LINUX and LINUX in updated)
+                    self.assertEqual(archive in guide, zip_expected, archive)
+                for token in ("NSIS", "windows-x86_64-setup.exe"):
+                    self.assertEqual(token in guide, WINDOWS in updated, token)
+                for token in ("AppImage", "linux-x86_64.AppImage"):
+                    self.assertEqual(token in guide, LINUX in updated, token)
+                for token in (".app.tar.gz", "## macOS ARM64 で有効にする", "Gatekeeper"):
+                    self.assertEqual(token in guide, MACOS in updated, token)
+                for token in ("Homebrew", "Cask", "homebrew-tap-notification.md"):
+                    self.assertEqual(token in guide, bool(tap), token)
+                self.assertEqual("auto_updates true" in guide, bool(tap) and MACOS in updated)
+                if distributed == [LINUX]:
+                    self.assertNotIn("ZIP", guide)
 
     def test_updater_repository_is_derived_and_cannot_change_silently(self):
         key = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
