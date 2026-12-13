@@ -9,7 +9,7 @@
       publish: {{ "${{ steps.prepare.outputs.publish || 'false' }}" }}
       release_sha: {{ '${{ steps.prepare.outputs.release_sha }}' }}
       release_tag: {{ '${{ steps.prepare.outputs.release_tag }}' }}
-{% if use_rust and release_type in ['standard', 'docker'] %}      rust_matrix: {{ '${{ steps.rust-matrix.outputs.rust_matrix }}' }}
+{% if use_rust and release_type in ['standard', 'docker', 'docker-project'] %}      rust_matrix: {{ '${{ steps.rust-matrix.outputs.rust_matrix }}' }}
 {% endif %}      finalized: {{ '${{ steps.tag-state.outputs.tag_exists }}' }}
       version: {{ '${{ steps.prepare.outputs.version }}' }}
     steps:
@@ -58,7 +58,7 @@
         run: |
           python3 -I .github/scripts/release.py checkout-numbered
           python3 -I .github/scripts/release.py release-tag-state
-{% if use_rust and release_type in ['standard', 'docker'] %}
+{% if use_rust and release_type in ['standard', 'docker', 'docker-project'] %}
       - name: Checkout numbering commit for Rust targets
         if: steps.prepare.outputs.publish == 'true'
         uses: {{ action('actions/checkout') }}

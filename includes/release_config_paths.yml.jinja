@@ -20,10 +20,6 @@
 {% else -%}
 {% set version_sources = [{'path': 'version', 'format': 'text'}] -%}
 {% endif -%}
-{% set release_paths = (version_sources | map(attribute='path') | list) + (['Dockerfile'] if release_type == 'docker' else [])
+{% set release_paths = (version_sources | map(attribute='path') | list) + (['Dockerfile'] if release_type in ['docker', 'docker-project'] else [])
   + (['revision'] if docker_upstream else []) -%}
-{% if release_type == 'docker-project' -%}
-{% set release_paths = release_paths + (['.github/release.json'] if docker_upstream else
-  ['Dockerfile', '.github/release.json', '.github/scripts/docker-image-project.sh']) -%}
-{% endif -%}
 {% set release_paths = release_paths | unique(case_sensitive=true) | list -%}

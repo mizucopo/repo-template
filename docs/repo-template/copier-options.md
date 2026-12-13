@@ -133,11 +133,11 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ## バージョン管理と公開
 
-公開する場合はプロジェクトに合う公開方式を一つ選びます。標準 Docker Release とプロジェクト Docker パイプラインは [Docker](#docker) を、採番・公開の手順は [リリースガイド](releases.md) を参照してください。
+公開する場合はプロジェクトに合う公開方式を一つ選びます。Docker の設定は [Docker](#docker) を、採番・公開の手順は [リリースガイド](releases.md) を参照してください。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `release_type` | `none` | 公開しない場合は `none`。公開する場合は `standard`、`docker`、`docker-project`、`tauri`、`chrome-extension` のいずれかを選びます。公開に必要な言語や Docker も有効にします。 |
+| `release_type` | `none` | 公開しない場合は `none`。公開する場合は `standard`、`docker`、`tauri`、`chrome-extension` のいずれかを選びます。公開に必要な言語や Docker も有効にします。 |
 | `project_version` | `0.1.0` | 初期版を `MAJOR.MINOR.PATCH` で指定。言語未選択なら空欄でバージョンなしにできます。Tauri 単独ではプレリリースとビルドメタデータも指定できます。 |
 
 ### 配布ターゲット
@@ -178,7 +178,7 @@ tauri_distribution_licenses: ["licenses/NOTICE.txt"]
 
 ## Docker
 
-Docker は言語構成と独立して選べます。標準構成ではプロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja) ルートの Compose ファイルは更新時に検出し、Dependabot の対象に含めます。
+Docker は言語構成と独立して選べます。プロジェクト側で `Dockerfile` を用意します。生成先の `docs/docker-build-context.md` にコンテキストの設定、品質チェックと公開前の検証手順があります。 [Docker のビルドコンテキストガイドのテンプレート](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja) ルートの Compose ファイルは更新時に検出し、Dependabot の対象に含めます。
 
 ### 基本設定と依存更新
 
@@ -188,15 +188,15 @@ Docker は言語構成と独立して選べます。標準構成ではプロジ�
 
 全構成で同じ `.dockerignore` を配布します。プロジェクトの独自ルールは追加せず、アプリのソースを `src/`、公開可能なテストデータを `tests/fixtures/public/` に配置します。必要な入力が増えたら共通の許可範囲と実ビルドテストを上流で更新します。
 
-### 標準 PR 品質チェック
+### PR 品質チェック
 
-`use_docker=true` で専用パイプラインを使わない場合、PR のビルドと Dockerfile の Dependabot 更新を自動で有効にします。PR と標準公開はルートの `Dockerfile` とコンテキスト `.` を使います。
+`use_docker=true` で PR のビルドを有効にします。ルートの `Dockerfile` とコンテキスト `.` を使用し、追加のビルド引数は必要ありません。上流タグで採番する場合は `version` と Dockerfile を一緒に更新するため、Dependabot による Dockerfile 単独の更新を生成しません。
 
 Dockerfile の `test` ステージ、`.github/scripts/docker-quality-hook.sh` は自動検出します。起動検査のスクリプトは PR と公開の両方で `--network none` を使ってください。
 
-PR では `linux/amd64` と `linux/arm64` をそれぞれネイティブの Ubuntu ランナーで検査します。両方の成功を `docker-quality-checks` で確認します。標準構成の検査対象は固定です。
+PR では `linux/amd64` と `linux/arm64` をそれぞれネイティブの Ubuntu ランナーで検査します。両方の成功を `docker-quality-checks` で確認します。検査対象は固定です。
 
-PR と標準 Docker Release は `tests/docker_smoke.sh` を自動検出し、検証するイメージ名を第1引数として渡します。従来のコンテナ起動コマンドはこのファイルに移してコミットしてから更新します。既存の品質フックで同じスクリプトを呼んでいれば重複を解消してください。
+PR と Docker Release は `tests/docker_smoke.sh` を自動検出し、検証するイメージ名を第1引数として渡します。従来のコンテナ起動コマンドはこのファイルに移してコミットしてから更新します。既存の品質フックで同じスクリプトを呼んでいれば重複を解消してください。
 
 ```bash
 #!/usr/bin/env bash
@@ -206,11 +206,11 @@ docker run --rm --network none "${1:?image}" app --version
 
 旧版の検査対象と公開対象の回答は更新時に削除されます。単一アーキテクチャのプロジェクトでは、更新前にベースイメージや取得するバイナリの ARM64 対応を確認してください。
 
-### 標準 Docker Release
+### Docker Release
 
 `release_type=docker` では main への push と main からの手動実行に対応します。公開前は `tests/docker_release_checks.sh`、イメージの検証は `tests/docker_smoke.sh` を自動検出します。
 
-GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `linux/arm64` をまとめて公開します。単一アーキテクチャ専用のイメージは [プロジェクト Docker パイプライン](#プロジェクト-docker-パイプライン) のビルド定義で対象を指定してください。
+GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `linux/arm64` をまとめて公開します。
 
 ### 公開先と共通の採番設定
 
@@ -218,11 +218,11 @@ GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `l
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `use_aws_ecr` | `false` | `use_docker=true` で表示。標準 Docker Release で `true` は Amazon ECR、`false` は Docker Hub を使います。プロジェクト Docker パイプラインは Docker Hub 専用です。 |
+| `use_aws_ecr` | `false` | `use_docker=true` で表示。標準 Docker Release で `true` は Amazon ECR、`false` は Docker Hub を使います。 |
 | `aws_account_id` | `000000000000` | `use_aws_ecr=true` で表示。公開先の AWS アカウント ID を12桁の文字列で指定します。 |
 | `aws_region` | `us-east-1` | `use_aws_ecr=true` で表示。公開先の AWS リージョン。 |
 | `docker_registry` | `docker` | Docker Hub の名前空間とログインユーザー名。Docker を使用し、ECR を使わないときに表示します。 |
-| `docker_version_scheme` | `semver` | 標準 Docker Release とプロジェクト Docker パイプラインで選びます。`semver` は通常の採番、`upstream-revision` は上流 SemVer と改訂番号、`upstream-revision-python` は Python 版付きの上流タグと改訂番号です。上流タグを使う両方式は Chrome 拡張や Tauri と併用できません。 |
+| `docker_version_scheme` | `semver` | `release_type=docker` で選びます。`semver` は通常の採番、`upstream-revision` は上流 SemVer と改訂番号、`upstream-revision-python` は Python 版付きの上流タグと改訂番号です。上流タグを使う両方式は Chrome 拡張や Tauri と併用できません。 |
 
 Python バリアント付きの上流タグを保つ標準 Docker Release の例です。公開先と上流版の設定は [リリースガイド](releases.md#採番から公開まで) を参照してください。
 
@@ -232,19 +232,14 @@ release_type: docker
 docker_version_scheme: upstream-revision-python
 ```
 
-### プロジェクト Docker パイプライン
+### docker-project からの移行
 
-標準構成と同じ `.github/workflows/docker-quality-checks.yml` と `.github/workflows/docker-release.yml` を使います。旧版の `docker-project-*.yml` を参照している手順や自動化は、更新時にこのファイル名へ切り替えます。
+旧方式の検査とビルド引数を次の手順で移します。公開済みのタグ、`version`、`revision`、`docker_version_scheme` は変更しません。
 
-```yaml
-use_docker: true
-release_type: docker-project
-docker_version_scheme: upstream-revision
-```
-
-上流タグを使うビルドは、プロジェクトの `.github/docker-project-build.json` に定義します。ビルド引数や検査、公開時の入力は同じコミットの定義を参照します。Copier の更新時にも既存ファイルを保持してください。移行前の回答と JSON が一致し、Dockerfile と検証スクリプトがすべて公開計画に残ることを確認します。
-
-詳細は生成先の [プロジェクト Docker パイプラインのガイド](../../template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27docker-project%27%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja) を参照してください。
+1. ルートの `Dockerfile` にビルド引数の既定値を用意し、ベースイメージとダウンロードする実行ファイルが両方のアーキテクチャに対応することを確認します。
+2. 版の整合性や静的検査は `tests/docker_release_checks.sh`、起動検査は `tests/docker_smoke.sh IMAGE` に移します。どちらも PR と公開前に実行します。独自の公開フックを使っている場合は標準の配布先、タグ、リリースノートで要件を満たすか確認します。
+3. 移行が済んだ `.github/docker-project-build.json` または `.github/scripts/docker-image-project.sh` を削除します。旧回答に `docker_project_build` や `docker_project_release_paths` があれば、ビルド定義と公開パスの移行を確認してから `.copier-answers.yml` の該当項目も削除し、変更をコミットします。
+4. `copier update --trust --defaults --vcs-ref HEAD -d release_type=docker` を実行します。生成されたワークフローへの参照、旧スクリプトを使うテスト、必須ジョブの名前を確認します。
 
 ## この一覧の更新
 

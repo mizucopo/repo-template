@@ -334,8 +334,8 @@ rust_release_verify_existing_script: tests/release_smoke.py
             self.assertEqual(workflow["on"], expected_triggers)
             publication = json.loads((project / policy_path).read_text())["publication"]
             self.assertNotIn("filter_release_push", publication)
-            self.assertTrue(publication["resolve_project_inputs"])
-            self.assertEqual(publication["release_paths"], ["version", "revision", ".github/release.json"])
+            self.assertNotIn("resolve_project_inputs", publication)
+            self.assertEqual(publication["release_paths"], ["version", "Dockerfile", "revision"])
 
         copied, fresh = self.copy_template(*options)
         self.assertEqual(copied.returncode, 0, copied.stdout)
@@ -344,7 +344,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         template = self.copy_template_repository()
         config = template / "copier.yml"
         github = template / "template/.github"
-        workflow = next(github.glob("workflows/*== 'docker-project'*docker-release.yml*"))
+        workflow = next(github.glob("workflows/*docker-release.yml*"))
         classification = next(github.glob("workflows/*release-classification.yml*"))
         former_classification = classification.with_name(
             classification.name.replace(
@@ -672,7 +672,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         legacy = (
             ("use_gh_actions_release", "standard", []),
             ("use_gh_actions_docker_release", "docker", ["use_docker=true"]),
-            ("use_gh_actions_docker_project_pipeline", "docker-project", ["use_docker=true"]),
+            ("use_gh_actions_docker_project_pipeline", "docker", ["use_docker=true"]),
             ("use_gh_actions_tauri_build", "tauri", ["use_tauri=true"]),
             ("use_gh_actions_chrome_extension_release", "chrome-extension", ["use_chrome_extension=true"]),
         )
@@ -3585,19 +3585,24 @@ except m.PreparationError as exc:
         self.assertNotIn("tauri_package_name", (destination / ".copier-answers.yml").read_text())
 
     def test_unmapped_release_input_blocks_upgrade(self):
-        result, _ = self.copy_template(
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (destination / ".copier-answers.yml").write_text("release_type: docker-project\n")
+        result = self.copy_template_into(
+            destination,
             "use_docker=true", "release_type=docker-project",
             "docker_project_release_paths=[Dockerfile, scripts/custom.sh]",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("scripts/custom.sh", result.stdout)
+        self.assertIn("公開パス", result.stdout)
 
     def test_invalid_docker_build_paths_fail(self):
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (destination / ".copier-answers.yml").write_text("release_type: docker-project\n")
         for name in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*"):
             with self.subTest(name=name):
                 spec = {"images": {"extended": {"dockerfile": name}}}
-                result, _ = self.copy_template(
-                    "use_docker=true", "release_type=docker-project",
+                result = self.copy_template_into(
+                    destination, "use_docker=true", "release_type=docker-project",
                     "docker_version_scheme=upstream-revision",
                     f"docker_project_build={json.dumps(spec)}",
                 )
@@ -4113,8 +4118,8 @@ except m.PreparationError as exc:
                     ("github-actions", "/"),
                 ),
             ),
-            "docker_project_pipeline": (
-                ("use_docker=true", "release_type=docker-project"),
+            "upstream_docker": (
+                ("use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"),
                 (("github-actions", "/"),),
             ),
             "docker_release": (

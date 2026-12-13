@@ -1,8 +1,6 @@
 _subdirectory: template
 
 _exclude:
-  # Keep the previously generated build declaration under project ownership.
-  - ".github/docker-project-build.json"
   - ".DS_Store"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
@@ -13,7 +11,6 @@ _exclude:
   - ".git/**"
 
 _skip_if_exists:
-  - ".github/docker-project-build.json"
   # Project-owned branding assets leave Copier management after initial generation.
   - "src-tauri/icons/**"
 
@@ -153,13 +150,17 @@ use_docker:
 # Read previous releases only for the first update. Fresh projects never publish by default.
 release_type:
   type: str
-  choices: [none, standard, docker, docker-project, tauri, chrome-extension]
+  # Policy checks replay the old answers against the new template. Accept the
+  # retired name on replay, but never offer a second Docker pipeline.
+  choices: >-
+    {{ ['none', 'standard', 'docker', 'tauri', 'chrome-extension']
+       + (['docker-project'] if release_type | default('') == 'docker-project' else []) }}
   default: >-
     {%- set selected = [] -%}
     {%- for mode, enabled in [
       ('standard', use_gh_actions_release),
       ('docker', use_gh_actions_docker_release),
-      ('docker-project', use_gh_actions_docker_project_pipeline),
+      ('docker', use_gh_actions_docker_project_pipeline),
       ('tauri', use_gh_actions_tauri_build),
       ('chrome-extension', use_gh_actions_chrome_extension_release)] -%}
     {%- if enabled is sameas true or (enabled is string and enabled == "true") -%}
@@ -317,10 +318,6 @@ use_aws_ecr:
   default: false
   when: "{{ use_docker }}"
   help: "AWS ECR を利用"
-  validator: >-
-    {% if use_aws_ecr and release_type == 'docker-project' %}
-    project Docker pipelineはDocker Hub専用です。use_aws_ecr=false を指定してください。
-    {% endif %}
 
 aws_account_id:
   type: str
@@ -363,34 +360,14 @@ docker_version_scheme:
   help: "Docker の採番方式（通常、上流タグ＋改訂、Python 版付き上流タグ＋改訂）"
   validator: >-
     {% from 'compose.jinja' import root with context %}
-    {% if docker_project_build is defined and docker_project_build is not mapping %}
-    旧版の Dockerfile と検証スクリプトの設定を確認してください。
-    {% elif docker_project_build and (root ~ '/.copier-answers.yml') | fileglob and not (root ~ '/.github/docker-project-build.json') | fileglob %}
-    旧版の .github/docker-project-build.json を復元してから更新してください。
-    {% elif docker_project_build and (not (release_type == 'docker-project' and docker_version_scheme != 'semver') or use_rust or use_python or use_chrome_extension or use_tauri) %}
-    docker_project_buildにはプレーンなversionファイルを使う単一イメージが必要です。
-    {% elif docker_project_build %}
-    {% set images = docker_project_build.get('images') %}
-    {% if images is not mapping or images.keys() | list != ['extended'] or images.extended is not mapping %}
-    旧版の Docker イメージを extended の単一ビルド宣言に移行してから更新してください。
-    {% else %}
-    {% set paths = images.values() | map(attribute='dockerfile') | list %}
-    {% if 'verify_script' in docker_project_build %}
-    {% set paths = paths + [docker_project_build.verify_script] %}
+    {# Policy replays the old answers in an empty directory, without project inputs. #}
+    {% if (root ~ '/.copier-answers.yml') | fileglob %}
+    {% if (root ~ '/.github/docker-project-build.json') | fileglob or
+          (root ~ '/.github/scripts/docker-image-project.sh') | fileglob %}
+    旧 Docker ビルド定義と公開フックをルートの Dockerfile と tests/docker_release_checks.sh・tests/docker_smoke.sh に移行し、旧ファイルと旧回答を整理してください。
+    {% elif docker_project_build or docker_project_release_paths %}
+    旧 Dockerfile のビルド定義と公開パスを移行し、旧回答を削除してください。
     {% endif %}
-    {% for path in paths %}
-    {% if path is not string or not path | regex_search('^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$') or path | lower | regex_search('(^|/)([.]{1,2}|[.]git)(/|$)') %}
-    Dockerfile と検証スクリプトには安全なリポジトリ相対パスを指定してください。
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-    {% endif %}
-    {% if release_type == 'docker-project' and docker_project_release_paths %}
-    {% from 'includes/docker_inputs.jinja' import inputs with context %}
-    {% set previous = [docker_project_release_paths] if docker_project_release_paths is string else docker_project_release_paths %}
-    {% for path in previous if path not in inputs %}
-    旧版の公開対象 {{ path }} をビルド宣言に移すか、不要なパスを整理してから更新してください。
-    {% endfor %}
     {% endif %}
     {% if docker_version_scheme != 'semver' and (use_chrome_extension or use_tauri) %}
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。

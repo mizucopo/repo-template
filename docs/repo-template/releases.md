@@ -10,7 +10,6 @@
 | --- | --- |
 | `release_type=standard` | Git タグと GitHub Release |
 | `release_type=docker` | Docker Hub または Amazon ECR のイメージと GitHub Release |
-| `release_type=docker-project` | プロジェクトの宣言やフックに従う単一の Docker Hub イメージと GitHub Release |
 | `release_type=chrome-extension` | Chrome 拡張の配布用 ZIP |
 | `release_type=tauri` | Tauri アプリの ZIP または Linux AppImage |
 
@@ -68,7 +67,7 @@ flowchart TD
     image --> release["GitHub Release を公開し、イメージの取得方法を掲載"]
 ```
 
-生成されるプロジェクト Docker パイプラインは、変更したパスにかかわらず main への push で起動し、main を指定した手動実行にも対応します。起動後に対象 PR と方式ごとの採番条件を確認します。公開計画にはビルド宣言の Dockerfile と検証スクリプト、公開設定を自動で含めます。フック方式ではルートの Dockerfile と `.github/scripts/docker-image-project.sh` を含めます。
+Docker Release は main への push と main からの手動実行に対応します。分類と採番の条件を満たす場合、ルートの `Dockerfile` から `linux/amd64` と `linux/arm64` をビルドし、同じタグで公開します。
 
 - n8n-extended と prefect-worker のような upstream-revision 構成でも、最新の対象 PR に分類ラベルがあれば、`version` の上流版を維持して `revision` を自動採番します。[n8n-extended の公開設定](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json)・[prefect-worker の公開設定](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json)
 - 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
@@ -116,6 +115,6 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 | --- | --- |
 | 公開条件、リリース分類とラベル、投稿者とメンテナーの手順 | `CONTRIBUTING.md` |
 | 公開設定、採番、再実行と復旧、配布フック、Copier 更新 | `docs/release.md` |
-| Docker イメージの宣言とフック | `docs/docker-project-pipeline.md` |
+| Docker のビルド入力と検査 | `docs/docker-build-context.md` |
 | Tap の通知先、資格情報、失敗時の対応 | `docs/homebrew-tap-notification.md` |
 | Updater の鍵、公開手順、共通ダイアログ | `docs/tauri-updater.md` |

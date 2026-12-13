@@ -432,7 +432,7 @@ class ReleaseDistributionTest(unittest.TestCase):
             (("release_type=standard", "use_rust=true"), "release.yml", True),
             (("use_docker=true", "release_type=docker", "use_rust=true"), "docker-release.yml", True),
             (("use_python=true", "use_docker=true", "release_type=docker"), "docker-release.yml", False),
-            (("use_docker=true", "release_type=docker-project"), "docker-release.yml", False),
+            (("use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"), "docker-release.yml", False),
         ]:
             with self.subTest(workflow=workflow, rust=rust):
                 result, root = helper.copy_template(*answers)
