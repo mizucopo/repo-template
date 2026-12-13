@@ -108,6 +108,15 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         enabled = self.root / "enabled"
         git(self.root, "clone", "--quiet", str(head), str(enabled))
 
+        custom["bundle"]["macOS"] = {"files": {"Resources/licenses/OFL.txt": "../OFL.txt"}}
+        config.write_text(json.dumps(custom))
+        record(head, "Add a macOS-only license to an AppImage build")
+        self.verify(enabled, head, "bundle.resources")
+        custom["plugins"]["updater"].pop("requireSignedVersion")
+        config.write_text(json.dumps(custom))
+        record(head, "Remove the signed version check")
+        self.verify(enabled, head, "requireSignedVersion")
+
         config.write_bytes(original)
         record(head, "Remove the updater plugin configuration")
         self.verify(enabled, head, "inconsistent Updater detection")

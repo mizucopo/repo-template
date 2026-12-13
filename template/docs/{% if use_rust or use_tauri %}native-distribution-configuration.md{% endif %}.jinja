@@ -21,7 +21,7 @@ python -I tests/release_smoke.py --target TARGET --output DIRECTORY --verify-exi
 スクリプトがある場合は PR で Cargo のバージョンを使い、Windows と macOS でも fmt・Clippy・テストを実行します。
 {% endif %}{% if use_tauri %}## Tauri の配布ライセンス・NOTICE
 
-`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。たとえば `bundle.resources` に `{"../licenses/NOTICE.txt": "licenses/NOTICE.txt"}` を指定します。ファイル名は `.txt` または `.md` とし、大文字・小文字を区別せず一意にします。ビルドのフックで生成するファイルも対象です。Linux と Windows の ZIP では実行ファイルの隣に配置し、AppImage と macOS では内部のファイルと元の内容を照合します。
+`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。Updater を有効にする場合は Linux AppImage にも同梱できるよう、ライセンスをすべて `bundle.resources` の `licenses/` に指定します。たとえば `bundle.resources` に `{"../licenses/NOTICE.txt": "licenses/NOTICE.txt"}` を指定します。ファイル名は `.txt` または `.md` とし、大文字・小文字を区別せず一意にします。ビルドのフックで生成するファイルも対象です。Linux と Windows の ZIP では実行ファイルの隣に配置し、AppImage と macOS では内部のファイルと元の内容を照合します。
 
 ## Tauri の配布物と起動検証
 

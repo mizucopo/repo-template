@@ -190,6 +190,12 @@ def verify_updater(tree, values):
                 r"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}", key
             ):
                 raise PolicyViolation(f"{TAURI_CONFIG}: invalid plugins.updater.pubkey")
+            if updater.get("endpoints") != [] or updater.get("requireSignedVersion") is not True:
+                raise PolicyViolation(f"{TAURI_CONFIG}: expected empty updater endpoints and requireSignedVersion=true")
+            bundle = config.get("bundle") or {}
+            mac_files = (bundle.get("macOS") or {}).get("files") or {}
+            if any(dest.removeprefix("./").startswith("Resources/licenses/") for dest in mac_files):
+                raise PolicyViolation(f"{TAURI_CONFIG}: move macOS licenses to bundle.resources for AppImage")
             enabled = True
     if values.get(UPDATER_MARKER, False) is not enabled or (enabled and values.get("release_type") != "tauri"):
         raise PolicyViolation(f"{TAURI_CONFIG}: inconsistent Updater detection; run copier update")

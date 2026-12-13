@@ -209,15 +209,23 @@ release_type:
     Rust CLI と Tauri を併用する場合は release_type=tauri または none を指定してください。
     {% endif %}
     {% if use_tauri %}
-    {% from 'tauri.jinja' import has_config, public_key, updater_configured with context %}
+    {% from 'tauri.jinja' import has_config, public_key, updater_configured, plugins with context %}
     {% if updater_configured and release_type != 'tauri' %}
     Updater には Tauri 配布が必要です。
     {% elif updater_configured and (public_key is not string or not public_key | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\Z')) %}
     src-tauri/tauri.conf.json の plugins.updater.pubkey に Tauri の公開鍵を設定してください。
+    {% elif updater_configured and (plugins.updater.get('endpoints') != [] or plugins.updater.get('requireSignedVersion') is not sameas true) %}
+    src-tauri/tauri.conf.json の plugins.updater には endpoints: [] と requireSignedVersion: true が必要です。
     {% elif tauri_updater_targets and not updater_configured and (has_config or 'tauri_updater_targets' not in _copier_conf.data) %}
     旧 Updater の公開鍵を src-tauri/tauri.conf.json の plugins.updater.pubkey に移行してください。
     {% elif updater_configured and tauri_updater_repository and tauri_updater_repository != 'mizucopo/' ~ project_name %}
     旧 Updater の公開元が mizucopo/{{ project_name }} と一致しません。配布先を確認してください。
+    {% elif updater_configured %}
+    {% set bundle = _external_data.tauri.get("bundle") or {} %}
+    {% set mac_files = (bundle.get("macOS") or {}).get("files") or {} %}
+    {% for dest in mac_files if dest.startswith(('Resources/licenses/', './Resources/licenses/')) %}
+    AppImage にも同梱するため、Resources/licenses/ のファイルを bundle.resources の licenses/ に移してください。
+    {% endfor %}
     {% endif %}
     {% endif %}
 

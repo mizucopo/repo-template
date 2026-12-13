@@ -167,7 +167,7 @@ Updater を使う場合は `src-tauri/tauri.conf.json` の `plugins.updater` に
 
 無効に戻すときは `plugins.updater` を削除して Copier を更新します。独自実装や生成済みの更新用コード、権限、依存、テスト、`.github/scripts/tauri-updater.py` が残る場合は差分を確認し、不要なものを削除します。
 
-`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
+`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。Updater を有効にする場合は Linux AppImage にも同梱できるよう、ライセンスをすべて `bundle.resources` の `licenses/` に指定します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
 
 ```json
 { "bundle": { "resources": { "../licenses/NOTICE.txt": "licenses/NOTICE.txt" } } }

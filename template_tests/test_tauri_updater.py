@@ -184,6 +184,29 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertLess(publish.index("Verify signed updater artifacts"),
                         publish.index("Finalize verified Git tag"))
 
+    def test_updater_configuration_is_checked_before_distribution(self):
+        fixture = test_template.TemplateTest()
+        self.addCleanup(fixture.doCleanups)
+        project = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = project / "src-tauri/tauri.conf.json"
+        config.parent.mkdir()
+        valid = {"pubkey": PUBLIC_KEY, "endpoints": [], "requireSignedVersion": True}
+        for overrides, files, expected in (
+            ({"endpoints": None}, {}, "endpoints"),
+            ({"requireSignedVersion": None}, {}, "requireSignedVersion"),
+            ({"endpoints": ["https://example.invalid/"]}, {}, "endpoints"),
+            ({"requireSignedVersion": False}, {}, "requireSignedVersion"),
+            ({}, {"./Resources/licenses/OFL.txt": "../OFL.txt"}, "bundle.resources"),
+        ):
+            with self.subTest(expected=expected):
+                config.write_text(json.dumps({
+                    "plugins": {"updater": {k: v for k, v in {**valid, **overrides}.items() if v is not None}},
+                    "bundle": {"macOS": {"files": files}},
+                }))
+                result = fixture.copy_template_into(project, "use_tauri=true", "release_type=tauri", overwrite=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stdout)
+
     def test_invalid_keys_are_rejected_as_public_input(self):
         keys = {
             "empty": "",
