@@ -206,6 +206,14 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
         with self.assertRaisesRegex(controller.PreparationError, "exactly one"):
             controller.publication_at(git, commit())
         hook.unlink()
+        entry = original["images"]["extended"]
+        entry["context"] = "scripts"
+        declaration.write_text(json.dumps(original))
+        with self.assertRaisesRegex(controller.PreparationError, "repository root"):
+            controller.publication_at(git, commit())
+        entry["context"] = "."
+        declaration.write_text(json.dumps(original))
+        self.assertEqual(controller.publication_at(git, initial), controller.publication_at(git, commit()))
         for path in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*",
                      "missing/Dockerfile"):
             with self.subTest(path=path):

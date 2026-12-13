@@ -830,6 +830,10 @@ class GitHub(GitHubAPI):
         and all(isinstance(entry, dict) for entry in images.values()),
         "Build declaration must match all published images",
     )
+    require(
+        all(entry.get("context", ".") == "." for entry in images.values()),
+        "Docker build context must be the repository root",
+    )
     paths = [images[name].get("dockerfile") for name in names] + [POLICY]
     if "verify_script" in spec:
         script = spec["verify_script"]

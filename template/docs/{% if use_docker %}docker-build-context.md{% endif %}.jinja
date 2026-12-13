@@ -16,7 +16,7 @@
 
 旧版で追加した入力は共通の配置に移し、Dockerfile、テスト、パスを参照する手順を合わせて更新します。ルートのコンテキストは `.` を使用します。共通設定にない入力が必要なら repo-template 側のルールとテストを更新してください。
 
-`docker buildx build --check .` と実ビルドを行い、テストステージがある場合は `docker buildx build --target test .` も確認してください。別のコンテキストを使う場合は、[Docker の除外ファイルの仕様](https://docs.docker.com/build/concepts/context/#dockerignore-files) に従って実際のビルド入力を確認します。
+`docker buildx build --check .` と実ビルドを行い、テストステージがある場合は `docker buildx build --target test .` も確認してください。
 {% if release_type != 'docker-project' %}
 ## Docker PR 検証
 

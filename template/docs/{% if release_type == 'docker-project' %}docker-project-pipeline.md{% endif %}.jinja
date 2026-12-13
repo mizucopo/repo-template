@@ -30,6 +30,10 @@ file under project ownership. Keep the existing JSON when upgrading and restore
 it from Git before updating if it is missing. Edit the JSON directly for future
 build changes. Commit exactly one of this declaration and the project hook.
 The PR and release jobs validate the same declaration before using it.
+Omit `context` or use `.` so every build uses the shared root `.dockerignore`.
+Upstream numbering uses the `docker-quality-checks` job, including projects
+using the legacy hook. When migrating a hook, update any required check
+named `docker-project-quality-checks`. SemVer projects retain that name.
 
 ```json
 {
