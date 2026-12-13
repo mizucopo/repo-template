@@ -26,7 +26,14 @@ function updateDialog(update: Update, isBusy: () => boolean) {
   versions.textContent = `現在のバージョン ${update.currentVersion} → ${update.version}`;
   status.setAttribute("role", "status");
   dialog.setAttribute("aria-labelledby", title.id);
-  dialog.append(title, versions, status, ...actions);
+  dialog.append(title, versions);
+  if (navigator.platform.startsWith("Mac")) {
+    const notice = document.createElement("p");
+    notice.textContent =
+      "更新後に macOS が起動を止めた場合は、配布元を確認してから新版の起動を許可してください。";
+    dialog.append(notice);
+  }
+  dialog.append(status, ...actions);
 
   let processing = false;
   let interrupted = false;

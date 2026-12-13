@@ -270,6 +270,7 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                 project = self.helper.create_versioned_project(
                     template, "use_tauri=true", "release_type=tauri",
                 )
+                test_template.configure_test_updater(project)
                 path = project / ".github/workflows/tauri-build.yml"
                 customized = path.read_text()
                 for original, replacement in (

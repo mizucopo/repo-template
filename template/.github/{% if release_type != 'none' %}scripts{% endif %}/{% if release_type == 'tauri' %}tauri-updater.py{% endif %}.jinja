@@ -70,7 +70,13 @@ def public_key(version):
         and updater.get("requireSignedVersion") is True,
         "The numbered base config must use the planned version and an empty updater endpoint list",
     )
-    return base64.b64decode(updater["pubkey"], validate=True)
+    public = base64.b64decode(updater["pubkey"], validate=True)
+    lines = public.splitlines()
+    require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: minisign public key"),
+            "Expected a Minisign public key in plugins.updater.pubkey")
+    packet = base64.b64decode(lines[1], validate=True)
+    require(len(packet) == 42 and packet.startswith(b"Ed"), "Expected an Ed25519 updater public key")
+    return public
 
 
 def build_config(version, destination):
@@ -193,8 +199,8 @@ class ReleaseUpdater:
         self.key = public_key(self.version)
         self.zips = [f"{prefix}-{platform}.zip" for platform in ZIP_PLATFORMS]
         self.packages = {TARGETS[target][0]: asset_name(prefix, target) for target in TARGETS}
-        self.mac_package = self.packages.get("darwin-aarch64")
-        self.mac_zip = f"{prefix}-macos-arm64.zip" if self.mac_package else None
+        self.mac_package = self.packages["darwin-aarch64"]
+        self.mac_zip = f"{prefix}-macos-arm64.zip"
         self.download_base = f"https://github.com/{REPOSITORY}/releases/download/{quote(self.tag, safe='')}"
 
     def manifest(self, directory):
@@ -218,7 +224,8 @@ class ReleaseUpdater:
         require(
             type(release.get("id")) is int and release["id"] > 0
             and release["tag_name"] == self.tag and release["draft"] is draft
-            and release["prerelease"] is False,
+            # The final PATCH corrects a stale draft flag. Public releases are immutable.
+            and type(release["prerelease"]) is bool and (draft or not release["prerelease"]),
             "Unexpected updater release identity or publication state",
         )
 
@@ -270,20 +277,18 @@ class ReleaseUpdater:
 
     def verify_local(self, directory, mac_zip=None):
         expected = self.manifest(directory)
-        if self.mac_package:
-            mac_zip = mac_zip or directory / self.mac_zip
-            require(
-                same_mac_bundle(directory / self.mac_package, mac_zip),
-                "macOS ZIP and updater archive contain different application bundles",
-            )
+        mac_zip = mac_zip or directory / self.mac_zip
+        require(
+            same_mac_bundle(directory / self.mac_package, mac_zip),
+            "macOS ZIP and updater archive contain different application bundles",
+        )
         return expected
 
     def verify_uploaded(self, release, directory, *, create_manifest=False):
         for name in self.packages.values():
             self.download(release, name, directory)
             self.download(release, name + ".sig", directory)
-        if self.mac_zip:
-            self.download(release, self.mac_zip, directory)
+        self.download(release, self.mac_zip, directory)
         expected = self.verify_local(directory)
         if create_manifest and not self.uploaded_asset(release, "latest.json"):
             path = directory / "latest.json"
@@ -319,12 +324,11 @@ class ReleaseUpdater:
     def update_draft(self, release, build_dir, directory):
         self.validate_release(release, draft=True)
         pending = {}
-        mac_zip_retained = self.mac_zip and self.uploaded_asset(release, self.mac_zip)
-        if self.mac_zip:
-            mac_zip = (
-                self.download(release, self.mac_zip, directory)
-                if mac_zip_retained else build_dir / self.mac_zip
-            )
+        mac_zip_retained = self.uploaded_asset(release, self.mac_zip)
+        mac_zip = (
+            self.download(release, self.mac_zip, directory)
+            if mac_zip_retained else build_dir / self.mac_zip
+        )
         for name in self.packages.values():
             pair = (name, name + ".sig")
             retained = [self.uploaded_asset(release, leaf) is not None for leaf in pair]
@@ -344,7 +348,7 @@ class ReleaseUpdater:
 
         # Verify the entire set before changing a draft. Once it has a manifest,
         # all its updater files must already exist and agree with the manifest.
-        expected = self.verify_local(directory, mac_zip if self.mac_zip else None)
+        expected = self.verify_local(directory, mac_zip)
         if self.uploaded_asset(release, "latest.json"):
             require(not pending, "Draft with a manifest is missing matching updater files")
             path = self.download(release, "latest.json", directory)

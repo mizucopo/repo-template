@@ -64,6 +64,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。
+- `release_type=tauri` では更新前に [Updater の公開鍵とライセンス](copier-options.md#tauri-の公開) を設定します。旧ポリシーが `inconsistent Updater detection` で拒否する移行 PR では、旧検査用に `repo_template_tauri_updater_detected: true` を回答ファイルの末尾に記載します。移行後の Copier 更新で自動的に消えます。
 - Tauri Updater の `tests/updater.test.ts` は `src/lib/updater.ts` 向けです。独自実装に置き換えている場合は製品の実装に合わせてください。
 - Tauri の認証情報保管テストは、Cargo の直接依存とテスト登録から適用を判定します。保存するアプリは更新時に `src-tauri/Cargo.toml` で `credential_store_contract` を `tests/credential_contract/contract.rs` に登録し、アダプターを3 OS の保存処理に接続してください。独自実装を含む登録手順は生成先の `docs/tauri-credentials.md` を参照してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。

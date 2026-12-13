@@ -66,7 +66,7 @@ Tauri を併用しない Rust CLI は、リリース時に Thin LTO と strip �
 | --- | --- | --- |
 | `node_version` | `24` | `.node-version` と共通の実行環境で使う Node.js バージョン。 |
 
-Vitest の設定は共通です。既定の環境は Node で、DOM が必要なテストだけファイルの先頭に `// @vitest-environment jsdom` を指定し、`jsdom` を開発依存に追加します。Tauri Updater が有効な場合は専用テストと `jsdom` を生成します。
+Vitest の設定は共通です。既定の環境は Node で、DOM が必要なテストだけファイルの先頭に `// @vitest-environment jsdom` を指定し、`jsdom` を開発依存に追加します。Tauri 配布を選ぶと専用テストと `jsdom` を生成します。
 
 `tests/setup.ts` があれば自動で読み込みます。V8 カバレッジは `npm run test:coverage` で計測でき、通常の `npm run check` では計測しません。[旧設定からの移行手順](usage.md#旧版で先に確認すること)
 
@@ -163,11 +163,9 @@ Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します�
 
 Tauri の採番コミットは `main` に保存します。公開する場合は Actions が `main` と正式タグを同時に push できる設定が必要です。
 
-Updater を使う場合は `src-tauri/tauri.conf.json` の `plugins.updater` に `pubkey`（Tauri 公開鍵）、`endpoints: []`、`requireSignedVersion: true` を設定して Copier を更新します。既存アプリでは配布済みの鍵を維持してください。公開鍵は Copier に保存しません。初期設定では Updater は無効です。配布対象の再現に使う検出結果は自動で記録され、共通ポリシーが製品の設定との一致を検証します。
+`release_type=tauri` では Linux AMD64・macOS ARM64 の Updater が必須です。新規生成時は `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` が空なので、最初の PR までにアプリ専用の Tauri 公開鍵を設定します。既存アプリは Copier 更新前に同じ場所へ公開鍵を設定し、配布済みなら従来の鍵を維持します。`endpoints: []` と `requireSignedVersion: true` が必要です。鍵は Copier の回答に保存しません。共通ポリシーで設定を検査します。
 
-無効に戻すときは `plugins.updater` を削除して Copier を更新します。独自実装や生成済みの更新用コード、権限、依存、テスト、`.github/scripts/tauri-updater.py` が残る場合は差分を確認し、不要なものを削除します。
-
-`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。Updater を有効にする場合は Linux AppImage にも同梱できるよう、ライセンスをすべて `bundle.resources` の `licenses/` に指定します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
+Linux AppImage にも同梱できるよう、ライセンスは `bundle.resources` の `licenses/` に配置します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
 
 ```json
 { "bundle": { "resources": { "../licenses/NOTICE.txt": "licenses/NOTICE.txt" } } }

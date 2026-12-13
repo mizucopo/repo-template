@@ -3,25 +3,25 @@
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
 
-{% if linux_appimage %}      - name: Build Linux AppImage
-        if: runner.os == 'Linux'{% if release_updater_targets | default([]) %} && needs.preflight.outputs.is_prerelease == 'true'{% endif %}
+{% if release_type == 'tauri' %}      - name: Build Linux AppImage
+        if: runner.os == 'Linux'{% if build_updater is defined %} && needs.preflight.outputs.is_prerelease == 'true'{% endif %}
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --bundles appimage
 
-{% if release_updater_targets | default([]) %}{{ build_updater('Linux', 'appimage') }}
-{% endif %}{% elif 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Build Linux application
+{% if build_updater is defined %}{{ build_updater('Linux', 'appimage') }}
+{% endif %}{% else %}      - name: Build Linux application
         if: runner.os == 'Linux'
         shell: bash
         run: npm run tauri -- build --target "$RUST_TARGET" --no-bundle
 
 {% endif %}      - name: Build macOS application
-        if: runner.os == 'macOS'{% if 'aarch64-apple-darwin' in release_updater_targets | default([]) %} && !({{ updater_matrix }}){% endif %}
+        if: runner.os == 'macOS'{% if build_updater is defined %} && !({{ updater_matrix }}){% endif %}
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: "-"
         run: npm run tauri -- build --target "$RUST_TARGET" --bundles app
 
-{% if 'aarch64-apple-darwin' in release_updater_targets | default([]) %}{{ build_updater('macOS', 'app') }}
+{% if build_updater is defined %}{{ build_updater('macOS', 'app') }}
 {% endif %}      - name: Create Windows distribution ZIP
         if: runner.os == 'Windows'
         id: windows-zip
@@ -68,7 +68,7 @@
             "$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
           echo "path=$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip" >> "$GITHUB_OUTPUT"
 
-{% if 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Create Linux distribution ZIP
+{% if release_type != 'tauri' %}      - name: Create Linux distribution ZIP
         if: runner.os == 'Linux'
         id: linux-zip
         shell: bash
@@ -174,7 +174,7 @@
             bash tests/gui-smoke.sh "$RUST_TARGET" "$application" "$ZIP_PATH"
           fi
 
-{% if 'x86_64-unknown-linux-gnu' in zip_targets %}      - name: Smoke test Linux distribution ZIP
+{% if release_type != 'tauri' %}      - name: Smoke test Linux distribution ZIP
         if: runner.os == 'Linux'
         shell: bash
         timeout-minutes: 5

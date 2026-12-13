@@ -1,4 +1,3 @@
-{% from "tauri.jinja" import updater_enabled with context -%}
 {% import 'includes/language_toolchain.jinja' as tools -%}
 {
 {%- if use_tauri %}
@@ -41,7 +40,7 @@
   },
 {%- if use_tauri %}
   "dependencies": {
-    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}{% if updater_enabled %},
+    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}{% if release_type == 'tauri' %},
     "@tauri-apps/plugin-updater": "^2.14.1"{% endif %}
   },
 {%- endif %}
@@ -53,7 +52,7 @@
     "@types/chrome": {{ tools.npm_dev_tools["@types/chrome"] | tojson }},
 {%- endif %}
     "@types/node": {{ tools.npm_node_types_for(node_version) | tojson }},
-{%- if updater_enabled %}
+{%- if release_type == 'tauri' %}
     "jsdom": {{ tools.npm_dev_tools["jsdom"] | tojson }},
 {%- endif %}
     "oxlint": {{ tools.npm_dev_tools["oxlint"] | tojson }},
