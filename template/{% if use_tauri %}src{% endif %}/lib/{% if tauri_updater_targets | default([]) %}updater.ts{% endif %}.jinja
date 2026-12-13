@@ -1,4 +1,7 @@
-import { relaunch } from "@tauri-apps/plugin-process";
+{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
+{% if linux_appimage %}import { BundleType, getBundleType } from "@tauri-apps/api/app";
+import { invoke, Resource } from "@tauri-apps/api/core";
+{% endif %}import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 const skippedVersionKey = "tauri-updater.skipped-version";
@@ -32,10 +35,12 @@ function updateDialog(update: Update, isBusy: () => boolean): HTMLDialogElement 
 
   let applying = false;
   let downloaded = false;
-  let installed = false;
+{% if linux_appimage %}  let appImage: Resource | undefined;
+{% endif %}  let installed = false;
   const dismiss = (): void => {
     dialog.remove();
-    void update.close().catch(() => {});
+{% if linux_appimage %}    void appImage?.close().catch(() => {});
+{% endif %}    void update.close().catch(() => {});
   };
 
   dialog.addEventListener("cancel", (event) => {
@@ -60,16 +65,27 @@ function updateDialog(update: Update, isBusy: () => boolean): HTMLDialogElement 
     status.textContent = "アップデート中…";
     try {
       if (!downloaded) {
-        await update.download(undefined, { timeout: 120_000 });
-        downloaded = true;
+{% if linux_appimage %}        if ((await getBundleType()) === BundleType.AppImage) {
+          appImage = new Resource(await invoke<number>("download_appimage", { rid: update.rid }));
+        } else {
+          await update.download(undefined, { timeout: 120_000 });
+        }
+{% else %}        await update.download(undefined, { timeout: 120_000 });
+{% endif %}        downloaded = true;
       }
       if (isBusy()) {
         status.textContent = "作業が終わってから、もう一度更新を選んでください。";
         return;
       }
       if (!installed) {
-        await update.install();
-        installed = true;
+{% if linux_appimage %}        if (appImage) {
+          await invoke("install_appimage", { rid: appImage.rid });
+          appImage = undefined;
+        } else {
+          await update.install();
+        }
+{% else %}        await update.install();
+{% endif %}        installed = true;
       }
       if (isBusy()) {
         status.textContent = "作業が終わってから、もう一度再起動を選んでください。";
