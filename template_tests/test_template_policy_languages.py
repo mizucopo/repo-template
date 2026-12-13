@@ -92,10 +92,10 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         custom["plugins"] = {"updater": {"pubkey": key, "endpoints": [], "requireSignedVersion": True}}
         custom["bundle"]["resources"] = {"../NOTICE.txt": "licenses/NOTICE.txt"}
         configured = json.dumps(custom).encode()
-        custom["plugins"]["updater"]["pubkey"] = base64.b64encode(
+        truncated = base64.b64encode(
             b"untrusted comment: minisign public key: truncated\n"
         ).decode()
-        config.write_text(json.dumps(custom))
+        config.write_bytes(configured.replace(key.encode(), truncated.encode()))
         record(head, "Paste only the public key comment")
         self.verify(base, head, "plugins.updater.pubkey")
         config.write_bytes(configured)
