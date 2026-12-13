@@ -194,9 +194,7 @@ Docker は言語構成と独立して選べます。標準構成ではプロジ�
 
 Dockerfile の `test` ステージ、`.github/scripts/docker-quality-hook.sh` は自動検出します。起動検査のスクリプトは PR と公開の両方で `--network none` を使ってください。
 
-| 変数名 | 既定値 | 何が変わるか・選び方 |
-| --- | --- | --- |
-| `docker_quality_targets` | `[]` | `amd64`、`arm64-native`、`arm64-qemu` から選択します。ARM64 はいずれか一方だけ選べます。空なら Ubuntu 単一ジョブです。 |
+PR では `linux/amd64` と `linux/arm64` をそれぞれネイティブの Ubuntu ランナーで検査します。両方の成功を `docker-quality-checks` で確認します。標準構成の検査対象は固定です。
 
 PR と標準 Docker Release は `tests/docker_smoke.sh` を自動検出し、検証するイメージ名を第1引数として渡します。従来のコンテナ起動コマンドはこのファイルに移してコミットしてから更新します。既存の品質フックで同じスクリプトを呼んでいれば重複を解消してください。
 
@@ -206,13 +204,13 @@ set -euo pipefail
 docker run --rm --network none "${1:?image}" app --version
 ```
 
-旧回答からの初回更新では、検証対象、ARM64 の実行方式、上流タグの形式を自動変換します。従来の検査対象が空で公開対象が明示されていた場合、初期値には公開対象を使います。旧版の検査対象と公開対象が異なって更新を拒否されたら、両者を確認し、旧版で先に対象をそろえてください。
+旧版の検査対象と公開対象の回答は更新時に削除されます。単一アーキテクチャのプロジェクトでは、更新前にベースイメージや取得するバイナリの ARM64 対応を確認してください。
 
 ### 標準 Docker Release
 
 `release_type=docker` では main への push と main からの手動実行に対応します。公開前は `tests/docker_release_checks.sh`、イメージの検証は `tests/docker_smoke.sh` を自動検出します。
 
-`docker_quality_targets` は PR 検査と標準 Docker 公開の両方に適用します。`amd64` は `linux/amd64`、`arm64-native` と `arm64-qemu` は `linux/arm64` に対応します。指定を空にすると、どちらもランナーの既定環境を使用します。PR の対象を変更すると公開先も変わるので、更新前に公開中のアーキテクチャを確認してください。
+GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `linux/arm64` をまとめて公開します。単一アーキテクチャ専用のイメージは [プロジェクト Docker パイプライン](#プロジェクト-docker-パイプライン) のビルド定義で対象を指定してください。
 
 ### 公開先と共通の採番設定
 
@@ -235,6 +233,8 @@ docker_version_scheme: upstream-revision-python
 ```
 
 ### プロジェクト Docker パイプライン
+
+標準構成と同じ `.github/workflows/docker-quality-checks.yml` と `.github/workflows/docker-release.yml` を使います。旧版の `docker-project-*.yml` を参照している手順や自動化は、更新時にこのファイル名へ切り替えます。
 
 ```yaml
 use_docker: true

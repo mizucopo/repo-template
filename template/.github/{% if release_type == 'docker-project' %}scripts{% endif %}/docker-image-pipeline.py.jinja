@@ -49,7 +49,10 @@ def project_env() -> dict[str, str]:
     return {
         key: value
         for key, value in os.environ.items()
-        if key not in {"GH_TOKEN", "DOCKERHUB_TOKEN"}
+        if key not in {
+            "GH_TOKEN", "GITHUB_TOKEN", "DOCKERHUB_TOKEN", "DOCKER_TOKEN",
+            "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        }
     }
 
 
@@ -434,6 +437,11 @@ def build_quality(plan, version, spec):
             platform = (("--platform", entry["platform"]) if "platform" in entry else ())
             command("docker", "run", "--rm", *platform, "--entrypoint", program, "--",
                     image_ref, *args, env=project_env())
+        if Path("tests/docker_smoke.sh").is_file():
+            env = project_env()
+            if "platform" in entry:
+                env["DOCKER_DEFAULT_PLATFORM"] = entry["platform"]
+            command("bash", "--", "tests/docker_smoke.sh", image_ref, env=env)
         refs[name] = image_ref
 
 

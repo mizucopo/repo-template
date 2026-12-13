@@ -320,7 +320,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         legacy_answer = "docker_project_filter_release_push"
         legacy_skip = "docker_skip_classify"
         answers_path = ".copier-answers.yml"
-        workflow_path = ".github/workflows/docker-project-release.yml"
+        workflow_path = ".github/workflows/docker-release.yml"
         classification_path = ".github/workflows/release-classification.yml"
         policy_path = ".github/release.json"
         expected_triggers = {"push": {"branches": ["main"]}, "workflow_dispatch": ""}
@@ -344,7 +344,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         template = self.copy_template_repository()
         config = template / "copier.yml"
         github = template / "template/.github"
-        workflow = next(github.glob("workflows/*docker-project-release.yml*"))
+        workflow = next(github.glob("workflows/*== 'docker-project'*docker-release.yml*"))
         classification = next(github.glob("workflows/*release-classification.yml*"))
         former_classification = classification.with_name(
             classification.name.replace(
@@ -2218,138 +2218,61 @@ except m.PreparationError as exc:
                 )
                 self.assertEqual(check_result.returncode, 0, check_result.stdout)
 
-    def test_docker_release_platform_selection_controls_build_and_emulation(self) -> None:
-        selections = {
-            "unspecified": ((), None, False),
-            "empty": (("docker_quality_targets=[]",), None, False),
-            "amd64": (
-                ("docker_quality_targets=[amd64]",),
-                'platforms: "linux/amd64"',
-                False,
-            ),
-            "arm64": (
-                ("docker_quality_targets=[arm64-qemu]",),
-                'platforms: "linux/arm64"',
-                True,
-            ),
-            "both": (
-                ("docker_quality_targets=[amd64,arm64-native]",),
-                'platforms: "linux/amd64,linux/arm64"',
-                True,
-            ),
-        }
+    def test_docker_release_publishes_all_pr_targets_with_qemu(self) -> None:
         for use_ecr in (False, True):
-            for name, (selection, expected_platforms, needs_qemu) in selections.items():
-                with self.subTest(ecr=use_ecr, selection=name):
-                    result, destination = self.copy_template(
-                        "use_docker=true",
-                        "release_type=docker",
-                        f"use_aws_ecr={str(use_ecr).lower()}",
-                        *selection,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stdout)
-                    workflow = (
-                        destination / ".github/workflows/docker-release.yml"
-                    ).read_text()
-                    build_step = workflow.split("      - name: Build candidate image\n", 1)[1]
-                    build_step = build_step.split("      - name:", 1)[0]
-                    self.assertIn(
-                        "if: steps.release-state.outputs.tag_exists != 'true'",
-                        build_step,
-                    )
-                    if expected_platforms is None:
-                        self.assertNotIn("platforms:", workflow)
-                    else:
-                        self.assertIn(expected_platforms, build_step)
-                    self.assertEqual("Set up QEMU" in workflow, needs_qemu)
-                    if needs_qemu:
-                        self.assertIn(
-                            "      - name: Set up QEMU\n"
-                            "        if: steps.release-state.outputs.tag_exists != 'true'",
-                            workflow,
-                        )
-                        self.assertLess(
-                            workflow.index("      - name: Set up QEMU"),
-                            workflow.index("      - name: Set up Docker Buildx"),
-                        )
-                        qemu_step = workflow.split("      - name: Set up QEMU\n", 1)[1]
-                        qemu_step = qemu_step.split("      - name:", 1)[0]
-                        self.assertIn("platforms: arm64", qemu_step)
-                        self.assertRegex(
-                            qemu_step, r"docker/setup-qemu-action@[0-9a-f]{40}"
-                        )
-
-                    # Promotion must copy the complete published manifest, without
-                    # rebuilding it or filtering it to the current runner's platform.
-                    latest_script = self.workflow_step_script(
-                        destination, "docker-release.yml", "Publish latest image"
-                    )
-                    self.assertEqual(latest_script.strip(),
-                        'docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"')
-                    promotion = workflow.split("  promote-latest:\n", 1)[1]
-                    self.assertNotIn("Set up QEMU", promotion)
-                    self.assertNotIn("platforms:", promotion)
-
-    def test_docker_release_platform_selection_rejects_unsupported_platforms(self) -> None:
-        for platforms in (
-            "[linux/arm/v7]",
-            "[windows/amd64]",
-            "[linux/amd64,linux/riscv64]",
-        ):
-            with self.subTest(platforms=platforms):
-                result, _ = self.copy_template(
-                    "use_docker=true",
-                    "release_type=docker",
-                    f"docker_quality_targets={platforms}",
+            with self.subTest(ecr=use_ecr):
+                result, destination = self.copy_template(
+                    "use_docker=true", "release_type=docker",
+                    f"use_aws_ecr={str(use_ecr).lower()}",
                 )
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("docker_quality_targets", result.stdout)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                workflows = destination / ".github/workflows"
+                pr = yaml.safe_load((workflows / "docker-quality-checks.yml").read_text())
+                matrix = pr["jobs"]["docker-quality-platforms"]["strategy"]["matrix"]["include"]
+                targets = [item["platform"] for item in matrix]
+                self.assertEqual(targets, ["linux/amd64", "linux/arm64"])
+                jobs = yaml.safe_load((workflows / "docker-release.yml").read_text())["jobs"]
+                steps = jobs["release"]["steps"]
+                build = next(s for s in steps if s.get("id") == "build-image")
+                self.assertEqual(build["with"]["platforms"].split(","), targets)
+                self.assertEqual(build["if"], "steps.release-state.outputs.tag_exists != 'true'")
+                qemu = next(s for s in steps if s.get("name") == "Set up QEMU")
+                self.assertEqual(qemu["if"], build["if"])
+                self.assertRegex(qemu["uses"], r"docker/setup-qemu-action@[0-9a-f]{40}")
+                self.assertEqual(qemu["with"]["platforms"], "arm64")
+                buildx = next(s for s in steps if s.get("name") == "Set up Docker Buildx")
+                self.assertLess(steps.index(qemu), steps.index(buildx))
+                latest = self.workflow_step_script(
+                    destination, "docker-release.yml", "Publish latest image"
+                )
+                self.assertEqual(latest.strip(),
+                    'docker buildx imagetools create --prefer-index=false --tag "$IMAGE_REPOSITORY:latest" "$IMAGE_REPOSITORY:$TAG"')
+                self.assertNotIn("platforms", str(jobs["promote-latest"]))
+                self.assertNotIn("setup-qemu", str(jobs["promote-latest"]))
 
-    def test_docker_release_platform_selection_survives_updates_and_can_be_cleared(
-        self,
-    ) -> None:
+    def test_copier_update_retires_docker_quality_targets(self) -> None:
         template = self.copy_template_repository()
-        self.commit_repository(template, "template with Docker release platforms")
-        project = self.create_versioned_project(
-            template, "use_docker=true", "release_type=docker"
-        )
-        answers_path = project / ".copier-answers.yml"
-        workflow_path = project / ".github/workflows/docker-release.yml"
-        native_workflow = workflow_path.read_text()
-        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
-
-        # Existing projects have no saved answer for the newly added question.
-        answers_path.write_text(
-            answers_path.read_text().replace("docker_quality_targets: []\n", "")
-        )
-        self.commit_repository(project, "answers without platform selection")
-        updated = self.update_versioned_project(project)
-        self.assertEqual(updated.returncode, 0, updated.stdout)
-        self.assertEqual(workflow_path.read_text(), native_workflow)
-        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
-        self.commit_repository(project, "default to native platform")
-
-        updated = self.update_versioned_project(
-            project, "docker_quality_targets=[amd64,arm64-native]"
-        )
-        self.assertEqual(updated.returncode, 0, updated.stdout)
-        self.assertIn(
-            "docker_quality_targets:\n- amd64\n- arm64-native\n",
-            answers_path.read_text(),
-        )
-        multi_platform_workflow = workflow_path.read_text()
-        self.assertIn('platforms: "linux/amd64,linux/arm64"', multi_platform_workflow)
-        self.assertIn("Set up QEMU", multi_platform_workflow)
-        self.commit_repository(project, "select both platforms")
-
-        updated = self.update_versioned_project(project)
-        self.assertEqual(updated.returncode, 0, updated.stdout)
-        self.assertEqual(workflow_path.read_text(), multi_platform_workflow)
-
-        updated = self.update_versioned_project(project, "docker_quality_targets=[]")
-        self.assertEqual(updated.returncode, 0, updated.stdout)
-        self.assertEqual(workflow_path.read_text(), native_workflow)
-        self.assertIn("docker_quality_targets: []\n", answers_path.read_text())
+        config = template / "copier.yml"
+        current = config.read_text()
+        config.write_text(current + "\ndocker_quality_targets:\n  type: yaml\n  default: []\n")
+        self.commit_repository(template, "Template with configurable Docker platforms")
+        projects = [
+            self.create_versioned_project(
+                template, "use_docker=true", "release_type=docker",
+                f"docker_quality_targets={targets}",
+            )
+            for targets in ("[]", "[amd64,arm64-qemu]", "[amd64,arm64-native]")
+        ]
+        config.write_text(current)
+        self.commit_repository(template, "Standardize Docker targets")
+        for project in projects:
+            self.assertIn("docker_quality_targets:", (project / ".copier-answers.yml").read_text())
+            updated = self.update_versioned_project(project)
+            self.assertEqual(updated.returncode, 0, updated.stdout)
+            self.assertNotIn("docker_quality_targets:", (project / ".copier-answers.yml").read_text())
+            workflows = project / ".github/workflows"
+            self.assertIn("ubuntu-24.04-arm", (workflows / "docker-quality-checks.yml").read_text())
+            self.assertIn('platforms: "linux/amd64,linux/arm64"', (workflows / "docker-release.yml").read_text())
 
     def test_docker_hub_ignores_legacy_login_and_image_overrides(
         self,
@@ -3669,12 +3592,7 @@ except m.PreparationError as exc:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scripts/custom.sh", result.stdout)
 
-    def test_invalid_docker_targets_and_build_paths_fail(self):
-        result, _ = self.copy_template(
-            "use_docker=true", "docker_quality_targets=[arm64-native,arm64-qemu]",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("ARM64", result.stdout)
+    def test_invalid_docker_build_paths_fail(self):
         for name in ("../Dockerfile", ".git/config", "docker/./Dockerfile", "docker/*"):
             with self.subTest(name=name):
                 spec = {"images": {"extended": {"dockerfile": name}}}
@@ -4001,7 +3919,6 @@ except m.PreparationError as exc:
         workflows_without_external_actions = {"repo-template-policy-target.yml"}
         read_only_pr_workflows = {
             "chrome-extension-quality-checks.yml",
-            "docker-project-quality-checks.yml",
             "docker-quality-checks.yml",
             "pr-quality-checks.yml",
             "release-classification.yml",
@@ -4033,7 +3950,7 @@ except m.PreparationError as exc:
             ),
             "docker_project": (
                 ("use_docker=true", "release_type=docker-project"),
-                {"docker-project-quality-checks.yml", "docker-project-release.yml"},
+                {"docker-quality-checks.yml", "docker-release.yml"},
             ),
             "python_audit": (
                 ("use_python=true",),

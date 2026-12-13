@@ -112,7 +112,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             ("docker-release.yml", ("release_type=docker",)),
             ("docker-release.yml", ("release_type=docker", "use_aws_ecr=true")),
             ("docker-release.yml", ("release_type=docker", "use_rust=true")),
-            ("docker-project-release.yml", ("release_type=docker-project",)),
+            ("docker-release.yml", ("release_type=docker-project",)),
         ]
         for name, answers in cases:
             with self.subTest(name=name, answers=answers):
@@ -227,9 +227,6 @@ class ReleaseTemplateTest(unittest.TestCase):
             tauri + ("use_rust=true",),
             docker,
             docker + ("use_aws_ecr=true",),
-            docker + (
-                'docker_quality_targets=["amd64","arm64-qemu"]',
-            ),
             ("use_chrome_extension=true", "release_type=standard"),
             ("use_tauri=true", "release_type=standard"),
             (
@@ -274,7 +271,7 @@ class ReleaseTemplateTest(unittest.TestCase):
                     if "release_type=tauri" in answers:
                         checked_paths.append(".github/workflows/tauri-build.yml")
                     if "release_type=docker-project" in answers:
-                        checked_paths.append(".github/workflows/docker-project-quality-checks.yml")
+                        checked_paths.append(".github/workflows/docker-quality-checks.yml")
                     for path in checked_paths:
                         self.assertTrue((root / path).is_file(), path)
                         info = subprocess.run(
@@ -683,7 +680,7 @@ jobs:
                 ("use_tauri=true", "release_type=tauri"),
             ),
             (
-                "docker-project-release.yml",
+                "docker-release.yml",
                 (
                     "use_python=false",
                     "use_docker=true",
@@ -932,7 +929,7 @@ else:
                 ),
             ),
             (
-                "docker-project-release.yml",
+                "docker-release.yml",
                 (
                     "use_python=false",
                     "use_docker=true",

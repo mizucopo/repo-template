@@ -352,34 +352,6 @@ docker_registry:
     Docker Hub のユーザー名を入力してください。
     {% endif %}
 
-docker_quality_targets:
-  type: str
-  multiselect: true
-  choices: [amd64, arm64-native, arm64-qemu]
-  default: >-
-    {%- set targets = [] -%}
-    {%- set previous = docker_quality_platforms | default([]) -%}
-    {%- if release_type == 'docker' and not previous -%}
-    {%- set previous = docker_release_platforms | default([]) -%}
-    {%- endif -%}
-    {%- for platform in previous if previous is not string -%}
-    {%- set _ = targets.append('amd64' if platform == 'linux/amd64' else 'arm64-' ~ (docker_quality_arm_mode | default('native'))) -%}
-    {%- endfor -%}
-    {{ targets | tojson }}
-  when: "{{ use_docker and release_type != 'docker-project' }}"
-  help: "Docker の PR 検査と標準公開の共通対象（未選択ならランナーの既定）"
-  validator: >-
-    {% if docker_quality_platforms is string %}
-    docker_quality_targets を配列で指定してください。
-    {% elif 'arm64-native' in docker_quality_targets and 'arm64-qemu' in docker_quality_targets %}
-    ARM64 の検証は native または QEMU の一方を選択してください。
-    {% elif release_type == 'docker' and docker_release_platforms is defined %}
-    {% from 'includes/docker_platforms.jinja' import platforms with context %}
-    {% if docker_release_platforms is string or docker_release_platforms | sort != platforms | sort %}
-    旧版の公開対象と docker_quality_targets が異なります。更新前に検査と公開の対象をそろえてください。
-    {% endif %}
-    {% endif %}
-
 docker_version_scheme:
   type: str
   choices: [semver, upstream-revision, upstream-revision-python]

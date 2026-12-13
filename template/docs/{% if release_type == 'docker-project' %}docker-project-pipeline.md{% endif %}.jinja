@@ -2,6 +2,10 @@
 
 Select use_docker and release_type=docker-project. Set docker_registry, project_name and DOCKERHUB_TOKEN. This Docker Hub pipeline is exclusive with other publication workflows and the standard Docker quality workflow. Setup, numbering and recovery follow [release.md](release.md).
 
+The generated workflows are `.github/workflows/docker-quality-checks.yml`
+and `.github/workflows/docker-release.yml`. Update any references to the
+former `docker-project-*.yml` files when upgrading.
+
 ## Declaration
 
 `.github/release.json` declares the version sources and the `extended` image with its immutable tag. The mutable `latest` alias does not participate in number collisions. The workflow starts on pushes to `main` regardless of changed paths and supports manual runs from `main`. Publication requires the latest eligible squash-merged PR to meet the classification rules in [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類).
@@ -51,8 +55,11 @@ named `docker-project-quality-checks`. SemVer projects retain that name.
 }
 ```
 
-The common pipeline checks and builds the image, runs the smoke argv entries,
-and stages the tested image. After validation it issues the Git tag, promotes the verified digest to the immutable image tag, and verifies that tag. A thin optional `verify_script` may
+The common pipeline checks and builds the image and runs the declared smoke commands.
+When `tests/docker_smoke.sh` exists, PR and release checks also run
+`bash tests/docker_smoke.sh IMAGE` with the built image name and, when declared,
+`DOCKER_DEFAULT_PLATFORM`. A failure stops the job before publication.
+The release job stages the tested image. After validation it issues the Git tag, promotes the verified digest to the immutable image tag, and verifies that tag. A thin optional `verify_script` may
 assert product inputs that cannot be represented as a fixed Dockerfile line; it
 receives the exact version as its first argument and runs before quality builds
 without publication tokens. The pipeline tracks its path automatically. It must not build or publish images.

@@ -432,7 +432,7 @@ class ReleaseDistributionTest(unittest.TestCase):
             (("release_type=standard", "use_rust=true"), "release.yml", True),
             (("use_docker=true", "release_type=docker", "use_rust=true"), "docker-release.yml", True),
             (("use_python=true", "use_docker=true", "release_type=docker"), "docker-release.yml", False),
-            (("use_docker=true", "release_type=docker-project"), "docker-project-release.yml", False),
+            (("use_docker=true", "release_type=docker-project"), "docker-release.yml", False),
         ]:
             with self.subTest(workflow=workflow, rust=rust):
                 result, root = helper.copy_template(*answers)
@@ -440,7 +440,7 @@ class ReleaseDistributionTest(unittest.TestCase):
                 source = (root / ".github/workflows" / workflow).read_text()
                 self.assertEqual(source.count("release.py distribution"), 1)
                 self.assertEqual('BUILD_RUST_BINARY: "true"' in source, rust)
-                self.assertEqual('RELEASE_DRAFT: "true"' in source, rust or workflow == "docker-release.yml")
+                self.assertEqual('RELEASE_DRAFT: "true"' in source, rust or "release_type=docker" in answers)
                 self.assertFalse((root / "_release_distribution.yml").exists())
 
     def test_generated_non_rust_docker_failures_keep_draft_and_resume_with_same_id(self):
