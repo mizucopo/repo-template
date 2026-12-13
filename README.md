@@ -39,7 +39,7 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 
 ### Docker を併用する
 
-`use_docker=true` で、全プロジェクト共通の `.dockerignore` を生成し、更新後も共通ポリシーで一致を検査します。標準構成の PR ではリポジトリ直下の `Dockerfile` を AMD64 と ARM64 の両方で検査します。標準 Docker 公開も同じ2種類が対象です。単一アーキテクチャ専用のイメージには `release_type=docker-project` を使用します。起動検証は任意です。Dockerfile は手動で用意します。
+`use_docker=true` で、全プロジェクト共通の `.dockerignore` を生成し、更新後も共通ポリシーで一致を検査します。リポジトリ直下に `Dockerfile` を用意してください。PR は AMD64 と ARM64 のネイティブランナーでビルドし、`release_type=docker` で公開するときは両方を同じタグにまとめます。旧構成は [移行手順](docs/repo-template/copier-options.md#docker-project-からの移行) を参照してください。
 
 ## テンプレートを変更する
 

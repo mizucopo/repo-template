@@ -61,9 +61,8 @@
     "github_release": true,
 {% if release_type == 'tauri' and tauri_release_commit == 'tag' %}    "tauri_tag_numbering": true,
 {% endif %}{% if python_standard_release %}    "python_tag_numbering": "auto",
-{% endif %}{% if release_type == 'docker-project' and docker_upstream %}    "resolve_project_inputs": true,
 {% endif %}{# Match the generated Prettier printWidth of 100, including the property and comma. #}    "release_paths": {{ release_paths_json if (release_paths_json | length) + 22 <= 100 else (release_paths | tojson(indent=2) | indent(4)) }},
-{% if use_rust and release_type in ['standard', 'docker'] %}    "rust": {
+{% if use_rust and release_type in ['standard', 'docker', 'docker-project'] %}    "rust": {
       "targets": {{ native_targets | list | tojson(indent=2) | indent(6) }},
       "smoke_args": ["--help"],
       "stage_command": []

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,6 +102,39 @@ class DockerCommonizationTest(unittest.TestCase):
         self.assertIn('run: test "$PLATFORM_RESULT" = success', text)
         self.lint(workflow)
 
+    def test_publication_checks_both_platforms_at_the_verified_digest(self):
+        project = self.render(release_type="docker", docker_registry="example", project_name="sample")
+        release = yaml.load(self.workflows(project, "docker-release").read_text(), Loader=yaml.BaseLoader)
+        steps = release["jobs"]["release"]["steps"]
+        verify = next(s for s in steps if s.get("name") == "Verify candidate platforms")
+        publish = next(s for s in steps if s.get("name", "").startswith("Finalize Git tag"))
+        self.assertLess(steps.index(verify), steps.index(publish))
+        self.assertEqual(verify["if"], "steps.release-state.outputs.tag_exists != 'true'")
+        self.assertIn("steps.verified-image.outputs.digest", verify["env"]["DIGEST"])
+        self.assertEqual(verify["shell"], "bash")
+        docker = project / "docker"
+        docker.write_text(
+            '#!/bin/sh\n'
+            'test "$*" = "buildx imagetools inspect --raw example/sample@$DIGEST" || exit 1\n'
+            'printf "%s" "$INDEX"\n'
+        )
+        docker.chmod(0o755)
+        for platforms, ok in [
+            (["arm64", "amd64", "unknown"], True),
+            (["amd64"], False), (["arm64"], False), (["amd64", "amd64"], False),
+            ([], False), (None, False),
+        ]:
+            with self.subTest(platforms=platforms):
+                index = {} if platforms is None else {"manifests": [
+                    {"platform": {"os": "unknown" if arch == "unknown" else "linux",
+                                  "architecture": arch}} for arch in platforms
+                ]}
+                env = {**os.environ, "PATH": f"{project}:{os.environ['PATH']}",
+                       **verify["env"], "DIGEST": "sha256:" + "a" * 64, "INDEX": json.dumps(index)}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", verify["run"]],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+
     def test_buildx_detection_requires_a_named_test_stage_and_valid_output(self):
         project = self.render()
         quality = self.workflows(project, "docker-quality-checks")
@@ -143,63 +177,65 @@ class DockerCommonizationTest(unittest.TestCase):
             self.assertNotIn("DOCKER_SMOKE_COMMAND", text)
             self.lint(path, queue=workflow == "docker-release")
 
-    def test_upgrade_preserves_build_inputs_and_drops_old_list(self):
+    def test_legacy_pipeline_upgrade_requires_transferring_project_inputs(self):
         import test_template
 
         helper = test_template.TemplateTest()
         self.addCleanup(helper.doCleanups)
         template = helper.copy_template_repository()
-        config = template / "copier.yml"
-        current = config.read_text()
-        previous = current.replace('  - ".github/docker-project-build.json"\n', "")
-        config.write_text(previous.replace("docker_version_scheme:", """docker_project_build:
-  type: yaml
-  default: {}
-docker_project_release_paths:
-  type: yaml
-  default: []
-docker_version_scheme:"""))
-        legacy = template / "template/.github/{% if docker_project_build %}docker-project-build.json{% endif %}.jinja"
-        legacy.write_text("{{ docker_project_build | tojson(indent=2) }}\n")
-        helper.commit_repository(template, "Generate build declaration from answers")
-        spec = {"images": {"extended": {"dockerfile": "images/Dockerfile"}},
-                "verify_script": "scripts/verify.sh"}
+        answers = template / "template/{{ _copier_conf.answers_file }}.jinja"
+        current = answers.read_text()
+        answers.write_text(current.replace("{{ answers|", "{{ _copier_answers|"))
+        legacy = template / "template/.github/scripts/docker-image-pipeline.py.jinja"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text("# retired project pipeline\n")
+        helper.commit_repository(template, "Previous Docker pipeline")
         project = helper.create_versioned_project(
             template, "use_python=false", "use_docker=true", "release_type=docker-project",
-            "docker_version_scheme=upstream-revision",
-            "docker_project_release_paths=[images/Dockerfile, scripts/verify.sh]",
-            f"docker_project_build={json.dumps(spec)}",
+            "docker_version_scheme=upstream-revision-python",
         )
-        declaration = project / ".github/docker-project-build.json"
-        original = declaration.read_bytes()
-        self.assertEqual(json.loads(original), spec)
-        config.write_text(current)
+        saved = project / ".copier-answers.yml"
+        self.assertEqual(yaml.safe_load(saved.read_text())["release_type"], "docker-project")
+        (project / "Dockerfile").write_text("FROM scratch\n")
+        (project / "version").write_text("3.9.6-python3.14\n")
+        (project / "revision").write_text("r7\n")
+        helper.commit_repository(project, "Preserve upstream version and revision")
+        base = project.parent / "base"
+        shutil.copytree(project, base, ignore=shutil.ignore_patterns(".git"))
         legacy.unlink()
-        helper.commit_repository(template, "Transfer build declaration to project")
-        declaration.unlink()
-        helper.commit_repository(project, "Missing build declaration")
-        blocked = helper.update_versioned_project(project)
-        self.assertNotEqual(blocked.returncode, 0)
-        self.assertIn(".github/docker-project-build.json", blocked.stdout)
-        declaration.write_bytes(original)
-        helper.commit_repository(project, "Restore build declaration")
+        answers.write_text(current)
+        helper.commit_repository(template, "Unify Docker releases")
+
+        for path in (".github/docker-project-build.json", ".github/scripts/docker-image-project.sh"):
+            with self.subTest(path=path):
+                binding = project / path
+                binding.write_text("{}\n")
+                helper.commit_repository(project, "Retain a project input")
+                blocked = helper.update_versioned_project(project)
+                self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+                self.assertIn("tests/docker_smoke.sh", blocked.stdout)
+                binding.unlink()
+                helper.commit_repository(project, "Transfer project inputs")
+
         result = helper.update_versioned_project(project)
         self.assertEqual(result.returncode, 0, result.stdout)
-        answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-        self.assertNotIn("docker_project_release_paths", answers)
-        self.assertNotIn("docker_project_build", answers)
-        self.assertEqual(declaration.read_bytes(), original)
-        (project / "images").mkdir(exist_ok=True)
-        (project / "images/Dockerfile").write_text("FROM scratch\n")
-        (project / "scripts").mkdir(exist_ok=True)
-        (project / "scripts/verify.sh").write_text("#!/bin/sh\n")
-        helper.commit_repository(project, "Adopt project inputs")
-        controller, _ = self.release(project)
-        policy = controller.policy_at(controller.Git(project), "HEAD")
-        self.assertEqual(policy["publication"]["release_paths"], [
-            "version", "revision", "images/Dockerfile", ".github/release.json",
-            "scripts/verify.sh", ".github/docker-project-build.json",
-        ])
+        self.assertEqual(yaml.safe_load(saved.read_text())["release_type"], "docker")
+        self.assertFalse((project / ".github/scripts/docker-image-pipeline.py").exists())
+        self.assertEqual((project / "version").read_text(), "3.9.6-python3.14\n")
+        self.assertEqual((project / "revision").read_text(), "r7\n")
+        self.assertFalse(list(project.rglob("*.rej")))
+        # The policy only accepts canonical sources. The local template is
+        # needed for Copier itself, so normalize the test snapshots afterwards.
+        for checkout in (base, project):
+            file = checkout / ".copier-answers.yml"
+            data = yaml.safe_load(file.read_text())
+            data["_src_path"] = "https://github.com/mizucopo/repo-template.git"
+            file.write_text(yaml.safe_dump(data))
+            helper.commit_repository(checkout, "Record canonical template source")
+        subprocess.run([
+            sys.executable, "-I", str(base / ".github/scripts/check-template-policy.py"),
+            "--base", str(base), "--head", str(project), "--template", str(template),
+        ], check=True)
 
     def test_legacy_docker_answers_preserve_platforms_and_python_tags(self):
         project = self.render(
@@ -243,7 +279,7 @@ docker_version_scheme:"""))
         plan = controller.publication(policy, "3.5.0", "r3")
         self.assertEqual(plan["images"][0]["tag"], "3.5.0-r3")
         self.assertEqual(plan["latest_image"], "extended")
-        self.assertEqual(plan["release_paths"], ["version", "revision", ".github/release.json"])
+        self.assertEqual(plan["release_paths"], ["version", "Dockerfile", "revision"])
 
     def test_standard_docker_can_adopt_legacy_upstream_revisions(self):
         default = self.render(release_type="docker")

@@ -26,7 +26,7 @@
 
 **Rerunnable release**: Publication of the numbering commit whose tag and existing deliverables are checked before resuming missing work. Completed releases remain immutable.
 
-**Project Docker image pipeline**: Shared numbering, image ownership checks and publication for a single Docker Hub image using a build declaration or project-owned quality, publish and notes hooks.
+**Docker release**: A root Dockerfile is checked on native AMD64 and ARM64 runners. One Buildx invocation publishes both platforms under a single candidate digest before tag finalization. Version schemes determine numbering independently of the build.
 
 **Homebrew Tap notification**: Optional notification after a completed stable Tauri release. The separate Tap verifies assets and publishes Casks.
 

@@ -132,6 +132,19 @@ jobs:
           GH_TOKEN: {{ '${{ github.token }}' }}
           BUILT_IMAGE_DIGEST: {{ '${{ steps.build-image.outputs.digest }}' }}
         run: python3 -I .github/scripts/release.py image-stage-verify
+      - name: Verify candidate platforms
+        if: steps.release-state.outputs.tag_exists != 'true'
+        shell: bash
+        env:
+          DIGEST: {{ '${{ steps.verified-image.outputs.digest }}' }}
+          EXPECTED_PLATFORMS: '{{ platforms | list | tojson }}'
+        run: |
+          docker buildx imagetools inspect --raw "{{ image_repository }}@$DIGEST" |
+            jq -es --argjson expected "$EXPECTED_PLATFORMS" '
+              length == 1 and
+              ([.[0].manifests[].platform | select(.os != "unknown") | .os + "/" + .architecture]
+               | sort == ($expected | sort))
+            '
       - name: Smoke test candidate image
         if: steps.release-state.outputs.tag_exists != 'true'
         env:

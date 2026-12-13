@@ -28,7 +28,7 @@ class TemplateCIRunnerTest(unittest.TestCase):
             with self.subTest(workers=len(lanes)):
                 self.assertTrue(all(lanes))
                 self.assertEqual(Counter(test.id() for lane in lanes for test in lane), expected)
-                fixture = "test_docker_project_pipeline.DockerProjectPipelineTest."
+                fixture = "test_tauri_release_monitor.TauriReleaseMonitorTest."
                 self.assertEqual(sum(any(test.id().startswith(fixture) for test in lane) for lane in lanes), 1)
                 numbering = "test_release.NumberMainTest."
                 self.assertGreater(sum(any(test.id().startswith(numbering) for test in lane) for lane in lanes), 1)

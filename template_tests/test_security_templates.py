@@ -147,7 +147,7 @@ echo create >> "$TEST_CALLS"
             (["release_type=standard"], 3),
             (["use_docker=true", "release_type=docker"], 3),
             (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 3),
-            (["use_docker=true", "release_type=docker-project"], 4),
+            (["use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"], 3),
             (["use_rust=true", "release_type=standard"], 5),
             (["use_rust=true", "use_tauri=true"], 4),
             ([
