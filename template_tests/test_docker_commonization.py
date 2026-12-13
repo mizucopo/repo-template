@@ -140,15 +140,58 @@ class DockerCommonizationTest(unittest.TestCase):
             self.lint(path, queue=workflow == "docker-release")
 
     def test_upgrade_preserves_build_inputs_and_drops_old_list(self):
-        project = self.render(
-            release_type="docker-project", docker_project_version_scheme="upstream-revision",
-            docker_project_release_paths=["images/Dockerfile", "scripts/verify.sh"],
-            docker_project_build={"images": {"extended": {"dockerfile": "images/Dockerfile"}},
-                                  "verify_script": "scripts/verify.sh"},
+        import test_template
+
+        helper = test_template.TemplateTest()
+        self.addCleanup(helper.doCleanups)
+        template = helper.copy_template_repository()
+        config = template / "copier.yml"
+        current = config.read_text()
+        previous = current.replace('  - ".github/docker-project-build.json"\n', "")
+        config.write_text(previous.replace("docker_version_scheme:", """docker_project_build:
+  type: yaml
+  default: {}
+docker_project_release_paths:
+  type: yaml
+  default: []
+docker_version_scheme:"""))
+        legacy = template / "template/.github/{% if docker_project_build %}docker-project-build.json{% endif %}.jinja"
+        legacy.write_text("{{ docker_project_build | tojson(indent=2) }}\n")
+        helper.commit_repository(template, "Generate build declaration from answers")
+        spec = {"images": {"extended": {"dockerfile": "images/Dockerfile"}},
+                "verify_script": "scripts/verify.sh"}
+        project = helper.create_versioned_project(
+            template, "use_python=false", "use_docker=true", "release_type=docker-project",
+            "docker_version_scheme=upstream-revision",
+            "docker_project_release_paths=[images/Dockerfile, scripts/verify.sh]",
+            f"docker_project_build={json.dumps(spec)}",
         )
+        declaration = project / ".github/docker-project-build.json"
+        original = declaration.read_bytes()
+        self.assertEqual(json.loads(original), spec)
+        config.write_text(current)
+        legacy.unlink()
+        helper.commit_repository(template, "Transfer build declaration to project")
+        declaration.unlink()
+        helper.commit_repository(project, "Missing build declaration")
+        blocked = helper.update_versioned_project(project)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn(".github/docker-project-build.json", blocked.stdout)
+        declaration.write_bytes(original)
+        helper.commit_repository(project, "Restore build declaration")
+        result = helper.update_versioned_project(project)
+        self.assertEqual(result.returncode, 0, result.stdout)
         answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
         self.assertNotIn("docker_project_release_paths", answers)
-        policy = json.loads((project / ".github/release.json").read_text())
+        self.assertNotIn("docker_project_build", answers)
+        self.assertEqual(declaration.read_bytes(), original)
+        (project / "images").mkdir(exist_ok=True)
+        (project / "images/Dockerfile").write_text("FROM scratch\n")
+        (project / "scripts").mkdir(exist_ok=True)
+        (project / "scripts/verify.sh").write_text("#!/bin/sh\n")
+        helper.commit_repository(project, "Adopt project inputs")
+        controller, _ = self.release(project)
+        policy = controller.policy_at(controller.Git(project), "HEAD")
         self.assertEqual(policy["publication"]["release_paths"], [
             "version", "revision", "images/Dockerfile", ".github/release.json",
             "scripts/verify.sh", ".github/docker-project-build.json",
@@ -196,7 +239,7 @@ class DockerCommonizationTest(unittest.TestCase):
         plan = controller.publication(policy, "3.5.0", "r3")
         self.assertEqual(plan["images"][0]["tag"], "3.5.0-r3")
         self.assertEqual(plan["latest_image"], "extended")
-        self.assertIn(".github/scripts/docker-image-project.sh", plan["release_paths"])
+        self.assertEqual(plan["release_paths"], ["version", "revision", ".github/release.json"])
 
     def test_standard_docker_can_adopt_legacy_upstream_revisions(self):
         default = self.render(release_type="docker")
@@ -232,14 +275,15 @@ class DockerCommonizationTest(unittest.TestCase):
             self.assertFalse(plan["is_prerelease"])
         self.lint(workflow_path, queue=True)
 
-    def test_optional_tag_prefix_and_dockerhub_credential(self):
+    def test_old_tag_prefix_is_retired_and_dockerhub_credential_is_preserved(self):
         project = self.render(
             release_type="docker",
             docker_release_tag_prefix="v",
         )
         controller, policy = self.release(project)
         plan = controller.publication(policy, "1.2.3")
-        self.assertEqual(plan["release_tag"], "v1.2.3")
+        self.assertEqual(plan["release_tag"], "1.2.3")
+        self.assertNotIn("docker_release_tag_prefix", (project / ".copier-answers.yml").read_text())
         self.assertEqual(plan["images"][0]["tag"], "1.2.3")
         workflow = self.workflows(project, "docker-release").read_text()
         self.assertIn("${{ secrets.DOCKERHUB_TOKEN }}", workflow)

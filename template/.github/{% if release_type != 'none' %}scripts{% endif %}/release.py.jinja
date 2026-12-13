@@ -808,7 +808,44 @@ class GitHub(GitHubAPI):
                 yield sha, associations[sha]
 
 
-def policy_at(git, commit):
+{% if release_type == 'docker-project' %}def project_inputs(git, commit, publish):
+    """Resolve project-owned inputs from the same tree as the release policy."""
+    declaration = ".github/docker-project-build.json"
+    hook = ".github/scripts/docker-image-project.sh"
+    data = git.blob(commit, declaration, optional=True)
+    has_hook = git.blob(commit, hook, optional=True) is not None
+    require(
+        (data is not None) != has_hook,
+        f"Commit exactly one of {declaration} and {hook}",
+    )
+    if has_hook:
+        return ["Dockerfile", POLICY, hook]
+
+    spec = json.loads(data)
+    images = spec.get("images") if isinstance(spec, dict) else None
+    names = [image["name"] for image in publish["images"]]
+    require(
+        isinstance(images, dict)
+        and set(images) == set(names)
+        and all(isinstance(entry, dict) for entry in images.values()),
+        "Build declaration must match all published images",
+    )
+    paths = [images[name].get("dockerfile") for name in names] + [POLICY]
+    if "verify_script" in spec:
+        script = spec["verify_script"]
+        require(isinstance(script, str) and script.endswith(".sh"), "Invalid verify_script")
+        paths.append(script)
+    for path in paths:
+        require(
+            re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", safe_path(path))
+            and ".git" not in path.casefold().split("/"),
+            f"Invalid Docker build input: {path!r}",
+        )
+        git.blob(commit, path)
+    return [*paths, declaration]
+
+
+{% endif %}def policy_at(git, commit):
     policy = json.loads(git.blob(commit, POLICY))
     require(
         set(policy) == {"version", "publication"},
@@ -864,7 +901,12 @@ def policy_at(git, commit):
             ),
             "Python tag-only numbering requires pyproject.toml and uv.lock",
         )
-    return policy
+{% if release_type == 'docker-project' %}    # Older numbered commits already contain the complete, frozen path list.
+    if publish.get("resolve_project_inputs"):
+        paths = [path for path in publish["release_paths"] if path != POLICY]
+        paths.extend(project_inputs(git, commit, publish))
+        publish["release_paths"] = list(dict.fromkeys(paths))
+{% endif %}    return policy
 
 
 def python_numbering_destination():

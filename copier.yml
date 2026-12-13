@@ -1,6 +1,8 @@
 _subdirectory: template
 
 _exclude:
+  # Keep the previously generated build declaration under project ownership.
+  - ".github/docker-project-build.json"
   - ".DS_Store"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
@@ -11,6 +13,7 @@ _exclude:
   - ".git/**"
 
 _skip_if_exists:
+  - ".github/docker-project-build.json"
   # Project-owned branding assets leave Copier management after initial generation.
   - "src-tauri/icons/**"
 
@@ -200,32 +203,6 @@ release_type:
     Rust CLI と Tauri を併用する場合は release_type=tauri または none を指定してください。
     {% endif %}
 
-docker_release_platforms:
-  type: str
-  multiselect: true
-  choices:
-    - linux/amd64
-    - linux/arm64
-  default: []
-  when: "{{ release_type == 'docker' }}"
-  help: "Docker releaseの公開対象platform（未選択ならrunnerのネイティブアーキテクチャ）"
-
-docker_build_context_rules:
-  type: yaml
-  default: []
-  when: "{{ use_docker }}"
-  help: "Docker buildに必要な追加include/exclude。既定の秘密情報除外は上書きできない"
-  validator: >-
-    {% if docker_build_context_rules is not sequence or docker_build_context_rules is string or docker_build_context_rules is mapping %}
-    Docker build contextのルールは単行文字列の配列を指定してください。
-    {% else %}
-    {% for rule in docker_build_context_rules %}
-    {% if rule is not string or not rule | regex_search('^!?[A-Za-z0-9_.-][A-Za-z0-9_./*?-]*$') or rule | regex_search('(^|!|/)\.{1,2}(/|$)|(?i:(^|!|/)\.git(/|$))') %}
-    Docker build contextのルールには安全なrepository相対パターンを指定してください。
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-
 rust_quality_ffmpeg:
   type: bool
   default: false
@@ -381,27 +358,27 @@ docker_quality_targets:
   choices: [amd64, arm64-native, arm64-qemu]
   default: >-
     {%- set targets = [] -%}
-    {%- for platform in docker_quality_platforms | default([]) if docker_quality_platforms is not string -%}
+    {%- set previous = docker_quality_platforms | default([]) -%}
+    {%- if release_type == 'docker' and not previous -%}
+    {%- set previous = docker_release_platforms | default([]) -%}
+    {%- endif -%}
+    {%- for platform in previous if previous is not string -%}
     {%- set _ = targets.append('amd64' if platform == 'linux/amd64' else 'arm64-' ~ (docker_quality_arm_mode | default('native'))) -%}
     {%- endfor -%}
     {{ targets | tojson }}
   when: "{{ use_docker and release_type != 'docker-project' }}"
-  help: "Docker PR の検証対象と実行方式（未選択なら Ubuntu 単一ジョブ）"
+  help: "Docker の PR 検査と標準公開の共通対象（未選択ならランナーの既定）"
   validator: >-
     {% if docker_quality_platforms is string %}
     docker_quality_targets を配列で指定してください。
     {% elif 'arm64-native' in docker_quality_targets and 'arm64-qemu' in docker_quality_targets %}
     ARM64 の検証は native または QEMU の一方を選択してください。
+    {% elif release_type == 'docker' and docker_release_platforms is defined %}
+    {% from 'includes/docker_platforms.jinja' import platforms with context %}
+    {% if docker_release_platforms is string or docker_release_platforms | sort != platforms | sort %}
+    旧版の公開対象と docker_quality_targets が異なります。更新前に検査と公開の対象をそろえてください。
     {% endif %}
-
-docker_release_tag_prefix:
-  type: str
-  choices:
-    - ""
-    - v
-  default: ""
-  when: "{{ release_type in ['docker', 'docker-project'] }}"
-  help: "GitHubの公開タグの既存接頭辞（Docker image tagには付けない）"
+    {% endif %}
 
 docker_version_scheme:
   type: str
@@ -413,31 +390,17 @@ docker_version_scheme:
   when: "{{ release_type in ['docker', 'docker-project'] }}"
   help: "Docker の採番方式（通常、上流タグ＋改訂、Python 版付き上流タグ＋改訂）"
   validator: >-
-    {% if release_type == 'docker-project' and docker_project_release_paths %}
-    {% from 'includes/docker_inputs.jinja' import inputs with context %}
-    {% set previous = [docker_project_release_paths] if docker_project_release_paths is string else docker_project_release_paths %}
-    {% for path in previous if path not in inputs %}
-    旧版の公開対象 {{ path }} をビルド宣言に移すか、不要なパスを整理してから更新してください。
-    {% endfor %}
-    {% endif %}
-    {% if docker_version_scheme != 'semver' and (use_chrome_extension or use_tauri) %}
-    upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
-    {% endif %}
-
-docker_project_build:
-  type: yaml
-  default: {}
-  when: "{{ release_type == 'docker-project' and docker_version_scheme != 'semver' }}"
-  help: "自動採番の単一イメージのDockerfile・引数・スモークを宣言する"
-  validator: >-
-    {% if docker_project_build is not mapping %}
-    docker_project_buildはmappingを指定してください。
+    {% from 'compose.jinja' import root with context %}
+    {% if docker_project_build is defined and docker_project_build is not mapping %}
+    旧版の Dockerfile と検証スクリプトの設定を確認してください。
+    {% elif docker_project_build and (root ~ '/.copier-answers.yml') | fileglob and not (root ~ '/.github/docker-project-build.json') | fileglob %}
+    旧版の .github/docker-project-build.json を復元してから更新してください。
     {% elif docker_project_build and (not (release_type == 'docker-project' and docker_version_scheme != 'semver') or use_rust or use_python or use_chrome_extension or use_tauri) %}
     docker_project_buildにはプレーンなversionファイルを使う単一イメージが必要です。
     {% elif docker_project_build %}
     {% set images = docker_project_build.get('images') %}
-    {% if images is not mapping or not images or images.values() | reject('mapping') | list %}
-    Docker イメージごとにビルド設定を指定してください。
+    {% if images is not mapping or images.keys() | list != ['extended'] or images.extended is not mapping %}
+    旧版の Docker イメージを extended の単一ビルド宣言に移行してから更新してください。
     {% else %}
     {% set paths = images.values() | map(attribute='dockerfile') | list %}
     {% if 'verify_script' in docker_project_build %}
@@ -449,6 +412,16 @@ docker_project_build:
     {% endif %}
     {% endfor %}
     {% endif %}
+    {% endif %}
+    {% if release_type == 'docker-project' and docker_project_release_paths %}
+    {% from 'includes/docker_inputs.jinja' import inputs with context %}
+    {% set previous = [docker_project_release_paths] if docker_project_release_paths is string else docker_project_release_paths %}
+    {% for path in previous if path not in inputs %}
+    旧版の公開対象 {{ path }} をビルド宣言に移すか、不要なパスを整理してから更新してください。
+    {% endfor %}
+    {% endif %}
+    {% if docker_version_scheme != 'semver' and (use_chrome_extension or use_tauri) %}
+    upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
 
 dependabot_root_npm_group_exclude_patterns:

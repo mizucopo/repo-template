@@ -185,14 +185,8 @@ Docker は言語構成と独立して選べます。標準構成ではプロジ�
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `use_docker` | `false` | `true` で `.dockerignore` を生成し、Docker 品質チェックや公開を選べます。 |
-| `docker_build_context_rules` | `[]` | `use_docker=true` で表示。既定の `.dockerignore` に追加する単行パターンのリスト。リポジトリのルートから相対で、先頭 `!` は許可、通常のパターンは除外です。絶対パスや `.`・`..`・`.git` のパス要素は不可で、既定の秘密情報除外は上書きできません。 |
 
-ルートのコンテキストに `build.rs` を含める例です。
-
-```yaml
-use_docker: true
-docker_build_context_rules: ["!build.rs"]
-```
+全構成で同じ `.dockerignore` を配布します。プロジェクトの独自ルールは追加せず、アプリのソースを `src/`、公開可能なテストデータを `tests/fixtures/public/` に配置します。必要な入力が増えたら共通の許可範囲と実ビルドテストを上流で更新します。
 
 ### 標準 PR 品質チェック
 
@@ -212,19 +206,17 @@ set -euo pipefail
 docker run --rm --network none "${1:?image}" app --version
 ```
 
-旧回答からの初回更新では、検証対象、ARM64 の実行方式、上流タグの形式を自動変換します。公開対象は引き続き独立して指定します。
+旧回答からの初回更新では、検証対象、ARM64 の実行方式、上流タグの形式を自動変換します。従来の検査対象が空で公開対象が明示されていた場合、初期値には公開対象を使います。旧版の検査対象と公開対象が異なって更新を拒否されたら、両者を確認し、旧版で先に対象をそろえてください。
 
 ### 標準 Docker Release
 
 `release_type=docker` では main への push と main からの手動実行に対応します。公開前は `tests/docker_release_checks.sh`、イメージの検証は `tests/docker_smoke.sh` を自動検出します。
 
-| 変数名 | 既定値 | 何が変わるか・選び方 |
-| --- | --- | --- |
-| `docker_release_platforms` | `[]` | Docker・バージョン管理・標準 Docker Release が有効なときに表示。`linux/amd64`、`linux/arm64` から選びます。空ならランナーのネイティブアーキテクチャです。 |
+`docker_quality_targets` は PR 検査と標準 Docker 公開の両方に適用します。`amd64` は `linux/amd64`、`arm64-native` と `arm64-qemu` は `linux/arm64` に対応します。指定を空にすると、どちらもランナーの既定環境を使用します。PR の対象を変更すると公開先も変わるので、更新前に公開中のアーキテクチャを確認してください。
 
 ### 公開先と共通の採番設定
 
-イメージ名は `project_name` と共通です。ECR のホストはアカウント ID とリージョンから決めます。`upstream-revision` はルートの `revision` を使い、未作成なら `r0` として扱います。採番実績と明示的な後続 revision がない場合、初回は `r0` から未使用のタグを探します。Docker Hub の認証には GitHub Actions のシークレット `DOCKERHUB_TOKEN` を使用します。
+イメージ名は `project_name` と共通です。Docker の新しい GitHub タグはすべて `v` なしで発行します。既存タグは変更しません。ECR のホストはアカウント ID とリージョンから決めます。`upstream-revision` はルートの `revision` を使い、未作成なら `r0` として扱います。採番実績と明示的な後続 revision がない場合、初回は `r0` から未使用のタグを探します。Docker Hub の認証には GitHub Actions のシークレット `DOCKERHUB_TOKEN` を使用します。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
@@ -232,7 +224,6 @@ docker run --rm --network none "${1:?image}" app --version
 | `aws_account_id` | `000000000000` | `use_aws_ecr=true` で表示。公開先の AWS アカウント ID を12桁の文字列で指定します。 |
 | `aws_region` | `us-east-1` | `use_aws_ecr=true` で表示。公開先の AWS リージョン。 |
 | `docker_registry` | `docker` | Docker Hub の名前空間とログインユーザー名。Docker を使用し、ECR を使わないときに表示します。 |
-| `docker_release_tag_prefix` | `""` | 標準 Docker Release またはプロジェクト Docker パイプラインが有効なときに表示。GitHub の公開タグの接頭辞を空文字列または `v` から選びます。Docker イメージのタグには付きません。 |
 | `docker_version_scheme` | `semver` | 標準 Docker Release とプロジェクト Docker パイプラインで選びます。`semver` は通常の採番、`upstream-revision` は上流 SemVer と改訂番号、`upstream-revision-python` は Python 版付きの上流タグと改訂番号です。上流タグを使う両方式は Chrome 拡張や Tauri と併用できません。 |
 
 Python バリアント付きの上流タグを保つ標準 Docker Release の例です。公開先と上流版の設定は [リリースガイド](releases.md#採番から公開まで) を参照してください。
@@ -245,23 +236,15 @@ docker_version_scheme: upstream-revision-python
 
 ### プロジェクト Docker パイプライン
 
-公開計画の入力は Dockerfile、検証スクリプト、公開設定から自動で決まります。旧回答の追加パスに対応する入力がない場合は、ビルド宣言に移すか、不要と確認できたパスだけを旧回答から外します。共通ポリシー検査は更新前の main の回答でも再生成するため、この整理は旧テンプレートを使う別 PR で先に main に取り込んでください。
-
-| 変数名 | 既定値 | 何が変わるか・選び方 |
-| --- | --- | --- |
-| `docker_project_build` | `{}` | プロジェクト Docker パイプラインで上流タグを使う両方式に表示。`extended` イメージの Dockerfile・ビルド引数・スモークなどをマッピングで宣言します。空でない設定には、Python・Rust CLI・Chrome 拡張・Tauri を有効にせず、`version` ファイルを使う構成が必要です。 |
-
-単一イメージのビルドを宣言する例です。Dockerfile の配置、`images` のキー、引数、スモーク、フックの契約は生成先の `docs/docker-project-pipeline.md` にあります。 [プロジェクト Docker パイプラインのガイドのテンプレート](../../template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27docker-project%27%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja)
-
 ```yaml
 use_docker: true
 release_type: docker-project
 docker_version_scheme: upstream-revision
-docker_project_build:
-  images:
-    extended:
-      dockerfile: Dockerfile
 ```
+
+上流タグを使うビルドは、プロジェクトの `.github/docker-project-build.json` に定義します。ビルド引数や検査、公開時の入力は同じコミットの定義を参照します。Copier の更新時にも既存ファイルを保持してください。移行前の回答と JSON が一致し、Dockerfile と検証スクリプトがすべて公開計画に残ることを確認します。
+
+詳細は生成先の [プロジェクト Docker パイプラインのガイド](../../template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27docker-project%27%20%25%7Ddocker-project-pipeline.md%7B%25%20endif%20%25%7D.jinja) を参照してください。
 
 ## この一覧の更新
 

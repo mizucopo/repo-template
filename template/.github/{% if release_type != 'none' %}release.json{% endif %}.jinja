@@ -1,6 +1,5 @@
 {% from 'includes/native_targets.yml.jinja' import native_targets -%}
 {% from 'includes/release_config_paths.yml.jinja' import version_sources, release_paths, docker_upstream with context -%}
-{% set docker_tag_prefix = docker_release_tag_prefix if release_type in ['docker', 'docker-project'] else '' -%}
 {% set revision_suffix = '{revision_suffix}' if docker_upstream else '' -%}
 {% set release_paths_json = release_paths | tojson -%}
 {% set python_standard_release = use_python and release_type == 'standard' and not (use_rust or use_tauri or use_chrome_extension) -%}
@@ -58,10 +57,11 @@
 {% endif %}    ]{% else %}[]{% endif %}
   },
   "publication": {
-    "release_tag": {{ (docker_tag_prefix ~ "{version}" ~ revision_suffix) | tojson }},
+    "release_tag": {{ ("{version}" ~ revision_suffix) | tojson }},
     "github_release": true,
 {% if release_type == 'tauri' and tauri_release_commit == 'tag' %}    "tauri_tag_numbering": true,
 {% endif %}{% if python_standard_release %}    "python_tag_numbering": "auto",
+{% endif %}{% if release_type == 'docker-project' and docker_upstream %}    "resolve_project_inputs": true,
 {% endif %}{# Match the generated Prettier printWidth of 100, including the property and comma. #}    "release_paths": {{ release_paths_json if (release_paths_json | length) + 22 <= 100 else (release_paths | tojson(indent=2) | indent(4)) }},
 {% if use_rust and release_type in ['standard', 'docker'] %}    "rust": {
       "targets": {{ native_targets | list | tojson(indent=2) | indent(6) }},

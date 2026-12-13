@@ -1,0 +1,5 @@
+{# Both ARM64 test runners publish the same platform. #}
+{% set platforms = [] -%}
+{% for target in docker_quality_targets -%}
+{% set _ = platforms.append('linux/amd64' if target == 'amd64' else 'linux/arm64') -%}
+{% endfor -%}
