@@ -222,10 +222,13 @@ release_type:
     {% if (root ~ '/src-tauri/tauri.conf.json') | fileglob %}
     {% set plugins = _external_data.tauri.get('plugins') or {} %}
     {% set updater = plugins.get('updater') if plugins is mapping else none %}
+    {# Ed25519 packets start with "Ed" (RW[QRST] in Base64) and occupy 42 bytes. #}
     {% set public_key = updater.get('pubkey') if updater is mapping else none %}
     {% if release_type != 'tauri' %}
     {% if 'updater' in plugins %}Updater には Tauri 配布が必要です。{% endif %}
-    {% elif public_key is not string or not public_key | regex_search('^dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}\Z') %}
+    {% elif public_key is not string or public_key | length % 4
+        or not public_key | regex_search('^[A-Za-z0-9+/]+={0,2}\Z')
+        or not (public_key | b64decode('latin-1') | regex_search('^untrusted comment: minisign public key[^\r\n]*\r?\nRW[QRST][A-Za-z0-9+/]{53}(?:\r?\n)?\Z')) %}
     src-tauri/tauri.conf.json の plugins.updater.pubkey に Tauri の公開鍵を設定してください。
     {% elif updater.get('endpoints') != [] or updater.get('requireSignedVersion') is not sameas true %}
     src-tauri/tauri.conf.json の plugins.updater には endpoints: [] と requireSignedVersion: true が必要です。

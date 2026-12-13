@@ -21,13 +21,16 @@ from template_tests.template_source import REPO_ROOT, TEMPLATE, copy_template_so
 NPM_CACHE = Path(tempfile.gettempdir()) / "repo-template-npm-cache"
 
 
+TEST_PUBLIC_KEY = base64.b64encode(
+    b"untrusted comment: minisign public key: fixture\n" + base64.b64encode(b"Ed" + bytes(40)) + b"\n"
+).decode()
+
+
 def configure_test_updater(project):
     config = project / "src-tauri/tauri.conf.json"
     data = json.loads(config.read_text())
-    packet = base64.b64encode(b"Ed" + bytes(40))
-    key = base64.b64encode(b"untrusted comment: minisign public key: fixture\n" + packet + b"\n")
     data.setdefault("plugins", {})["updater"] = {
-        "pubkey": key.decode(), "endpoints": [], "requireSignedVersion": True,
+        "pubkey": TEST_PUBLIC_KEY, "endpoints": [], "requireSignedVersion": True,
     }
     config.write_text(json.dumps(data, indent=2) + "\n")
 

@@ -32,7 +32,7 @@ def minisign(*args):
     return subprocess.run(["minisign", *args], check=True, capture_output=True, text=True).stdout
 
 
-PUBLIC_KEY = base64.b64encode(b"untrusted comment: minisign public key: test\nPUBLIC").decode()
+PUBLIC_KEY = test_template.TEST_PUBLIC_KEY
 
 
 def render_project(fixture, *answers, key=None):
@@ -225,6 +225,10 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         keys = {
             "empty": "",
             "malformed": "invalid-public-key!",
+            "truncated": base64.b64encode(b"untrusted comment: minisign public key: fixture\n").decode(),
+            "wrong_packet": base64.b64encode(
+                b"untrusted comment: minisign public key: fixture\n" + base64.b64encode(b"SL" + bytes(40))
+            ).decode(),
             "secret": base64.b64encode(b"untrusted comment: minisign encrypted secret key").decode(),
             "SLH-DSA": base64.b64encode(
                 b"untrusted comment: minisign2 public key 0000000000000000\n"
@@ -365,6 +369,18 @@ class TauriUpdaterPublicationTest(unittest.TestCase):
                     config["plugins"]["updater"]["pubkey"] = base64.b64encode(raw).decode() if packet else ""
                     with self.assertRaises(ValueError):
                         self.module.public_key(VERSION)
+
+    def test_stable_plan_can_finish_a_draft_with_an_outdated_prerelease_flag(self):
+        self.release["prerelease"] = True
+        self.updater.update_draft(self.release, self.build, self.work)
+        self.upload(self.release["id"], self.build / self.updater.mac_zip)
+        self.updater.verify_uploaded(self.release, self.work, create_manifest=True)
+        self.assertIn("latest.json", self.contents)
+        for invalid in (None, 0, "true"):
+            with self.assertRaisesRegex(ValueError, "publication state"):
+                self.updater.validate_release({**self.release, "prerelease": invalid}, draft=True)
+        with self.assertRaisesRegex(ValueError, "publication state"):
+            self.updater.validate_release({**self.release, "draft": False}, draft=False)
 
     def test_verified_draft_resumes_without_replacing_complete_assets(self):
         names = list(self.updater.packages.values())

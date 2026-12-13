@@ -2,6 +2,7 @@
 """Check changed Copier-managed settings against a canonical template render."""
 
 import argparse
+import base64
 import json
 import re
 import shutil
@@ -186,9 +187,13 @@ def verify_updater(tree, values):
         return
     updater = plugins.get("updater")
     key = updater.get("pubkey") if isinstance(updater, dict) else None
-    if not isinstance(key, str) or not re.fullmatch(
-        r"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBr[A-Za-z0-9+/]+={0,2}", key
-    ):
+    try:
+        lines = base64.b64decode(key, validate=True).splitlines() if isinstance(key, str) else []
+        packet = base64.b64decode(lines[1], validate=True) if len(lines) == 2 else b""
+    except ValueError as error:
+        raise PolicyViolation(f"{TAURI_CONFIG}: invalid plugins.updater.pubkey") from error
+    if not (len(packet) == 42 and packet.startswith(b"Ed")
+            and lines[0].startswith(b"untrusted comment: minisign public key")):
         raise PolicyViolation(f"{TAURI_CONFIG}: invalid plugins.updater.pubkey")
     if updater.get("endpoints") != [] or updater.get("requireSignedVersion") is not True:
         raise PolicyViolation(f"{TAURI_CONFIG}: expected empty updater endpoints and requireSignedVersion=true")

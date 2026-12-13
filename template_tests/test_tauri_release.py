@@ -82,6 +82,14 @@ def transport(req, *, timeout):
     response.headers = headers
     return response
 
+if sys.argv[1:3] == ["-I", ".github/scripts/tauri-updater.py"]:
+    # This shell fixture supplies a complete signed draft. Test the real identity
+    # guard here and the transport and signatures in TauriUpdaterPublicationTest.
+    assert sys.argv[3] in ("draft", "verify-draft")
+    updater = runpy.run_path(sys.argv[2])["ReleaseUpdater"]
+    updater.validate_release(SimpleNamespace(tag=os.environ["TAG"]), json.loads(Path(sys.argv[4]).read_text()), draft=True)
+    sys.exit()
+
 if sys.argv[1:4] == ["-I", ".github/scripts/release.py", "read-api"]:
     request.build_opener = lambda *handlers: SimpleNamespace(open=transport)
     time.sleep = lambda _: None
@@ -229,7 +237,7 @@ class TauriReleaseFixture(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout)
         mock_bin = self.project.parent / "mock-bin"
         mock_bin.mkdir()
-        for command, script in (("gh", FAKE_GITHUB), ("python3", FAKE_PYTHON)):
+        for command, script in (("gh", FAKE_GITHUB), ("python3", FAKE_PYTHON), ("python", FAKE_PYTHON)):
             mock = mock_bin / command
             mock.write_text(f"#!{sys.executable}\n" + script)
             mock.chmod(0o755)
@@ -438,11 +446,6 @@ class TauriReleaseTest(UnsignedTauriReleaseFixture):
             counts = (1, len(self.asset_names)) if expected else (len(self.asset_names),)
             for count in counts:
                 with self.subTest(expected=expected, assets=count):
-                    # The signed draft is already complete. Only exercise the classification PATCH here.
-                    if not expected:
-                        (self.project / ".github/scripts/tauri-updater.py").write_text(
-                            'import sys\nassert sys.argv[1] in ("draft", "verify-draft")\n'
-                        )
                     release = {**self.release(count), "prerelease": not expected}
                     self.write_state(releases=[release])
                     self.assertEqual(self.inspect()["release_is_draft"], "true")

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from template_tests.test_template import TEST_PUBLIC_KEY, configure_test_updater
 from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
@@ -86,11 +87,17 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         updater = head / ".github/scripts/tauri-updater.py"
         self.verify(base, head, "plugins.updater.pubkey")
         original = config.read_bytes()
-        key = base64.b64encode(b"untrusted comment: minisign public key: fixture").decode()
+        key = TEST_PUBLIC_KEY
         custom = json.loads(original)
         custom["plugins"] = {"updater": {"pubkey": key, "endpoints": [], "requireSignedVersion": True}}
         custom["bundle"]["resources"] = {"../NOTICE.txt": "licenses/NOTICE.txt"}
         configured = json.dumps(custom).encode()
+        custom["plugins"]["updater"]["pubkey"] = base64.b64encode(
+            b"untrusted comment: minisign public key: truncated\n"
+        ).decode()
+        config.write_text(json.dumps(custom))
+        record(head, "Paste only the public key comment")
+        self.verify(base, head, "plugins.updater.pubkey")
         config.write_bytes(configured)
         record(head, "Enable signed updates in the product")
         self.verify(base, head)
@@ -249,12 +256,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         )
         cli = self.project("rust-cli", *RUST_CLI)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
-        config = tauri[1] / "src-tauri/tauri.conf.json"
-        settings = json.loads(config.read_text())
-        settings["plugins"]["updater"]["pubkey"] = base64.b64encode(
-            b"untrusted comment: minisign public key: fixture"
-        ).decode()
-        config.write_text(json.dumps(settings))
+        configure_test_updater(tauri[1])
         record(tauri[1], "Configure the application public key")
         source = self.canonical / "template"
         pyproject = next(source.glob("*pyproject.toml*"))
@@ -319,12 +321,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                         self.assertTrue((base / path).is_file())
                         self.assertFalse((head / path).exists())
                     self.assertTrue((head / WORKFLOWS / "tauri-build.yml").is_file())
-                    config = head / "src-tauri/tauri.conf.json"
-                    settings = json.loads(config.read_text())
-                    settings["plugins"]["updater"]["pubkey"] = base64.b64encode(
-                        b"untrusted comment: minisign public key: fixture"
-                    ).decode()
-                    config.write_text(json.dumps(settings))
+                    configure_test_updater(head)
                     record(head, "Replace the existing distribution with Tauri")
                     self.verify(base, head, *retired, key)
                     git(head, "reset", "--hard", original)
