@@ -203,12 +203,7 @@ def tauri_fetch_successor(git, gh, tag):
     return receipts, positions
 
 
-def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
-    successors = tauri_stable_successors(receipt, receipts, positions)
-    if tag := tauri_recovery_tag(gh, receipt, successors, releases):
-        return tag
-    if receipt["prerelease"] or receipt["source"] not in positions:
-        return None
+def tauri_unseen_stable_tags(receipt, receipts, positions, releases):
     # A release can become public after checkout, even if its tag and source
     # were not available in the checked-out refs.
     seen_tags = {r["tag"] for r in receipts if r["source"] in positions}
@@ -216,11 +211,22 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
     for release in releases:
         tag = release.get("tag_name")
         if (
-            not isinstance(tag, str) or tag in seen_tags or not SEMVER.fullmatch(tag)
+            release.get("draft") is not False or release.get("prerelease") is not False
+            or not isinstance(tag, str) or tag in seen_tags or not SEMVER.fullmatch(tag)
             or version_key(tag, "semver") <= version
         ):
             continue
         seen_tags.add(tag)
+        yield tag
+
+
+def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
+    successors = tauri_stable_successors(receipt, receipts, positions)
+    if tag := tauri_recovery_tag(gh, receipt, successors, releases):
+        return tag
+    if receipt["prerelease"] or receipt["source"] not in positions:
+        return None
+    for tag in tauri_unseen_stable_tags(receipt, receipts, positions, releases):
         try:
             probe = {**receipt, "tag": tag, "version": tag, "repository": gh.repository}
             # A ZIP release can be superseded by an AppImage. The fetched tag
@@ -410,10 +416,11 @@ def tauri_latest_gap(gh, receipts, positions, releases, now):
         r["tag_name"] for r in releases
         if r.get("draft") is False and r.get("prerelease") is False
     }
-    receipt = min(
+    receipt = max(
         (r for r in receipts if not r["prerelease"] and r["tag"] in published
          and r["source"] in positions),
-        key=lambda r: positions[r["source"]], default=None,
+        key=lambda r: (-positions[r["source"]], version_key(r["version"], "semver")),
+        default=None,
     )
     if not receipt or tauri_release_state(receipt, releases)[0] != "complete":
         return None
@@ -431,21 +438,33 @@ def tauri_latest_gap(gh, receipts, positions, releases, now):
         observed = latest["tag_name"]
         # Latest may already point to a release created after checkout.
         current = version_key(observed.removeprefix("v"), "semver")
-        if current >= version_key(receipt["version"], "semver"):
+        if observed == receipt["tag"] or current > version_key(receipt["version"], "semver"):
             return None
     return receipt, run, observed
 
 
-def monitor_tauri_latest(gh, receipts, positions, releases, now):
+def monitor_tauri_latest(git, gh, receipts, positions, releases, now):
     gap = tauri_latest_gap(gh, receipts, positions, releases, now)
     if not gap:
         return
     target, _, _ = gap
     issues = tauri_alert_issues(gh)
+    releases = tauri_releases(gh)
+    # Another stable release may have been published from a newer main since
+    # checkout. It takes precedence even if its platform set has changed.
+    for tag in tauri_unseen_stable_tags(target, receipts, positions, releases):
+        candidates, history = tauri_fetch_successor(git, gh, tag)
+        for candidate in candidates:
+            if (
+                not candidate["prerelease"] and target["source"] in history
+                and history.get(candidate["source"], len(history)) < history[target["source"]]
+                and tauri_tag_unchanged(gh, candidate)
+            ):
+                return
     if not tauri_tag_unchanged(gh, target):
         return
     # The original run can be retried or a later release promoted during lookup.
-    refreshed = tauri_latest_gap(gh, receipts, positions, tauri_releases(gh), now)
+    refreshed = tauri_latest_gap(gh, receipts, positions, releases, now)
     if not refreshed:
         return
     receipt, run, observed = refreshed
@@ -486,8 +505,12 @@ def monitor_tauri_releases(git, gh, now):
                 file=sys.stderr,
             )
             failed = True
+    try:
+        monitor_tauri_latest(git, gh, receipts, main_positions, releases, now)
+    except (PreparationError, KeyError, ValueError, TypeError, OSError) as exc:
+        print(f"::error::Could not check Tauri Latest: {exc}", file=sys.stderr)
+        failed = True
     require(not failed, "Some Tauri releases could not be checked")
-    monitor_tauri_latest(gh, receipts, main_positions, releases, now)
 
 
 def tauri_log_recovery(receipt, state, missing, run, tag):

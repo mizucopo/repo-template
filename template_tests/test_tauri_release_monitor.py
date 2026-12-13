@@ -554,10 +554,41 @@ class TauriReleaseMonitorTest(unittest.TestCase):
 
     def test_promoted_or_superseded_release_never_requests_a_rollback(self):
         self.releases = [self.publication()]
-        for tag in ("3.1.0", "3.1.1", "3.10.0"):
+        for tag in ("3.1.0", "3.1.1", "v3.1.1", "3.10.0"):
             self.latest = dict(self.publication(), tag_name=tag)
             self.scan()
         self.assertEqual(self.writes, [])
+
+    def test_same_version_on_a_different_tag_is_not_a_successful_promotion(self):
+        self.releases = [dict(self.publication(), id=20)]
+        for tag in ("v3.1.0", "3.1.0+other"):
+            self.latest = dict(self.publication(), id=10, tag_name=tag)
+            self.scan()
+            self.assertIn(f"Observed GitHub Latest: `{tag}`", self.issues[-1]["body"])
+        self.assertEqual(self.writes, ["/issues", "/issues"])
+
+    def test_new_stable_after_checkout_prevents_an_obsolete_latest_alert(self):
+        self.releases = [self.publication()]
+        self.latest = None
+        successor = dict(self.successor(), platforms=["macos-arm64"])
+        self.fetched_receipts = [successor]
+        self.on_issue_read = lambda: self.releases.append(self.publication(successor))
+        fetch = self.scan()
+        fetch.assert_called_once()
+        self.assertEqual(self.writes, [])
+
+    def test_ambiguous_older_publication_does_not_block_latest_alert(self):
+        older = dict(self.receipt, tag="3.0.0", version="3.0.0", run="122", source="e" * 40)
+        self.main_history.append(older["source"])
+        self.latest = None
+        self.releases = [self.publication(older), self.publication(older, draft=True), self.publication()]
+        with (
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(self.release.PreparationError, "could not be checked"),
+        ):
+            self.scan(others=[older])
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is published but not Latest", self.issues[0]["title"])
 
     def test_only_newest_published_stable_on_main_needs_promotion(self):
         successor = dict(self.successor(), platforms=["macos-arm64"])
@@ -604,8 +635,10 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.scan()
         self.assertIn("Observed GitHub Latest: `3.0.1`", self.issues[0]["body"])
         self.on_issue_read = lambda: setattr(self, "latest", {})
-        with self.assertRaises(self.release.PreparationError):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(self.release.PreparationError):
             self.scan()
+        self.assertIn("Invalid GitHub Latest release", errors.getvalue())
         self.assertEqual(self.writes, ["/issues"])
 
     def test_ambiguous_release_does_not_block_notifications_for_other_tags(self):
