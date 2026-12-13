@@ -23,10 +23,7 @@
   },
   "bundle": {
     "active": true,
-{% if tauri_distribution_licenses | default([]) %}    "resources": {
-{% for path in tauri_distribution_licenses %}      {{ ("../" ~ path) | tojson }}: {{ ("licenses/" ~ path.split('/')[-1]) | tojson }}{{ ',' if not loop.last }}
-{% endfor %}    },
-{% endif %}    "icon": [
+    "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
@@ -35,12 +32,5 @@
       "icons/icon.png"
     ],
     "targets": "all"
-  }{% if tauri_updater_targets | default([]) %},
-  "plugins": {
-    "updater": {
-      "pubkey": {{ tauri_updater_public_key | trim | tojson }},
-      "endpoints": [],
-      "requireSignedVersion": true
-    }
-  }{% endif %}
+  }
 }

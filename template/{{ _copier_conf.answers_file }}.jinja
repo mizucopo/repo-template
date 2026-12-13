@@ -10,3 +10,7 @@ use_repo_template_policy: true
 {% if has_compose -%}
 repo_template_compose_detected: true
 {% endif -%}
+{% from "tauri.jinja" import updater_enabled with context -%}
+{% if updater_enabled -%}
+repo_template_tauri_updater_detected: true
+{% endif -%}

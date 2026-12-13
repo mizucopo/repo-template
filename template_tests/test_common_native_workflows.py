@@ -20,12 +20,9 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         self.helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(self.helper.doCleanups)
 
-    def copy(self, *answers, ok=True):
+    def copy(self, *answers):
         result, root = self.helper.copy_template(*answers)
-        if ok:
-            self.assertEqual(result.returncode, 0, result.stdout)
-        else:
-            self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
         return root
 
     @staticmethod
@@ -73,30 +70,48 @@ class CommonNativeWorkflowTest(unittest.TestCase):
         self.assertIn("sidecar detected", failed.stderr)
         self.lint(path)
 
-    def test_tauri_uses_one_license_manifest_for_both_platforms(self):
-        paths = ["src/assets/FONT-LICENSE.txt", "src/assets/NOTICE.md"]
-        root = self.copy(
-            "use_tauri=true", "release_type=tauri",
-            "tauri_distribution_licenses=" + json.dumps(paths),
+    @staticmethod
+    def run_licenses(root, action, destination):
+        return subprocess.run(
+            [sys.executable, "-I", ".github/scripts/tauri-licenses.py", action, destination],
+            cwd=root, text=True, capture_output=True,
         )
-        tauri_path, workflow = self.workflow(root, "tauri-build")
-        steps = [
-            step for job in workflow["jobs"].values() for step in job["steps"]
-            if step.get("id") in {"windows-zip", "macos-zip"}
-        ]
-        self.assertEqual(len(steps), 2)
-        windows, macos = steps
-        for path in paths:
-            self.assertIn(json.dumps(path), windows["run"])
-            self.assertIn(json.dumps(Path(path).name), macos["run"])
-        self.assertIn("Compress-Archive -LiteralPath $distributionFiles", windows["run"])
-        self.assertIn('cmp -s "src/assets/$license" "$resource"', macos["run"])
-        configuration = json.loads((root / "src-tauri/tauri.conf.json").read_text())
-        self.assertEqual(configuration["bundle"]["resources"], {
+
+    def test_tauri_uses_live_bundle_resources_for_all_zip_platforms(self):
+        root = self.copy("use_tauri=true", "release_type=tauri")
+        for workflow, job in (("tauri-quality-checks", "native-pr-checks"), ("tauri-build", "build")):
+            tauri_path, document = self.workflow(root, workflow)
+            steps = {step.get("id"): step.get("run") for step in document["jobs"][job]["steps"]}
+            self.assertIn("tauri-licenses.py stage", steps["windows-zip"])
+            self.assertIn("Compress-Archive -LiteralPath $distributionFiles", steps["windows-zip"])
+            self.assertIn("tauri-licenses.py stage", steps["linux-zip"])
+            self.assertIn("tauri-licenses.py verify", steps["macos-zip"])
+            self.lint(tauri_path)
+
+        config = root / "src-tauri/tauri.conf.json"
+        data = json.loads(config.read_text())
+        resources = {
             "../src/assets/FONT-LICENSE.txt": "licenses/FONT-LICENSE.txt",
             "../src/assets/NOTICE.md": "licenses/NOTICE.md",
-        })
-        self.lint(tauri_path)
+        }
+        for source in resources:
+            path = config.parent / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+        data["bundle"]["resources"] = {**resources, "../package.json": "data/package.json"}
+        config.write_text(json.dumps(data))
+        staging = root / "staged"
+        staged = self.run_licenses(root, "stage", staging)
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        self.assertEqual({item.name for item in staging.iterdir()}, {"FONT-LICENSE.txt", "NOTICE.md"})
+        for source, target in resources.items():
+            self.assertEqual((staging / Path(target).name).read_text(), source)
+        verified = self.run_licenses(root, "verify", staging)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        (staging / "NOTICE.md").write_text("not the bundled license")
+        mismatch = self.run_licenses(root, "verify", staging)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("NOTICE.md", mismatch.stderr)
 
     def test_verified_release_creation_specifies_the_prepared_target(self):
         from test_release import m
@@ -174,10 +189,24 @@ assert data['release_tag'] == '0.1.0' and (artifact / data['archive']).is_file()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(rejected.exists())
 
-    def test_native_path_options_reject_invalid_values(self):
-        for licenses in (["../LICENSE.txt"], ["assets/LICENSE.txt", "src/license.txt"]):
-            with self.subTest(licenses=licenses):
-                self.copy(
-                    "use_tauri=true", "release_type=tauri",
-                    "tauri_distribution_licenses=" + json.dumps(licenses), ok=False,
-                )
+    def test_tauri_license_staging_rejects_unsafe_paths_and_collisions(self):
+        root = self.copy("use_tauri=true", "release_type=tauri")
+        config = root / "src-tauri/tauri.conf.json"
+        data = json.loads(config.read_text())
+        for filename in ("LICENSE.txt", "other.txt"):
+            (root / filename).write_text(filename)
+        (root / "linked.txt").symlink_to(root / "LICENSE.txt")
+        for resources, error in (
+            ({"../../LICENSE.txt": "licenses/LICENSE.txt"}, "Invalid license mapping"),
+            ({"../LICENSE.txt": "licenses/../outside.txt"}, "Invalid license mapping"),
+            ({"../linked.txt": "licenses/linked.txt"}, "Missing or unsafe license source"),
+            ({"../LICENSE.txt": "licenses/LICENSE.txt", "../other.txt": "licenses/license.txt"},
+             "Duplicate distribution filename"),
+        ):
+            with self.subTest(resources=resources):
+                data["bundle"]["resources"] = resources
+                config.write_text(json.dumps(data))
+                staged = self.run_licenses(root, "stage", root / "staged")
+                self.assertNotEqual(staged.returncode, 0)
+                self.assertIn(error, staged.stderr)
+                self.assertFalse((root / "staged").exists())

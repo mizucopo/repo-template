@@ -6,12 +6,13 @@
 } -%}
 {% set tauri_updater_platforms = {
     "x86_64-unknown-linux-gnu": ("linux-x86_64", "appimage", "*.AppImage", ".AppImage"),
-    "x86_64-pc-windows-msvc": ("windows-x86_64", "nsis", "*-setup.exe", "-setup.exe"),
     "aarch64-apple-darwin": ("darwin-aarch64", "macos", "*.app.tar.gz", ".app.tar.gz"),
 } -%}
 {% set tauri_runner_overrides = {"x86_64-unknown-linux-gnu": "ubuntu-22.04"} -%}
-{% set linux_appimage = 'x86_64-unknown-linux-gnu' in tauri_updater_targets | default([]) -%}
-{% set zip_targets = tauri_release_targets | default([]) -%}
+{% from "tauri.jinja" import updater_enabled with context -%}
+{% set linux_appimage = updater_enabled -%}
+{% set release_updater_targets = tauri_updater_platforms if linux_appimage else {} -%}
+{% set zip_targets = tauri_platforms | list -%}
 {% if linux_appimage -%}
 {% set zip_targets = zip_targets | reject('equalto', 'x86_64-unknown-linux-gnu') | list -%}
 {% endif -%}

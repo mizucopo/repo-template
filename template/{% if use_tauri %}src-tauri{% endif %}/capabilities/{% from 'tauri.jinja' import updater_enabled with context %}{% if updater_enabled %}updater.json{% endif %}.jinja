@@ -3,6 +3,6 @@
   "identifier": "desktop-updater",
   "description": "Check the stable channel. Only the guarded Rust command can install and restart.",
   "windows": ["main"],
-  "platforms": [{% for target, os in [('x86_64-unknown-linux-gnu', 'linux'), ('x86_64-pc-windows-msvc', 'windows'), ('aarch64-apple-darwin', 'macOS')] if target in tauri_updater_targets %}{{ os | tojson }}{{ ', ' if not loop.last }}{% endfor %}],
+  "platforms": ["linux", "macOS"],
   "permissions": ["updater:allow-check"]
 }

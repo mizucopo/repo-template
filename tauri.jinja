@@ -1,0 +1,14 @@
+{# The project config is the only source of truth. Empty policy and old-tree
+   renders can only reproduce the generated layout, never the key. #}
+{% from "compose.jinja" import root with context -%}
+{% set has_config = use_tauri and (root ~ '/src-tauri/tauri.conf.json') | fileglob | list | length > 0 -%}
+{% set plugins = _external_data.tauri.get("plugins", {}) if has_config else {} -%}
+{% set updater_configured = "updater" in plugins -%}
+{% set public_key = plugins.updater.get("pubkey") if updater_configured and plugins.updater is mapping else none -%}
+{# Copier reconstructs both sides of an update in empty directories. On
+   the first upgrade its prior answers still use the old target list. #}
+{% set old_targets = _copier_conf.data.get('tauri_updater_targets') -%}
+{% set replay = not (root ~ '/.git') | fileglob and (
+    _copier_conf.data.get('repo_template_tauri_updater_detected') is sameas true
+    or (old_targets is sequence and old_targets is not string and old_targets | length > 0)) -%}
+{% set updater_enabled = use_tauri and release_type == 'tauri' and (updater_configured or replay) -%}

@@ -5,7 +5,7 @@
       fail-fast: false
       matrix:
         include:
-{% for target in (tauri_release_targets if use_tauri else native_targets) %}          - target: {{ target }}
+{% for target in (tauri_platforms if use_tauri else native_targets) %}          - target: {{ target }}
             runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) if use_tauri else native_targets[target][0] }}
 {% if use_tauri %}            platform: {{ tauri_platforms[target][0] }}
 {% endif -%}
@@ -40,7 +40,7 @@
           rustup show
           rustup target add "$NATIVE_PR_TARGET"
 
-{% if use_tauri and 'x86_64-unknown-linux-gnu' in tauri_release_targets -%}
+{% if use_tauri -%}
 {% set tauri_matrix = true -%}
 {% include 'includes/tauri_linux_dependencies.yml.jinja' %}
 {% endif %}{% set native_project_phase = 'before' -%}

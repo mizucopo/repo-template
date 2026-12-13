@@ -51,7 +51,7 @@ Tauri の Linux x64 ジョブは、従来の ZIP に加えて AppImage も検証
 
 Tauri の macOS 配布テストでは、Ubuntu 上でテスト用の `zip` と `unzip` を使い、アプリの選択、ZIP 内の配置、実行権限、シンボリックリンクを検証します。macOS の回帰テストと実際の配布では `ditto` を使います。
 
-CI では、Rust CLI を併用し、タグへの採番と起動検証を有効にした Tauri 配布ワークフローを生成し、Actions 用 CodeQL で解析します。この検査は repo-template 自身の CI で実行し、生成先の [CodeQL の設定](usage.md#codeql) には影響しません。
+CI では、Rust CLI を併用し、main への採番と署名付き更新、起動検証を有効にした Tauri 配布ワークフローを生成し、Actions 用 CodeQL で解析します。この検査は repo-template 自身の CI で実行し、生成先の [CodeQL の設定](usage.md#codeql) には影響しません。
 
 ### マージ後の配布確認が失敗した場合
 

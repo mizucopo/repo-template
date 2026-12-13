@@ -1,5 +1,6 @@
 """Exercise the generated checker against rendered language profiles."""
 
+import base64
 import json
 import os
 import subprocess
@@ -22,14 +23,7 @@ RUST_DISTRIBUTION = (
     ".github/scripts/rust-native-pr.py",
 )
 RUST_CLI = ("use_rust=true", "release_type=standard")
-TARGETS = (
-    "[x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, "
-    "aarch64-pc-windows-msvc, aarch64-apple-darwin]"
-)
-TAURI_DISTRIBUTION = (
-    "use_tauri=true", "release_type=tauri",
-    f"tauri_release_targets={TARGETS}",
-)
+TAURI_DISTRIBUTION = ("use_tauri=true", "release_type=tauri")
 
 
 class TemplateLanguagePolicyTests(unittest.TestCase):
@@ -84,6 +78,47 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3 if failures else 0, output)
         for failure in failures:
             self.assertIn(failure, output)
+
+    def test_updater_follows_the_app_config_across_updates(self):
+        base, head = self.project("app", *TAURI_DISTRIBUTION)
+        config = head / "src-tauri/tauri.conf.json"
+        answers = head / ".copier-answers.yml"
+        updater = head / ".github/scripts/tauri-updater.py"
+        original = config.read_bytes()
+        key = base64.b64encode(b"untrusted comment: minisign public key: fixture").decode()
+        custom = json.loads(original)
+        custom["plugins"] = {"updater": {"pubkey": key, "endpoints": [], "requireSignedVersion": True}}
+        custom["bundle"]["resources"] = {"../NOTICE.txt": "licenses/NOTICE.txt"}
+        configured = json.dumps(custom).encode()
+        config.write_bytes(configured)
+        record(head, "Enable signed updates in the product")
+        self.verify(base, head, "inconsistent Updater detection")
+
+        def update():
+            self.copier("update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD", cwd=head)
+
+        update()
+        self.assertEqual(config.read_bytes(), configured)
+        self.assertTrue(updater.exists())
+        self.assertNotIn(key, answers.read_text())
+        record(head, "Generate the signed distribution workflow")
+        self.verify(base, head)
+        update()
+        self.assertEqual(git(head, "status", "--porcelain"), "")
+        enabled = self.root / "enabled"
+        git(self.root, "clone", "--quiet", str(head), str(enabled))
+
+        config.write_bytes(original)
+        record(head, "Remove the updater plugin configuration")
+        self.verify(enabled, head, "inconsistent Updater detection")
+        update()
+        self.assertNotIn("repo_template_tauri_updater_detected", answers.read_text())
+        # Retire any project-owned source and unused script after checking local changes.
+        updater.unlink(missing_ok=True)
+        self.assertNotIn("TAURI_SIGNING", (head / ".github/workflows/tauri-build.yml").read_text())
+        self.assertEqual(config.read_bytes(), original)
+        record(head, "Return to ZIP distribution")
+        self.verify(enabled, head)
 
     def test_typescript_shared_settings_and_project_extensions(self):
         for profile in ("tauri", "chrome_extension"):
@@ -224,6 +259,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             (tauri, (
                 f"{WORKFLOWS}/tauri-quality-checks.yml", f"{WORKFLOWS}/tauri-build.yml",
                 f"{WORKFLOWS}/tauri-release-monitor.yml", ".github/release.json",
+                ".github/scripts/tauri-licenses.py",
             ), "tsconfig.json", '"target": "ES2024"'),
         ):
             with self.subTest(profile=base.name):

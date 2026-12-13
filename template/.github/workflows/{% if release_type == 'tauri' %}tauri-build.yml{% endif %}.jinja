@@ -2,12 +2,11 @@
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from "includes/native_targets.yml.jinja" import native_targets -%}
 {% from 'includes/release_latest.yml.jinja' import read_latest_state, mark_github_release_latest -%}
-{% from "includes/tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_distribution_output, tauri_updater_platforms, linux_appimage, zip_targets with context -%}
-{% set release_updater_targets = tauri_updater_targets | default([]) -%}
+{% from "includes/tauri_platforms.jinja" import tauri_platforms, tauri_runner_overrides, tauri_distribution_output, tauri_updater_platforms, linux_appimage, zip_targets, release_updater_targets with context -%}
 {% set updater_matrix = "matrix.updater && needs.preflight.outputs.is_prerelease == 'false'" -%}
-{% set package_matrix = "runner.os == 'Linux' || (" ~ updater_matrix ~ ")" if linux_appimage else updater_matrix -%}
+{% set package_matrix = "runner.os == 'Linux' || (" ~ updater_matrix ~ ")" -%}
 {% macro updater_asset_names(prefix) -%}
-{% for target, (platform, _, _, suffix) in tauri_updater_platforms.items() if target in release_updater_targets -%}
+{% for target, (platform, _, _, suffix) in release_updater_targets.items() -%}
 {% if suffix != '.AppImage' %}|{{ prefix }}-{{ platform }}{{ suffix }}{% endif %}|{{ prefix }}-{{ platform }}{{ suffix }}.sig
 {%- endfor -%}|latest.json
 {%- endmacro -%}
@@ -35,9 +34,7 @@
 {% set _ = distributions.append(platform ~ '.zip') -%}
 {% else -%}
 {% set _ = excluded_platforms.append(platform) -%}
-{% if target in tauri_release_targets -%}
 {% set _ = distributions.append(platform ~ tauri_updater_platforms[target][3]) -%}
-{% endif -%}
 {% endif -%}
 {% endfor -%}
 {% macro checkout_numbered_release(read_only=false) %}
@@ -212,7 +209,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-{% for target, (platform, _) in tauri_platforms.items() if target in tauri_release_targets %}          - platform: {{ platform }}
+{% for target, (platform, _) in tauri_platforms.items() %}          - platform: {{ platform }}
             runner: {{ tauri_runner_overrides.get(target, native_targets[target][0]) }}
             target: {{ target }}
 {% if release_updater_targets %}            updater: {{ 'true' if target in release_updater_targets else 'false' }}
@@ -237,7 +234,7 @@ jobs:
           rustup target add "$RUST_TARGET"
 
 {% set tauri_matrix = true -%}
-{% if 'x86_64-unknown-linux-gnu' in tauri_release_targets %}{% include 'includes/tauri_linux_dependencies.yml.jinja' %}{% endif -%}
+{% include 'includes/tauri_linux_dependencies.yml.jinja' -%}
 {% set native_project_phase = 'before' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
       - name: Install dependencies
@@ -251,16 +248,16 @@ jobs:
 
 {% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
-{% include 'includes/tauri_distribution.yml.jinja' %}{% if 'x86_64-pc-windows-msvc' in release_updater_targets %}{{ build_updater('Windows', 'nsis') }}{% endif %}{% if release_updater_targets %}      - name: Stage updater assets
+{% include 'includes/tauri_distribution.yml.jinja' %}{% if release_updater_targets %}      - name: Stage updater assets
         if: {{ package_matrix }}
         id: updater-assets
         shell: bash
-{% if linux_appimage %}        env:
+        env:
           STAGE: {{ "${{ needs.preflight.outputs.is_prerelease == 'true' && 'stage-unsigned-appimage' || 'stage' }}" }}
-{% endif %}        run: python -I .github/scripts/tauri-updater.py {{ '"$STAGE"' if linux_appimage else 'stage' }} "$RUNNER_TEMP/tauri-updater-assets"
+        run: python -I .github/scripts/tauri-updater.py "$STAGE" "$RUNNER_TEMP/tauri-updater-assets"
 
-{% if linux_appimage %}{% include 'includes/tauri_appimage_smoke.yml.jinja' %}
-{% endif %}      - name: Upload updater package
+{% include 'includes/tauri_appimage_smoke.yml.jinja' %}
+      - name: Upload updater package
         if: {{ package_matrix }}
         uses: {{ action('actions/upload-artifact') }}
         with:
@@ -280,7 +277,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-{% endif %}{% if zip_platforms %}      - name: Upload distribution ZIP
+{% endif %}      - name: Upload distribution ZIP
 {% if linux_appimage %}        if: runner.os != 'Linux'
 {% endif %}        uses: {{ action('actions/upload-artifact') }}
         with:
@@ -290,7 +287,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-{% endif %}  publish:
+  publish:
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     permissions:
@@ -325,7 +322,7 @@ jobs:
             exit 1
           fi
 {% if linux_appimage %}          test -s "$artifact_dir/$ZIP_PREFIX-linux-x86_64.AppImage"
-{% endif %}{% if zip_platforms %}          for platform in {{ zip_platforms | join(' ') }}; do
+{% endif %}          for platform in {{ zip_platforms | join(' ') }}; do
             zip_path="$artifact_dir/$ZIP_PREFIX-$platform.zip"
             if [ ! -s "$zip_path" ]; then
               echo "::error::Missing distribution ZIP: $zip_path"
@@ -333,7 +330,7 @@ jobs:
             fi
             unzip -tq "$zip_path"
           done
-{% endif %}
+
 {% if release_updater_targets %}      - name: Verify signed updater artifacts
         if: needs.preflight.outputs.needs_artifacts == 'true' && needs.preflight.outputs.is_prerelease == 'false'
         env:

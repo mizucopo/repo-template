@@ -124,13 +124,13 @@ jobs:
         run: |
           python -m pip install "copier==$COPIER_VERSION"
           public_fixture="$(printf '%s' 'untrusted comment: minisign public key: CodeQL fixture' | base64 -w0)"
+          mkdir -p "$RUNNER_TEMP/tauri-project/src-tauri"
+          jq -n --arg key "$public_fixture" '{plugins: {updater: {pubkey: $key, endpoints: [], requireSignedVersion: true}}}' \
+            > "$RUNNER_TEMP/tauri-project/src-tauri/tauri.conf.json"
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d release_type=tauri \
-            -d 'tauri_updater_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-apple-darwin]' \
-            -d "tauri_updater_public_key=$public_fixture" \
-            -d tauri_release_commit=tag \
-            -d 'tauri_release_targets=[x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc,aarch64-apple-darwin]' \
             . "$RUNNER_TEMP/tauri-project"
+          test -s "$RUNNER_TEMP/tauri-project/.github/scripts/tauri-updater.py"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-build.yml"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-release-monitor.yml"
           mv "$RUNNER_TEMP/tauri-project" .generated-tauri
@@ -241,6 +241,7 @@ jobs:
           python -m pip install "copier==$COPIER_VERSION"
           python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture/zip"
           python template_tests/tauri_distribution_smoke.py --appimage --export "$RUNNER_TEMP/tauri-distribution-fixture/appimage"
+          python template_tests/tauri_distribution_smoke.py --macos-updater --export "$RUNNER_TEMP/tauri-distribution-fixture/macos-updater"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tauri-distribution-fixture
@@ -278,8 +279,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+      - name: Install Minisign for the signed macOS updater
+        if: runner.os == 'macOS'
+        run: brew install minisign
       - name: Verify numbered checkout, build the ZIP and check WebView startup
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/zip
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/${{ runner.os == 'macOS' && 'macos-updater' || 'zip' }}
         env:
           TAURI_TARGET: ${{ matrix.target || 'aarch64-apple-darwin' }}
         shell: bash
