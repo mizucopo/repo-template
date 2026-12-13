@@ -432,13 +432,17 @@ def tauri_latest_gap(gh, receipts, positions, releases, now):
     if latest is not None:
         require(
             isinstance(latest, dict) and latest.get("draft") is False
-            and latest.get("prerelease") is False and isinstance(latest.get("tag_name"), str),
+            and latest.get("prerelease") is False
+            and isinstance(latest.get("tag_name"), str) and latest["tag_name"],
             "Invalid GitHub Latest release",
         )
         observed = latest["tag_name"]
-        # Latest may already point to a release created after checkout.
-        current = version_key(observed.removeprefix("v"), "semver")
-        if observed == receipt["tag"] or current > version_key(receipt["version"], "semver"):
+        # Legacy tags can be observed even when their versions cannot be ordered.
+        current = observed.removeprefix("v")
+        if observed == receipt["tag"] or (
+            SEMVER.fullmatch(current)
+            and version_key(current, "semver") > version_key(receipt["version"], "semver")
+        ):
             return None
     return receipt, run, observed
 
@@ -453,14 +457,18 @@ def monitor_tauri_latest(git, gh, receipts, positions, releases, now):
     # Another stable release may have been published from a newer main since
     # checkout. It takes precedence even if its platform set has changed.
     for tag in tauri_unseen_stable_tags(target, receipts, positions, releases):
-        candidates, history = tauri_fetch_successor(git, gh, tag)
-        for candidate in candidates:
-            if (
+        try:
+            candidates, history = tauri_fetch_successor(git, gh, tag)
+            if any(
                 not candidate["prerelease"] and target["source"] in history
                 and history.get(candidate["source"], len(history)) < history[target["source"]]
                 and tauri_tag_unchanged(gh, candidate)
+                for candidate in candidates
             ):
                 return
+        except (PreparationError, KeyError, ValueError, TypeError, OSError):
+            # An unverifiable tag cannot supersede the target or other candidates.
+            continue
     if not tauri_tag_unchanged(gh, target):
         return
     # The original run can be retried or a later release promoted during lookup.

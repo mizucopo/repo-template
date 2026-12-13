@@ -567,6 +567,32 @@ class TauriReleaseMonitorTest(unittest.TestCase):
             self.assertIn(f"Observed GitHub Latest: `{tag}`", self.issues[-1]["body"])
         self.assertEqual(self.writes, ["/issues", "/issues"])
 
+    def test_legacy_latest_tag_is_reported_without_semver_comparison(self):
+        self.releases = [self.publication()]
+        self.latest = dict(self.publication(), tag_name="release-3.0.9")
+        self.scan()
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("Observed GitHub Latest: `release-3.0.9`", self.issues[0]["body"])
+
+    def test_unavailable_tag_does_not_hide_latest_alert_or_verified_successor(self):
+        self.latest = None
+        successor = self.successor()
+        unavailable = dict(successor, tag="3.1.2", version="3.1.2")
+        self.unavailable_tags = {unavailable["tag"]}
+        self.releases = [self.publication(), self.publication(unavailable)]
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is published but not Latest", self.issues[0]["title"])
+
+        self.issues.clear()
+        self.writes.clear()
+        self.fetched_receipts = [successor]
+        self.releases.append(self.publication(successor))
+        fetch = self.scan()
+        self.assertEqual([call.args[2] for call in fetch.call_args_list], ["3.1.2", "3.1.1"])
+        self.assertEqual(self.writes, [])
+
     def test_new_stable_after_checkout_prevents_an_obsolete_latest_alert(self):
         self.releases = [self.publication()]
         self.latest = None
