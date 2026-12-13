@@ -70,7 +70,13 @@ def public_key(version):
         and updater.get("requireSignedVersion") is True,
         "The numbered base config must use the planned version and an empty updater endpoint list",
     )
-    return base64.b64decode(updater["pubkey"], validate=True)
+    public = base64.b64decode(updater["pubkey"], validate=True)
+    lines = public.splitlines()
+    require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: minisign public key"),
+            "Expected a Minisign public key in plugins.updater.pubkey")
+    packet = base64.b64decode(lines[1], validate=True)
+    require(len(packet) == 42 and packet.startswith(b"Ed"), "Expected an Ed25519 updater public key")
+    return public
 
 
 def build_config(version, destination):

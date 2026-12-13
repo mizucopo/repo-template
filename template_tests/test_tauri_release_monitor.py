@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
@@ -192,6 +193,35 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.assertEqual(state(receipt, [publication])[1], names[1:])
         publication["prerelease"] = True
         self.assertEqual(state(dict(receipt, prerelease=True), [publication]), ("complete", [], True))
+
+    def test_distribution_annotation_records_signed_macos_only_for_stable(self):
+        event = Mock()
+        event.read_text.return_value = json.dumps({"repository": {"full_name": self.repository}})
+        for prerelease in (True, False):
+            trailer = self.release.tauri_tag_trailers(
+                {"is_prerelease": prerelease}, "3.1.0", "123", self.receipt["head"], event,
+            )
+            record = json.loads(trailer.split(": ", 1)[1])
+            self.assertIs(record["linux_appimage"], True)
+            self.assertIs(record["macos_updater"], not prerelease)
+
+    def test_only_new_stable_tags_require_the_macos_archive_and_signature(self):
+        legacy = dict(self.receipt, platforms=["macos-arm64"])
+        receipt = dict(legacy, macos_updater=True)
+        publication = self.publication(legacy)
+        state = self.release.tauri_release_state
+        self.assertEqual(state(legacy, [publication]), ("complete", [], True))
+        archive = "original-3.1.0-darwin-aarch64.app.tar.gz"
+        required = [archive, archive + ".sig", "latest.json"]
+        for missing in required:
+            partial = self.publication(legacy)
+            partial["assets"].extend({"name": n, "state": "uploaded", "size": 1}
+                                     for n in required if n != missing)
+            self.assertEqual(state(receipt, [partial])[1], [missing])
+        publication["assets"].extend({"name": n, "state": "uploaded", "size": 1} for n in required)
+        self.assertEqual(state(receipt, [publication]), ("complete", [], True))
+        prerelease = dict(legacy, prerelease=True, macos_updater=False)
+        self.assertEqual(state(prerelease, [self.publication(legacy, prerelease=True)])[0], "complete")
 
     def test_zip_only_successor_does_not_resolve_a_missing_appimage(self):
         self.receipt.update(platforms=["linux-x86_64"], linux_appimage=True)

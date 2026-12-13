@@ -123,10 +123,6 @@ jobs:
       - name: Generate Tauri release fixture
         run: |
           python -m pip install "copier==$COPIER_VERSION"
-          public_fixture="$(printf '%s' 'untrusted comment: minisign public key: CodeQL fixture' | base64 -w0)"
-          mkdir -p "$RUNNER_TEMP/tauri-project/src-tauri"
-          jq -n --arg key "$public_fixture" '{plugins: {updater: {pubkey: $key, endpoints: [], requireSignedVersion: true}}}' \
-            > "$RUNNER_TEMP/tauri-project/src-tauri/tauri.conf.json"
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d release_type=tauri \
             . "$RUNNER_TEMP/tauri-project"
@@ -241,7 +237,6 @@ jobs:
           python -m pip install "copier==$COPIER_VERSION"
           python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture/zip"
           python template_tests/tauri_distribution_smoke.py --appimage --export "$RUNNER_TEMP/tauri-distribution-fixture/appimage"
-          python template_tests/tauri_distribution_smoke.py --macos-updater --export "$RUNNER_TEMP/tauri-distribution-fixture/macos-updater"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tauri-distribution-fixture
@@ -283,15 +278,13 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install minisign
       - name: Verify numbered checkout, build the ZIP and check WebView startup
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/${{ runner.os == 'macOS' && 'macos-updater' || 'zip' }}
+        if: runner.os != 'Linux'
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/zip
         env:
           TAURI_TARGET: ${{ matrix.target || 'aarch64-apple-darwin' }}
         shell: bash
         run: |
           bash_path="$BASH"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            export CARGO_TARGET_DIR="$RUNNER_TEMP/tauri-target"
-          fi
           if [[ "$RUNNER_OS" == Windows ]]; then
             bash_path="$(cygpath -w "$bash_path")"
           fi

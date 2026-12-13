@@ -206,14 +206,14 @@ reject("Unexpected GitHub command: " + repr(args))
 
 
 class TauriReleaseFixture(unittest.TestCase):
-    replay: dict[str, object] | None = None
-    platforms = ("linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64")
+    platforms = ("windows-x64", "windows-arm64", "macos-arm64")
+    package = "project-0.1.0-linux-x86_64.AppImage"
 
     def setUp(self) -> None:
         self.harness = test_template.TemplateTest()
         self.addCleanup(self.harness.doCleanups)
         copied, self.project = self.harness.copy_template(
-            "use_tauri=true", "release_type=tauri", data=self.replay,
+            "use_tauri=true", "release_type=tauri",
         )
         self.assertEqual(copied.returncode, 0, copied.stdout)
         workflow_path = self.project / ".github/workflows/tauri-build.yml"
@@ -280,7 +280,7 @@ class TauriReleaseFixture(unittest.TestCase):
 
     def release(self, count: int | None = None, *, draft: bool = True) -> dict:
         return {
-            "id": 41, "tag_name": "0.1.0", "draft": draft, "prerelease": False,
+            "id": 41, "tag_name": "0.1.0", "draft": draft, "prerelease": self.env["IS_PRERELEASE"] == "true",
             "upload_url": "https://uploads.github.example/repos/owner/project/releases/41/assets{?name,label}",
             "assets": [
                 {"id": 10 + i, "name": name, "state": "uploaded", "size": 100}
@@ -307,7 +307,7 @@ class TauriReleaseFixture(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
 
-    def assert_published(self, *, prerelease: bool = False) -> None:
+    def assert_published(self, *, prerelease: bool = True) -> None:
         releases = self.state()["releases"]
         self.assertEqual(len(releases), 1)
         self.assertFalse(releases[0]["draft"])
@@ -321,7 +321,19 @@ class TauriReleaseFixture(unittest.TestCase):
         ))
 
 
-class TauriReleaseTest(TauriReleaseFixture):
+class UnsignedTauriReleaseFixture(TauriReleaseFixture):
+    # Exercise publication and recovery with the unsigned four-platform set.
+    # The signed upload, re-use and promotion paths have separate Minisign fixtures.
+    def setUp(self):
+        super().setUp()
+        self.env["IS_PRERELEASE"] = "true"
+        self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": True}}))
+        self.asset_names.insert(0, self.package)
+        (self.asset_dir / self.package).write_bytes(b"AppImage")
+        self.write_state(releases=[])
+
+
+class TauriReleaseTest(UnsignedTauriReleaseFixture):
     def test_inspection_finds_partial_and_complete_drafts(self) -> None:
         for count in range(len(self.asset_names) + 1):
             with self.subTest(asset_count=count):
@@ -400,10 +412,18 @@ class TauriReleaseTest(TauriReleaseFixture):
                         self.assertFalse(any("--method" in c for c in self.state()["calls"]))
                         self.assertFalse(self.output.exists())
 
+    def set_classification(self, expected):
+        self.env["IS_PRERELEASE"] = str(expected).lower()
+        self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": expected}}))
+        del self.asset_names[4:]
+        if not expected:
+            macos = "project-0.1.0-darwin-aarch64.app.tar.gz"
+            self.asset_names.extend([self.package + ".sig", macos, macos + ".sig", "latest.json"])
+
     def test_matching_public_classification_preserves_completed_assets(self) -> None:
         for expected in (False, True):
             with self.subTest(expected=expected):
-                self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": expected}}))
+                self.set_classification(expected)
                 release = {**self.release(draft=False), "prerelease": expected}
                 self.write_state(releases=[release])
                 self.assertEqual(self.inspect()["release_asset_exists"], "true")
@@ -414,9 +434,15 @@ class TauriReleaseTest(TauriReleaseFixture):
 
     def test_draft_classification_is_corrected_on_completion(self) -> None:
         for expected in (False, True):
-            for count in (1, len(self.asset_names)):
+            self.set_classification(expected)
+            counts = (1, len(self.asset_names)) if expected else (len(self.asset_names),)
+            for count in counts:
                 with self.subTest(expected=expected, assets=count):
-                    self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": expected}}))
+                    # The signed draft is already complete. Only exercise the classification PATCH here.
+                    if not expected:
+                        (self.project / ".github/scripts/tauri-updater.py").write_text(
+                            'import sys\nassert sys.argv[1] in ("draft", "verify-draft")\n'
+                        )
                     release = {**self.release(count), "prerelease": not expected}
                     self.write_state(releases=[release])
                     self.assertEqual(self.inspect()["release_is_draft"], "true")
@@ -476,19 +502,19 @@ class TauriReleaseTest(TauriReleaseFixture):
         self.assertEqual(listings, ["/releases?page=1", "/releases?page=2"])
 
     def test_published_release_is_read_back_before_succeeding(self) -> None:
-        for response in ({"draft": True}, {"assets": []}, {"prerelease": True}):
+        for response in ({"draft": True}, {"assets": []}, {"prerelease": False}):
             with self.subTest(response=response):
                 self.write_state(releases=[], published_get_response=response)
                 result = self.run_step("Create GitHub Release")
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("is not published with all required Tauri ZIPs", result.stdout)
+                self.assertIn("is not published with all required Tauri assets", result.stdout)
                 self.assertEqual(len(self.api_calls("PATCH")), 1)
 
     def test_invalid_creation_metadata_blocks_upload_and_publication(self) -> None:
         for response in (
             {"id": None}, {"id": "41"}, {"id": 0}, {"id": -1}, {"id": 1.5},
             {"tag_name": "other"}, {"draft": False}, {"draft": "true"},
-            {"prerelease": True}, {"assets": None}, {"upload_url": None},
+            {"prerelease": False}, {"assets": None}, {"upload_url": None},
         ):
             with self.subTest(response=response):
                 self.write_state(releases=[], create_response=response)
@@ -711,10 +737,10 @@ class TauriReleaseTest(TauriReleaseFixture):
                 self.assertFalse(any("--method" in c for c in self.state()["calls"]))
 
 
-class TauriFourTargetReleaseTest(TauriReleaseFixture):
-    def test_release_builds_and_publishes_all_four_zips(self) -> None:
+class TauriFourTargetReleaseTest(UnsignedTauriReleaseFixture):
+    def test_release_builds_and_publishes_all_four_platforms(self) -> None:
         matrix = self.jobs["build"]["strategy"]["matrix"]["include"]
-        self.assertEqual([row["platform"] for row in matrix], list(self.platforms))
+        self.assertEqual([row["platform"] for row in matrix], ["linux-x86_64", *self.platforms])
         build_steps = [step.get("name") for step in self.jobs["build"]["steps"]]
         smoke_index = build_steps.index("Smoke test macOS distribution ZIP")
         self.assertLess(build_steps.index("Create macOS distribution ZIP"), smoke_index)
@@ -722,10 +748,10 @@ class TauriFourTargetReleaseTest(TauriReleaseFixture):
         self.assertEqual(self.inspect()["release_exists"], "false")
         publish_steps = [step.get("name") for step in self.jobs["publish"]["steps"]]
         self.assertLess(
-            publish_steps.index("Verify distribution ZIPs"),
+            publish_steps.index("Verify distribution assets"),
             publish_steps.index("Create GitHub Release"),
         )
-        verify = self.run_step("Verify distribution ZIPs")
+        verify = self.run_step("Verify distribution assets")
         self.assertEqual(verify.returncode, 0, verify.stdout)
         publish = self.run_step("Create GitHub Release")
         self.assertEqual(publish.returncode, 0, publish.stdout)
@@ -747,7 +773,7 @@ class TauriFourTargetReleaseTest(TauriReleaseFixture):
 
     def test_wrong_remote_asset_does_not_satisfy_selected_target(self) -> None:
         release = self.release(draft=False)
-        release["assets"][0]["name"] = "project-0.1.0-linux-x86_64.AppImage"
+        release["assets"][0]["name"] = "project-0.1.0-linux-x86_64.zip"
         self.write_state(releases=[release])
 
         self.assertEqual(self.inspect()["release_asset_exists"], "false")
@@ -757,7 +783,7 @@ class TauriFourTargetReleaseTest(TauriReleaseFixture):
         self.assertFalse(any("--method" in call for call in self.state()["calls"]))
 
     def test_verification_rejects_incomplete_or_invalid_asset_sets(self) -> None:
-        wanted = self.asset_names[0]
+        wanted = self.asset_names[1]
         unwanted = "project-0.1.0-other.zip"
         valid_zip = (self.asset_dir / wanted).read_bytes()
         complete = {name: valid_zip for name in self.asset_names}
@@ -771,38 +797,34 @@ class TauriFourTargetReleaseTest(TauriReleaseFixture):
                     path.unlink()
                 for name, content in files.items():
                     (self.asset_dir / name).write_bytes(content)
-                result = self.run_step("Verify distribution ZIPs")
+                result = self.run_step("Verify distribution assets")
                 self.assertNotEqual(result.returncode, 0, result.stdout)
 
-    def test_linux_zip_is_required_and_only_missing_asset_is_uploaded_on_retry(self):
+    def test_linux_appimage_is_required_and_only_missing_asset_is_uploaded_on_retry(self):
         self.assertIn(
-            {"platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
+            {"platform": "linux-x86_64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "updater": True},
             self.jobs["build"]["strategy"]["matrix"]["include"],
         )
         linux, *others = self.release(4)["assets"]
         self.write_state(releases=[{**self.release(0), "assets": others}])
         self.assertEqual(self.inspect()["release_asset_exists"], "false")
 
-        linux_zip = self.asset_dir / linux["name"]
-        content = linux_zip.read_bytes()
-        linux_zip.unlink()
-        self.assertNotEqual(self.run_step("Verify distribution ZIPs").returncode, 0)
-        linux_zip.write_bytes(content)
-        result = self.run_step("Verify distribution ZIPs")
+        appimage = self.asset_dir / linux["name"]
+        content = appimage.read_bytes()
+        appimage.unlink()
+        self.assertNotEqual(self.run_step("Verify distribution assets").returncode, 0)
+        appimage.write_bytes(content)
+        result = self.run_step("Verify distribution assets")
         self.assertEqual(result.returncode, 0, result.stdout)
 
         result = self.run_step("Create GitHub Release")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assert_published()
         upload, = self.uploads()
-        self.assertEqual(Path(upload[upload.index("--input") + 1]), linux_zip)
+        self.assertEqual(Path(upload[upload.index("--input") + 1]), appimage)
 
 
 class TauriAppImageReleaseTest(TauriReleaseFixture):
-    replay = {"repo_template_tauri_updater_detected": True}
-    platforms = ("windows-x64", "windows-arm64", "macos-arm64")
-    package = "project-0.1.0-linux-x86_64.AppImage"
-
     def test_stable_preflight_requires_all_zips_and_signed_updater_assets(self):
         macos = "project-0.1.0-darwin-aarch64.app.tar.gz"
         self.asset_names.extend([self.package, self.package + ".sig", macos, macos + ".sig", "latest.json"])
@@ -826,22 +848,9 @@ class TauriAppImageReleaseTest(TauriReleaseFixture):
         self.assertIn("unselected Tauri target", result.stdout)
         self.assertEqual(self.api_calls("PATCH"), [])
 
-    def prepare_prerelease(self):
-        self.env["IS_PRERELEASE"] = "true"
-        self.plan_path.write_text(json.dumps({"publication": {"is_prerelease": True}}))
-        self.asset_names.insert(0, self.package)
-        self.write_state(releases=[])
-        (self.asset_dir / self.package).write_bytes(b"AppImage")
 
-    def test_prerelease_uploads_the_appimage_and_three_zips(self):
-        self.prepare_prerelease()
-        result = self.run_step("Create GitHub Release")
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assert_published(prerelease=True)
-        self.assertEqual(self.inspect()["release_asset_exists"], "true")
-
+class TauriPrereleaseTest(UnsignedTauriReleaseFixture):
     def test_appimage_draft_with_linux_zip_is_left_unpublished(self) -> None:
-        self.prepare_prerelease()
         unselected_zip = {
             "id": 20, "name": self.package.replace(".AppImage", ".zip"), "state": "uploaded", "size": 100,
         }

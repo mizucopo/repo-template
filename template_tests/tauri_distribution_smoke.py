@@ -89,10 +89,9 @@ fn fixture_ready(app: tauri::AppHandle) {
 '''
 
 
-def render(root, *, appimage=False, macos_updater=False):
+def render(root, *, appimage=False):
     import yaml
 
-    signed = appimage or macos_updater
     copy = [
         sys.executable, "-m", "copier", "copy", "--trust", "--skip-tasks", "--defaults",
         "-d", "use_tauri=true", "-d", "release_type=tauri",
@@ -103,16 +102,8 @@ def render(root, *, appimage=False, macos_updater=False):
     config_path = root / "src-tauri/tauri.conf.json"
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["bundle"]["resources"] = {"../fixture-license.txt": "licenses/fixture-license.txt"}
-    if signed:
-        config.setdefault("plugins", {})["updater"] = {
-            "pubkey": base64.b64encode(b"untrusted comment: minisign public key: native smoke").decode(),
-            "endpoints": [],
-            "requireSignedVersion": True,
-        }
+    assert config["plugins"]["updater"] == {"pubkey": "", "endpoints": [], "requireSignedVersion": True}
     config_path.write_text(json.dumps(config), encoding="utf-8")
-    if signed:
-        subprocess.run([*copy, "--overwrite"], check=True)
-        assert json.loads(config_path.read_text(encoding="utf-8")) == config
     (root / "fixture-license.txt").write_bytes(LICENSE.encode())
     (root / "scripts").mkdir(exist_ok=True)
     (root / "scripts/native-release-hook.sh").write_text(
@@ -145,19 +136,18 @@ fn fixture_ready() {
     workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["build"]
     signed_targets = {item["target"] for item in job["strategy"]["matrix"]["include"] if item.get("updater")}
-    assert signed_targets == ({LINUX, "aarch64-apple-darwin"} if signed else set())
+    assert signed_targets == {LINUX, "aarch64-apple-darwin"}
     (root / "native-build.json").write_text(json.dumps(job), encoding="utf-8")
     shutil.copy2(__file__, root / "tauri_distribution_smoke.py")
 
     frontend = root / "src/main.ts"
-    if signed:
-        # Exercise signed packages without querying GitHub during fixture startup.
-        source = frontend.read_text(encoding="utf-8")
-        assert "startUpdater(() => false);" in source
-        source = source.replace("startUpdater(() => false);", "void startUpdater;")
-        if appimage:
-            source = 'import { BundleType, getBundleType } from "@tauri-apps/api/app";\n' + source
-        frontend.write_text(source, encoding="utf-8")
+    # Exercise signed packages without querying GitHub during fixture startup.
+    source = frontend.read_text(encoding="utf-8")
+    assert "startUpdater(() => false);" in source
+    source = source.replace("startUpdater(() => false);", "void startUpdater;")
+    if appimage:
+        source = 'import { BundleType, getBundleType } from "@tauri-apps/api/app";\n' + source
+    frontend.write_text(source, encoding="utf-8")
     with frontend.open("a", encoding="utf-8") as stream:
         if appimage:
             stream.write('\nwindow.addEventListener("load", async () => {\n'
@@ -345,7 +335,7 @@ def build(root, target, runner_os, bash_path, scratch):
     if updater:
         subprocess.run(
             ["cargo", "test", "--release", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
-             "--target", target, "--lib", "update_policy::tests"],
+             "--target", target, "--lib"],
             cwd=root, env=env, check=True,
         )
         spec = importlib.util.spec_from_file_location("updater", root / ".github/scripts/tauri-updater.py")
@@ -376,23 +366,19 @@ def build(root, target, runner_os, bash_path, scratch):
         else:
             license_path, = [name for name in zipped.namelist() if name == "fixture-license.txt"]
         assert zipped.read(license_path) == LICENSE.encode()
-    if target == LINUX:
-        subprocess.run([bash_path, "-ec", "npm run test:run"], cwd=root, env=env, check=True)
     print(f"{target}: native ZIP, license and extracted WebView startup verified")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path)
-    signed = parser.add_mutually_exclusive_group()
-    signed.add_argument("--appimage", action="store_true")
-    signed.add_argument("--macos-updater", action="store_true")
+    parser.add_argument("--appimage", action="store_true")
     parser.add_argument("--target")
     parser.add_argument("--bash", default="bash")
     parser.add_argument("--runner-os", choices=("Linux", "Windows", "macOS"))
     args = parser.parse_args()
     if args.export:
-        render(args.export, appimage=args.appimage, macos_updater=args.macos_updater)
+        render(args.export, appimage=args.appimage)
         return
     if not args.target or not args.runner_os:
         parser.error("native smoke requires --target and --runner-os")

@@ -79,11 +79,12 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         for failure in failures:
             self.assertIn(failure, output)
 
-    def test_updater_follows_the_app_config_across_updates(self):
+    def test_updater_cannot_be_disabled_across_updates(self):
         base, head = self.project("app", *TAURI_DISTRIBUTION)
         config = head / "src-tauri/tauri.conf.json"
         answers = head / ".copier-answers.yml"
         updater = head / ".github/scripts/tauri-updater.py"
+        self.verify(base, head, "plugins.updater.pubkey")
         original = config.read_bytes()
         key = base64.b64encode(b"untrusted comment: minisign public key: fixture").decode()
         custom = json.loads(original)
@@ -92,7 +93,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         configured = json.dumps(custom).encode()
         config.write_bytes(configured)
         record(head, "Enable signed updates in the product")
-        self.verify(base, head, "inconsistent Updater detection")
+        self.verify(base, head)
 
         def update():
             self.copier("update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD", cwd=head)
@@ -101,10 +102,8 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), configured)
         self.assertTrue(updater.exists())
         self.assertNotIn(key, answers.read_text())
-        record(head, "Generate the signed distribution workflow")
-        self.verify(base, head)
-        update()
         self.assertEqual(git(head, "status", "--porcelain"), "")
+        self.verify(base, head)
         enabled = self.root / "enabled"
         git(self.root, "clone", "--quiet", str(head), str(enabled))
 
@@ -117,17 +116,17 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         record(head, "Remove the signed version check")
         self.verify(enabled, head, "requireSignedVersion")
 
-        config.write_bytes(original)
+        custom.pop("plugins")
+        config.write_text(json.dumps(custom))
         record(head, "Remove the updater plugin configuration")
-        self.verify(enabled, head, "inconsistent Updater detection")
-        update()
+        self.verify(enabled, head, "plugins.updater.pubkey")
+        result = self.run_command(sys.executable, "-m", "copier", "update", "--trust", "--skip-tasks",
+                                  "--defaults", "--vcs-ref", "HEAD", cwd=head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("plugins.updater.pubkey", result.stdout + result.stderr)
         self.assertNotIn("repo_template_tauri_updater_detected", answers.read_text())
-        # Retire any project-owned source and unused script after checking local changes.
-        updater.unlink(missing_ok=True)
-        self.assertNotIn("TAURI_SIGNING", (head / ".github/workflows/tauri-build.yml").read_text())
-        self.assertEqual(config.read_bytes(), original)
-        record(head, "Return to ZIP distribution")
-        self.verify(enabled, head)
+        self.assertTrue(updater.exists())
+        self.assertIn("TAURI_SIGNING", (head / ".github/workflows/tauri-build.yml").read_text())
 
     def test_typescript_shared_settings_and_project_extensions(self):
         for profile in ("tauri", "chrome_extension"):
@@ -250,6 +249,13 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         )
         cli = self.project("rust-cli", *RUST_CLI)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
+        config = tauri[1] / "src-tauri/tauri.conf.json"
+        settings = json.loads(config.read_text())
+        settings["plugins"]["updater"]["pubkey"] = base64.b64encode(
+            b"untrusted comment: minisign public key: fixture"
+        ).decode()
+        config.write_text(json.dumps(settings))
+        record(tauri[1], "Configure the application public key")
         source = self.canonical / "template"
         pyproject = next(source.glob("*pyproject.toml*"))
         pyproject.write_text(pyproject.read_text().replace('"ruff>=0.16.2"', '"ruff>=0.17.0"'))
@@ -313,6 +319,12 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                         self.assertTrue((base / path).is_file())
                         self.assertFalse((head / path).exists())
                     self.assertTrue((head / WORKFLOWS / "tauri-build.yml").is_file())
+                    config = head / "src-tauri/tauri.conf.json"
+                    settings = json.loads(config.read_text())
+                    settings["plugins"]["updater"]["pubkey"] = base64.b64encode(
+                        b"untrusted comment: minisign public key: fixture"
+                    ).decode()
+                    config.write_text(json.dumps(settings))
                     record(head, "Replace the existing distribution with Tauri")
                     self.verify(base, head, *retired, key)
                     git(head, "reset", "--hard", original)

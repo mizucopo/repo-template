@@ -152,8 +152,7 @@ echo create >> "$TEST_CALLS"
         )
         for answers, file_count in cases:
             with self.subTest(answers=answers):
-                data = {"repo_template_tauri_updater_detected": True} if "release_type=tauri" in answers else None
-                root = self.render("use_python=true", *answers, data=data)
+                root = self.render("use_python=true", *answers)
                 python = os.environ.get("BANDIT_PYTHON", sys.executable)
 
                 def scan(python=python, root=root):

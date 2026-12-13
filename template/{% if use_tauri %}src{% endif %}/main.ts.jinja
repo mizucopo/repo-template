@@ -1,8 +1,7 @@
-{% from "tauri.jinja" import updater_enabled with context -%}
 import { invoke } from "@tauri-apps/api/core";
 
 import { createGreetPayload } from "./lib/greeting.js";
-{% if updater_enabled %}import { startUpdater } from "./lib/updater.js";
+{% if release_type == 'tauri' %}import { startUpdater } from "./lib/updater.js";
 {% endif %}
 type ElementConstructor<TElement extends Element> = new () => TElement;
 
@@ -36,7 +35,7 @@ function registerGreetingForm(): void {
 }
 
 window.addEventListener("DOMContentLoaded", registerGreetingForm);
-{% if updater_enabled %}window.addEventListener("DOMContentLoaded", () => {
+{% if release_type == 'tauri' %}window.addEventListener("DOMContentLoaded", () => {
   startUpdater(() => false);
 });
 {% endif -%}

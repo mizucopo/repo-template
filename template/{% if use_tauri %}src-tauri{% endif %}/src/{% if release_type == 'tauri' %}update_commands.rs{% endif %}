@@ -5,6 +5,10 @@ use tauri_plugin_updater::Update;
 
 use crate::update_policy::{UpdateGate, UpdateOffer};
 
+#[cfg(target_os = "macos")]
+#[path = "macos_app_update.rs"]
+mod macos_app_update;
+
 const UNAVAILABLE: &str = "このアップデートは利用できません。";
 const INSTALL_FAILED: &str = "アップデートを適用できませんでした。";
 
@@ -89,14 +93,20 @@ pub async fn install_update(
         // Keep the guard with the actual installation, even if the IPC future is dropped.
         let _guard = guard;
         #[cfg(target_os = "linux")]
-        crate::appimage::install(&app, download.update.raw_json.clone(), &download.bytes)
-            .map_err(|_| INSTALL_FAILED)?;
-        #[cfg(not(target_os = "linux"))]
-        download
-            .update
-            .install(&download.bytes)
-            .map_err(|_| INSTALL_FAILED)?;
-        app.restart()
+        {
+            crate::appimage::install(&app, download.update.raw_json.clone(), &download.bytes)
+                .map_err(|_| INSTALL_FAILED)?;
+            app.restart()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let bundle = macos_app_update::install(&app, &download.update, &download.bytes)
+                .map_err(|_| INSTALL_FAILED)?;
+            macos_app_update::schedule_relaunch(&bundle)
+                .map_err(|_| "更新済みです。アプリを終了して手動で開いてください。")?;
+            app.exit(0);
+            Ok(())
+        }
     })
     .await
     .map_err(|_| INSTALL_FAILED)?

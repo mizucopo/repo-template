@@ -1,3 +1,4 @@
+import base64
 import glob
 import json
 import os
@@ -18,6 +19,17 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from template_tests.template_source import REPO_ROOT, TEMPLATE, copy_template_source
 
 NPM_CACHE = Path(tempfile.gettempdir()) / "repo-template-npm-cache"
+
+
+def configure_test_updater(project):
+    config = project / "src-tauri/tauri.conf.json"
+    data = json.loads(config.read_text())
+    packet = base64.b64encode(b"Ed" + bytes(40))
+    key = base64.b64encode(b"untrusted comment: minisign public key: fixture\n" + packet + b"\n")
+    data.setdefault("plugins", {})["updater"] = {
+        "pubkey": key.decode(), "endpoints": [], "requireSignedVersion": True,
+    }
+    config.write_text(json.dumps(data, indent=2) + "\n")
 
 
 def action_pins(*, include_template=False):
@@ -726,6 +738,8 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 answers = project / ".copier-answers.yml"
                 with answers.open("a") as stream:
                     stream.write(old + "\n")
+                if mode == "tauri":
+                    configure_test_updater(project)
                 self.commit_repository(project, "legacy checks")
                 result = self.update_versioned_project(project)
                 self.assertNotEqual(result.returncode, 0)
@@ -2900,7 +2914,7 @@ except m.PreparationError as exc:
         workflow = ".github/workflows/tauri-build.yml"
         self.assertEqual((main / workflow).read_bytes(), (tag / workflow).read_bytes())
 
-    def test_tauri_build_releases_four_zips_after_main_merge(self) -> None:
+    def test_tauri_build_releases_appimage_and_three_zips_after_main_merge(self) -> None:
         result, destination = self.copy_template(
             "use_tauri=true",
             "release_type=tauri",
@@ -2953,12 +2967,12 @@ except m.PreparationError as exc:
             "ditto -c -k --keepParent",
             "archive: false",
             "uses: actions/download-artifact@",
-            "pattern: ${{ needs.preflight.outputs.zip_prefix }}-*.zip",
+            "pattern: ${{ needs.preflight.outputs.zip_prefix }}-*",
             "merge-multiple: true",
             "skip-decompress: true",
             "if-no-files-found: error",
             'gh api --method POST "/repos/$GITHUB_REPOSITORY/releases"',
-            'run: gh release edit "$TAG" --latest',
+            'tauri-updater.py promote "$TAG"',
         ):
             self.assertIn(expected, workflow)
         self.assertNotIn("Custom App", workflow)
@@ -3036,7 +3050,7 @@ except m.PreparationError as exc:
         promotion = workflow.split("  promote-latest:\n", 1)[1]
         self.assertIn("    needs: [preflight, publish]\n", promotion)
         self.assertIn("needs.preflight.outputs.is_prerelease == 'false' }}\n", promotion)
-        self.assertIn('run: gh release edit "$TAG" --latest', promotion)
+        self.assertIn('tauri-updater.py promote "$TAG"', promotion)
 
     def test_release_type_rejects_unknown_modes(self):
         result, _ = self.copy_template("release_type=other")
@@ -3141,10 +3155,15 @@ except m.PreparationError as exc:
         decision_script = self.workflow_step_script(
             project, "tauri-build.yml", "Decide whether to build"
         )
-        platforms = ("linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64")
-        original_assets = [f"original-app-0.1.0-{p}.zip" for p in platforms]
-        renamed_assets = [f"renamed-app-0.1.0-{p}.zip" for p in platforms]
-        other_assets = [f"other-app-0.1.0-{p}.zip" for p in platforms]
+        platforms = ("linux-x86_64.AppImage", "windows-x64.zip", "windows-arm64.zip", "macos-arm64.zip",
+                     "linux-x86_64.AppImage.sig", "darwin-aarch64.app.tar.gz", "darwin-aarch64.app.tar.gz.sig")
+
+        def stable_assets(repo):
+            return [f"{repo}-0.1.0-{p}" for p in platforms] + ["latest.json"]
+
+        original_assets = stable_assets("original-app")
+        renamed_assets = stable_assets("renamed-app")
+        other_assets = stable_assets("other-app")
         event_path = project / "push-event.json"
         request_path = project / "request-url.txt"
         output = project / "github-output.txt"
@@ -3220,8 +3239,10 @@ except m.PreparationError as exc:
                 )
                 self.assertEqual(values["zip_prefix"], f"{event_name}-0.1.0")
                 self.assertEqual(values["is_prerelease"], "false")
+                env["ZIP_PREFIX"] = values["zip_prefix"]
+                env["IS_PRERELEASE"] = values["is_prerelease"]
                 env["RELEASE_ASSET_NAMES"] = "|".join(
-                    f"{values['zip_prefix']}-{platform}.zip" for platform in platforms
+                    f"{values['zip_prefix']}-{platform}" for platform in platforms[:4]
                 )
                 output.unlink()
                 state = self.run_process(
@@ -3253,7 +3274,7 @@ except m.PreparationError as exc:
                     )
                     self.assertNotEqual(guard.returncode, 0, guard.stdout)
                     self.assertIn(
-                        "missing one or more Tauri distribution ZIP assets", guard.stdout
+                        "missing one or more Tauri distribution assets", guard.stdout
                     )
                     continue
                 output.unlink()
@@ -3339,13 +3360,13 @@ except m.PreparationError as exc:
         app_config = json.loads(app_config_path.read_text())
         app_config["productName"] = "Project App"
         app_config_path.write_text(json.dumps(app_config, indent=2) + "\n")
-        (project / "src/main.ts").write_text("// project-specific implementation\n")
+        main = project / "src/main.ts"
+        main.write_text(main.read_text().replace("Missing required element", "Project-specific error"))
         (project / "src-tauri/icons/icon.png").write_bytes(b"project-specific icon")
         preserved = {
             path: (project / path).read_bytes()
             for path in (
-                "src-tauri/tauri.conf.json", "src/main.ts", "src-tauri/icons/icon.png",
-                "package.json", "src-tauri/Cargo.toml",
+                "src-tauri/tauri.conf.json", "src-tauri/icons/icon.png",
             )
         }
         self.commit_repository(project, "customize application")
@@ -3360,9 +3381,20 @@ except m.PreparationError as exc:
             (("release_type=none",), False),
         ):
             with self.subTest(answers=answers, expected=expected):
+                if answers:
+                    if expected:
+                        configure_test_updater(project)
+                    else:
+                        app_config_path.write_text(json.dumps(app_config, indent=2) + "\n")
+                    preserved["src-tauri/tauri.conf.json"] = app_config_path.read_bytes()
+                    self.commit_repository(project, "Set the product distribution configuration")
                 updated = self.update_versioned_project(project, *answers)
                 self.assertEqual(updated.returncode, 0, updated.stdout)
                 self.assertEqual(workflow_path.exists(), expected)
+                self.assertIn("Project-specific error", main.read_text())
+                self.assertEqual("startUpdater" in main.read_text(), expected)
+                self.assertEqual("@tauri-apps/plugin-updater" in (project / "package.json").read_text(), expected)
+                self.assertEqual("tauri-plugin-updater" in (project / "src-tauri/Cargo.toml").read_text(), expected)
                 self.assertIn(
                     "release_type: " + ("tauri" if expected else "none") + "\n",
                     (project / ".copier-answers.yml").read_text(),
@@ -3859,12 +3891,14 @@ except m.PreparationError as exc:
 
         workflows = project / ".github/workflows"
         gui_gate = (workflows / "tauri-quality-checks.yml").read_bytes()
+        configure_test_updater(project)
         self.commit_repository(project, "existing CLI and GUI")
         result = self.update_versioned_project(project, "release_type=tauri")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(rust_source.read_text(), original_source)
         self.assertEqual(rust_workflow.read_bytes(), original_workflow)
-        self.assertEqual((workflows / "tauri-quality-checks.yml").read_bytes(), gui_gate)
+        self.assertIn(b"Smoke test Linux distribution ZIP", gui_gate)
+        self.assertIn(b"Smoke test Linux AppImage", (workflows / "tauri-quality-checks.yml").read_bytes())
         release = yaml.safe_load((workflows / "tauri-build.yml").read_text())
         self.assertEqual(
             [target["platform"] for target in release["jobs"]["build"]["strategy"]["matrix"]["include"]],

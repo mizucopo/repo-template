@@ -1,4 +1,3 @@
-{% from "tauri.jinja" import updater_enabled with context -%}
 {% from "compose.jinja" import has_compose with context -%}
 {% from "includes/action_pins.yml.jinja" import action_pins -%}
 {% import "includes/language_toolchain.jinja" as tools -%}
@@ -28,7 +27,7 @@ updates:{% if use_python %}
 {{ dependency_update("uv", "/") }}{% endif %}{% if use_rust %}
 {{ dependency_update("cargo", "/") }}{% endif %}{% if use_tauri %}
 {{ dependency_update("cargo", "/src-tauri") }}{% endif %}{% if use_chrome_extension or use_tauri %}
-{{ dependency_update("npm", "/", tools.npm_managed_dependencies(use_chrome_extension, use_tauri, updater_enabled).split(","), dependabot_root_npm_group_exclude_patterns) }}{% endif %}{% if use_docker and docker_version_scheme | default('semver') == 'semver' %}
+{{ dependency_update("npm", "/", tools.npm_managed_dependencies(use_chrome_extension, use_tauri, release_type == 'tauri').split(","), dependabot_root_npm_group_exclude_patterns) }}{% endif %}{% if use_docker and docker_version_scheme | default('semver') == 'semver' %}
 {{ dependency_update("docker", "/") }}{% endif %}{% if has_compose %}
 {{ dependency_update("docker-compose", "/") }}{% endif %}{% if use_python or use_rust or use_chrome_extension or use_tauri or use_docker or release_type == 'standard' %}
 {{ dependency_update("github-actions", "/", action_pins) }}{% endif %}

@@ -9,13 +9,7 @@
     "aarch64-apple-darwin": ("darwin-aarch64", "macos", "*.app.tar.gz", ".app.tar.gz"),
 } -%}
 {% set tauri_runner_overrides = {"x86_64-unknown-linux-gnu": "ubuntu-22.04"} -%}
-{% from "tauri.jinja" import updater_enabled with context -%}
-{% set linux_appimage = updater_enabled -%}
-{% set release_updater_targets = tauri_updater_platforms if linux_appimage else {} -%}
-{% set zip_targets = tauri_platforms | list -%}
-{% if linux_appimage -%}
-{% set zip_targets = zip_targets | reject('equalto', 'x86_64-unknown-linux-gnu') | list -%}
-{% endif -%}
+{% set zip_targets = tauri_platforms | reject('equalto', 'x86_64-unknown-linux-gnu') | list -%}
 {% macro tauri_distribution_output(pr=false) -%}
-{{ '${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path' }}{% if 'x86_64-unknown-linux-gnu' in zip_targets %} || steps.linux-zip.outputs.path{% elif pr and linux_appimage %} || steps.updater-assets.outputs.package{% endif %} }}
+{{ '${{ steps.windows-zip.outputs.path || steps.macos-zip.outputs.path' }}{% if pr %} || steps.{{ 'updater-assets.outputs.package' if release_type == 'tauri' else 'linux-zip.outputs.path' }}{% endif %} }}
 {%- endmacro %}

@@ -77,14 +77,15 @@ class CommonNativeWorkflowTest(unittest.TestCase):
             cwd=root, text=True, capture_output=True,
         )
 
-    def test_tauri_uses_live_bundle_resources_for_all_zip_platforms(self):
+    def test_tauri_uses_live_bundle_resources_for_all_platforms(self):
         root = self.copy("use_tauri=true", "release_type=tauri")
         for workflow, job in (("tauri-quality-checks", "native-pr-checks"), ("tauri-build", "build")):
             tauri_path, document = self.workflow(root, workflow)
             steps = {step.get("id"): step.get("run") for step in document["jobs"][job]["steps"]}
             self.assertIn("tauri-licenses.py stage", steps["windows-zip"])
             self.assertIn("Compress-Archive -LiteralPath $distributionFiles", steps["windows-zip"])
-            self.assertIn("tauri-licenses.py stage", steps["linux-zip"])
+            self.assertNotIn("linux-zip", steps)
+            self.assertIn("tauri-licenses.py appimage", tauri_path.read_text())
             self.assertIn("tauri-licenses.py verify", steps["macos-zip"])
             self.lint(tauri_path)
 

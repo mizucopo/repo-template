@@ -21,7 +21,14 @@
       "csp": null
     }
   },
-  "bundle": {
+{% if release_type == 'tauri' %}  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "requireSignedVersion": true
+    }
+  },
+{% endif %}  "bundle": {
     "active": true,
     "icon": [
       "icons/32x32.png",
