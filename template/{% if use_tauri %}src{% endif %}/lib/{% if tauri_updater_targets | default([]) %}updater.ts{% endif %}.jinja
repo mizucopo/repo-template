@@ -1,12 +1,7 @@
-{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
-{% if linux_appimage %}import { BundleType, getBundleType } from "@tauri-apps/api/app";
 import { invoke, Resource } from "@tauri-apps/api/core";
-{% endif %}import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
-const skippedVersionKey = "tauri-updater.skipped-version";
-const stableVersion =
-  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+import { shouldOfferUpdate, skipUpdate } from "./update-preferences.js";
 
 function button(label: string): HTMLButtonElement {
   const element = document.createElement("button");
@@ -15,7 +10,7 @@ function button(label: string): HTMLButtonElement {
   return element;
 }
 
-function updateDialog(update: Update, isBusy: () => boolean): HTMLDialogElement {
+function updateDialog(update: Update, isBusy: () => boolean) {
   const dialog = document.createElement("dialog");
   const title = document.createElement("h2");
   const versions = document.createElement("p");
@@ -33,122 +28,101 @@ function updateDialog(update: Update, isBusy: () => boolean): HTMLDialogElement 
   dialog.setAttribute("aria-labelledby", title.id);
   dialog.append(title, versions, status, ...actions);
 
-  let applying = false;
-  let downloaded = false;
-{% if linux_appimage %}  let appImage: Resource | undefined;
-{% endif %}  let installed = false;
-  const dismiss = (): void => {
+  let processing = false;
+  let interrupted = false;
+  let download: Resource | undefined;
+  function setProcessing(value: boolean): void {
+    processing = value;
+    for (const action of actions) action.disabled = value;
+  }
+
+  function dismiss(): void {
     dialog.remove();
-{% if linux_appimage %}    void appImage?.close().catch(() => {});
-{% endif %}    void update.close().catch(() => {});
-  };
+    void download?.close().catch(() => {});
+    void update.close().catch(() => {});
+  }
 
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
-    if (!applying) dismiss();
+    if (!processing) dismiss();
   });
   later.addEventListener("click", dismiss);
   close.addEventListener("click", dismiss);
-  skip.addEventListener("click", () => {
+
+  async function saveSkip(): Promise<void> {
+    if (processing || !dialog.open) return;
+    setProcessing(true);
     try {
-      localStorage.setItem(skippedVersionKey, update.version);
+      await skipUpdate(update);
       dismiss();
     } catch {
       status.textContent = "スキップするバージョンを保存できませんでした。";
+      setProcessing(false);
     }
-  });
+  }
 
   async function applyUpdate(): Promise<void> {
-    if (applying || isBusy()) return;
-    applying = true;
-    for (const action of actions) action.disabled = true;
+    if (processing || !dialog.open || isBusy()) return;
+    setProcessing(true);
+    interrupted = false;
     status.textContent = "アップデート中…";
     try {
-      if (!downloaded) {
-{% if linux_appimage %}        if ((await getBundleType()) === BundleType.AppImage) {
-          appImage = new Resource(await invoke<number>("download_appimage", { rid: update.rid }));
-        } else {
-          await update.download(undefined, { timeout: 120_000 });
-        }
-{% else %}        await update.download(undefined, { timeout: 120_000 });
-{% endif %}        downloaded = true;
-      }
-      if (isBusy()) {
+      download ??= new Resource(await invoke<number>("download_update", { rid: update.rid }));
+      if (interrupted || isBusy()) {
         status.textContent = "作業が終わってから、もう一度更新を選んでください。";
         return;
       }
-      if (!installed) {
-{% if linux_appimage %}        if (appImage) {
-          await invoke("install_appimage", { rid: appImage.rid });
-          appImage = undefined;
-        } else {
-          await update.install();
-        }
-{% else %}        await update.install();
-{% endif %}        installed = true;
-      }
-      if (isBusy()) {
-        status.textContent = "作業が終わってから、もう一度再起動を選んでください。";
-        return;
-      }
-      await relaunch();
-    } catch {
-      status.textContent = installed
-        ? "更新は完了しました。再起動できなかったため、もう一度再起動を選んでください。"
-        : "アップデートを適用できませんでした。";
+      await invoke("install_update", { rid: download.rid });
+    } catch (error) {
+      status.textContent =
+        typeof error === "string" ? error : "アップデートを適用できませんでした。";
     } finally {
-      applying = false;
-      for (const action of actions) action.disabled = false;
-      if (installed) {
-        skip.disabled = true;
-        apply.textContent = "再起動";
-      }
+      setProcessing(false);
     }
   }
 
+  skip.addEventListener("click", () => void saveSkip());
   apply.addEventListener("click", () => void applyUpdate());
-  return dialog;
-}
-
-function wasSkipped(version: string): boolean {
-  try {
-    return localStorage.getItem(skippedVersionKey) === version;
-  } catch {
-    return false;
-  }
+  return {
+    dialog,
+    pause() {
+      interrupted = true;
+      if (dialog.open) dialog.close();
+    },
+  };
 }
 
 // Call once after mounting the main window. Call the returned function whenever busy state changes.
 export function startUpdater(isBusy: () => boolean): () => void {
   let pending: Update | null = null;
-  let dialog: HTMLDialogElement | undefined;
+  let prompt: ReturnType<typeof updateDialog> | undefined;
   const refresh = (): void => {
     if (isBusy()) {
-      if (dialog?.open) dialog.close();
+      prompt?.pause();
     } else if (pending) {
-      dialog = updateDialog(pending, isBusy);
+      prompt = updateDialog(pending, isBusy);
       pending = null;
-      document.body.append(dialog);
-      dialog.showModal();
-    } else if (dialog?.isConnected && !dialog.open) {
-      dialog.showModal();
+      document.body.append(prompt.dialog);
+      prompt.dialog.showModal();
+    } else if (prompt?.dialog.isConnected && !prompt.dialog.open) {
+      prompt.dialog.showModal();
     }
   };
 
   async function checkOnce(): Promise<void> {
-    let update: Update | null;
+    let update: Update | null = null;
     try {
       update = await check({ timeout: 5_000 });
+      if (!update) return;
+      if (await shouldOfferUpdate(update)) {
+        pending = update;
+        refresh();
+        return;
+      }
     } catch {
-      return;
+      // Startup checks are best effort.
     }
-    if (!update) return;
-    if (!stableVersion.test(update.version) || wasSkipped(update.version)) {
-      await update.close().catch(() => {});
-      return;
-    }
-    pending = update;
-    refresh();
+    await update?.close().catch(() => {});
   }
 
   void checkOnce();

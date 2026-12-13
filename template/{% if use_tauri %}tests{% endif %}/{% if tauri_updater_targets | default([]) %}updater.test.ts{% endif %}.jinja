@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 
-{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
-{% if linux_appimage %}import { BundleType, getBundleType } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
-{% endif %}import { relaunch } from "@tauri-apps/plugin-process";
+import { invoke, Resource } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startUpdater } from "../src/lib/updater.js";
 
-{% if linux_appimage %}vi.mock("@tauri-apps/api/app", { spy: true });
 vi.mock("@tauri-apps/api/core", { spy: true });
-{% endif %}vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 
 // jsdom implements the open attribute but omits the native dialog methods.
@@ -30,14 +25,15 @@ Object.defineProperties(HTMLDialogElement.prototype, {
 
 const checkMock = vi.mocked(check);
 
+const ipc = vi.mocked(invoke);
+const legacyKey = "tauri-updater.skipped-version";
+
 function offer(version = "1.2.3") {
   const update = {
-{% if linux_appimage %}    rid: 7,
-{% endif %}    version,
+    rid: 7,
+    version,
     currentVersion: "1.2.2",
     close: vi.fn().mockResolvedValue(undefined),
-    download: vi.fn().mockResolvedValue(undefined),
-    install: vi.fn().mockResolvedValue(undefined),
   };
   checkMock.mockResolvedValueOnce(update as unknown as Update);
   return update;
@@ -53,7 +49,8 @@ function getButton(label: string): HTMLButtonElement {
 
 async function start(isBusy = () => false): Promise<() => void> {
   const refresh = startUpdater(isBusy);
-  await Promise.resolve();
+  // Let both the plugin check and the preference command settle.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   return refresh;
 }
 
@@ -62,8 +59,8 @@ describe("startup updater", () => {
     document.body.replaceChildren();
     localStorage.clear();
     vi.resetAllMocks();
-{% if linux_appimage %}    vi.mocked(getBundleType).mockResolvedValue(BundleType.Nsis);
-{% endif %}  });
+    ipc.mockResolvedValue(true);
+  });
 
   it("renders immediately and silently skips an unavailable connection or release", async () => {
     checkMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(null);
@@ -74,9 +71,26 @@ describe("startup updater", () => {
     expect(checkMock).toHaveBeenCalledExactlyOnceWith({ timeout: 5_000 });
     await start();
     expect(document.querySelector("dialog")).toBeNull();
+    expect(ipc).not.toHaveBeenCalled();
   });
 
-  it("offers a stable update when the app becomes idle and keeps a skipped version across starts", async () => {
+  it("passes the legacy preference to Rust and closes suppressed offers", async () => {
+    localStorage.setItem(legacyKey, "1.2.3");
+    ipc.mockResolvedValueOnce(false);
+    const skipped = offer();
+    await start();
+    expect(ipc).toHaveBeenCalledExactlyOnceWith("should_offer_update", {
+      rid: 7,
+      legacySkip: "1.2.3",
+    });
+    expect(skipped.close).toHaveBeenCalledOnce();
+    expect(document.querySelector("dialog")).toBeNull();
+    offer("1.2.4+build.7");
+    await start();
+    expect(document.querySelector("dialog")?.textContent).toContain("1.2.4+build.7");
+  });
+
+  it("only skips the displayed version after explicit confirmation and a successful save", async () => {
     const update = offer();
     let busy = true;
     const refresh = await start(() => busy);
@@ -84,22 +98,22 @@ describe("startup updater", () => {
     busy = false;
     refresh();
     expect(document.querySelector("dialog")?.open).toBe(true);
+    ipc.mockRejectedValueOnce(new Error("write failed"));
     getButton("このバージョンはスキップ").click();
-    expect(update.close).toHaveBeenCalledOnce();
-    expect(update.download).not.toHaveBeenCalled();
-
-    offer();
-    await start();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toContain("保存できません"),
+    );
+    expect(update.close).not.toHaveBeenCalled();
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    getButton("このバージョンはスキップ").click();
+    expect(ipc).toHaveBeenLastCalledWith("skip_update", { rid: 7, version: "1.2.3" });
+    expect(getButton("更新して再起動").disabled).toBe(true);
+    await vi.waitFor(() => expect(update.close).toHaveBeenCalledOnce());
     expect(document.querySelector("dialog")).toBeNull();
-    offer("1.2.4-beta.1");
-    await start();
-    expect(document.querySelector("dialog")).toBeNull();
-    offer("1.2.4+build.7");
-    await start();
-    expect(document.querySelector("dialog")?.textContent).toContain("1.2.4+build.7");
   });
 
-  it("offers the same version again after Later, Escape, or Close", async () => {
+  it("never saves on Later, Escape, or Close", async () => {
+    localStorage.setItem(legacyKey, "1.2.0");
     for (const action of ["あとで", "Escape", "閉じる"]) {
       const update = offer();
       await start();
@@ -111,79 +125,69 @@ describe("startup updater", () => {
         getButton(action).click();
       }
       expect(document.querySelector("dialog")).toBeNull();
-      expect(update.download).not.toHaveBeenCalled();
+      expect(update.close).toHaveBeenCalledOnce();
     }
-    offer();
-    await start();
-    expect(document.querySelector("dialog")?.open).toBe(true);
+    expect(localStorage.getItem(legacyKey)).toBe("1.2.0");
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual(
+      Array(3).fill("should_offer_update"),
+    );
   });
 
-  it("requires confirmation again if work starts during download", async () => {
-    const update = offer();
-    let busy = false;
-    const refresh = await start(() => busy);
-    update.download.mockImplementationOnce(async () => {
-      busy = true;
-      refresh();
-      await Promise.resolve();
-    });
-    getButton("更新して再起動").click();
-    await vi.waitFor(() => expect(getButton("更新して再起動").disabled).toBe(false));
-    expect(document.querySelector("dialog")?.open).toBe(false);
-    expect(update.install).not.toHaveBeenCalled();
-    expect(relaunch).not.toHaveBeenCalled();
-    busy = false;
-    refresh();
-    expect(document.querySelector("dialog")?.open).toBe(true);
-    getButton("更新して再起動").click();
-    await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
-    expect(update.download).toHaveBeenCalledOnce();
-    expect(update.install).toHaveBeenCalledOnce();
-  });
-
-{% if linux_appimage %}  it("keeps the verified AppImage while busy and only relaunches after replacement", async () => {
-    vi.mocked(getBundleType).mockResolvedValue(BundleType.AppImage);
-    const update = offer();
-    let busy = false;
-    const refresh = await start(() => busy);
-    vi.mocked(invoke)
-      .mockImplementationOnce(async () => {
+  it.each([true, false])(
+    "requires confirmation after work interrupts a download (still busy: %s)",
+    async (stillBusy) => {
+      offer();
+      let busy = false;
+      const refresh = await start(() => busy);
+      ipc.mockClear().mockImplementationOnce(async () => {
         busy = true;
         refresh();
+        busy = stillBusy;
+        refresh();
         return 11;
-      })
-      .mockRejectedValueOnce(new Error("write failed"))
-      .mockResolvedValueOnce(undefined);
+      });
+      getButton("更新して再起動").click();
+      await vi.waitFor(() => expect(getButton("更新して再起動").disabled).toBe(false));
+      expect(document.querySelector("dialog")?.open).toBe(!stillBusy);
+      busy = false;
+      refresh();
+      expect(document.querySelector("dialog")?.open).toBe(true);
+      expect(ipc).toHaveBeenCalledExactlyOnceWith("download_update", { rid: 7 });
+      getButton("更新して再起動").click();
+      expect(ipc).toHaveBeenLastCalledWith("install_update", { rid: 11 });
+    },
+  );
+
+  it("does not retry a refused or failed installation until the next click", async () => {
+    offer();
+    const refresh = await start();
+    ipc.mockClear().mockResolvedValueOnce(11).mockRejectedValueOnce("作業中です。");
     getButton("更新して再起動").click();
-    await vi.waitFor(() => expect(getButton("更新して再起動").disabled).toBe(false));
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("download_appimage", { rid: 7 });
-    busy = false;
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toBe("作業中です。"),
+    );
     refresh();
+    expect(ipc).toHaveBeenCalledTimes(2);
+    ipc.mockRejectedValueOnce(new Error("write failed"));
     getButton("更新して再起動").click();
     await vi.waitFor(() =>
       expect(document.querySelector("[role=status]")?.textContent).toContain("適用できません"),
     );
-    expect(relaunch).not.toHaveBeenCalled();
-    getButton("更新して再起動").click();
-    await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
-    expect(invoke).toHaveBeenCalledTimes(3);
-    expect(invoke).toHaveBeenNthCalledWith(2, "install_appimage", { rid: 11 });
-    expect(invoke).toHaveBeenNthCalledWith(3, "install_appimage", { rid: 11 });
-    expect(update.download).not.toHaveBeenCalled();
-    expect(update.install).not.toHaveBeenCalled();
+    expect(ipc).toHaveBeenCalledTimes(3);
+    expect(ipc).toHaveBeenLastCalledWith("install_update", { rid: 11 });
+    getButton("あとで").click();
+    expect(Resource.prototype.close).toHaveBeenCalledOnce();
   });
 
-{% endif %}  it("keeps the dialog open after invalid download signature", async () => {
-    const update = offer();
-    update.download.mockRejectedValueOnce(new Error("invalid signature"));
+  it("keeps the dialog open after an invalid download signature", async () => {
+    offer();
     await start();
+    ipc.mockClear().mockRejectedValueOnce(new Error("invalid signature"));
     getButton("更新して再起動").click();
     await vi.waitFor(() =>
       expect(document.querySelector("[role=status]")?.textContent).toContain("適用できません"),
     );
-    expect(update.download).toHaveBeenCalledWith(undefined, { timeout: 120_000 });
     expect(getButton("更新して再起動").disabled).toBe(false);
-    expect(update.install).not.toHaveBeenCalled();
-    expect(relaunch).not.toHaveBeenCalled();
+    expect(ipc).toHaveBeenCalledExactlyOnceWith("download_update", { rid: 7 });
   });
 });

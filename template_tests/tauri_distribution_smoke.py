@@ -328,6 +328,11 @@ def build(root, target, runner_os, bash_path, scratch):
 
     assert (root / "smoke-target").read_text().strip() == target, "Expected verified WebView startup"
     if updater:
+        subprocess.run(
+            ["cargo", "test", "--release", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
+             "--target", target, "--lib", "update_policy::tests"],
+            cwd=root, env=env, check=True,
+        )
         spec = importlib.util.spec_from_file_location("updater", root / ".github/scripts/tauri-updater.py")
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)

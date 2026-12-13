@@ -1,38 +1,7 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
-use tauri::{Manager, Resource, ResourceId, Webview};
-use tauri_plugin_updater::{Error, Result, Update, UpdaterExt};
-
-struct Download {
-    manifest: serde_json::Value,
-    bytes: Vec<u8>,
-}
-
-impl Resource for Download {}
-
-// Keep the signed download in Rust while the UI rechecks whether the app is busy.
-#[tauri::command]
-pub async fn download_appimage(webview: Webview, rid: ResourceId) -> Result<ResourceId> {
-    let mut update = (*webview.resources_table().get::<Update>(rid)?).clone();
-    update.timeout = Some(Duration::from_secs(120));
-    let bytes = update.download(|_, _| {}, || {}).await?;
-    Ok(webview.resources_table().add(Download {
-        manifest: update.raw_json,
-        bytes,
-    }))
-}
-
-#[tauri::command]
-pub async fn install_appimage(webview: Webview, rid: ResourceId) -> Result<()> {
-    let download = webview.resources_table().get::<Download>(rid)?;
-    install(
-        webview.app_handle(),
-        download.manifest.clone(),
-        &download.bytes,
-    )?;
-    let _ = webview.resources_table().close(rid);
-    Ok(())
-}
+use tauri::Manager;
+use tauri_plugin_updater::{Error, Result, UpdaterExt};
 
 pub fn install(app: &tauri::AppHandle, manifest: serde_json::Value, bytes: &[u8]) -> Result<()> {
     let path = app

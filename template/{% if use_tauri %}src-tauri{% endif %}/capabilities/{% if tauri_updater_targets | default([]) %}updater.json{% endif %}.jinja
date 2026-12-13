@@ -1,14 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-updater",
-  "description": "Check and apply updates from the stable release channel",
+  "description": "Check the stable channel. Only the guarded Rust command can install and restart.",
   "windows": ["main"],
   "platforms": [{% for target, os in [('x86_64-unknown-linux-gnu', 'linux'), ('x86_64-pc-windows-msvc', 'windows'), ('aarch64-apple-darwin', 'macOS')] if target in tauri_updater_targets %}{{ os | tojson }}{{ ', ' if not loop.last }}{% endfor %}],
-{% if 'x86_64-unknown-linux-gnu' in tauri_updater_targets %}  "permissions": ["updater:allow-check", "process:allow-restart"]
-{% else %}  "permissions": [
-    "updater:allow-check",
-    "updater:allow-download",
-    "updater:allow-install",
-    "process:allow-restart"
-  ]
-{% endif %}}
+  "permissions": ["updater:allow-check"]
+}

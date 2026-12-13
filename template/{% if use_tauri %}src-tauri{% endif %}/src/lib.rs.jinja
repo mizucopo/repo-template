@@ -1,7 +1,13 @@
 {% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
+{% set updater_os %}any(target_os = "windows", target_os = "macos"{% if linux_appimage %}, target_os = "linux"{% endif %}){% endset -%}
 {% if linux_appimage -%}
 #[cfg(target_os = "linux")]
 mod appimage;
+{% endif -%}
+{% if tauri_updater_targets | default([]) -%}
+#[cfg({{ updater_os }})]
+mod update_commands;
+pub mod update_policy;
 
 {% endif -%}
 #[tauri::command]
@@ -11,21 +17,22 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-{% if tauri_updater_targets | default([]) %}    let builder = tauri::Builder::default();
-    #[cfg(any(target_os = "windows", target_os = "macos"{% if 'x86_64-unknown-linux-gnu' in tauri_updater_targets %}, target_os = "linux"{% endif %}))]
+{% if tauri_updater_targets | default([]) %}    let builder = tauri::Builder::default().manage(update_policy::UpdateGate::default());
+    #[cfg({{ updater_os }})]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            update_commands::should_offer_update,
+            update_commands::skip_update,
+            update_commands::download_update,
+            update_commands::install_update
+        ]);
+    #[cfg(not({{ updater_os }}))]
+    let builder = builder.invoke_handler(tauri::generate_handler![greet]);
     builder
 {% else %}    tauri::Builder::default()
-{% endif %}{% if linux_appimage %}        .invoke_handler(tauri::generate_handler![
-            greet,
-            #[cfg(target_os = "linux")]
-            appimage::download_appimage,
-            #[cfg(target_os = "linux")]
-            appimage::install_appimage
-        ])
-{% else %}        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![greet])
 {% endif %}        .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
 }
