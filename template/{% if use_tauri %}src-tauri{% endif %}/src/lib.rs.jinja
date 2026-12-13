@@ -1,3 +1,9 @@
+{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
+{% if linux_appimage -%}
+#[cfg(target_os = "linux")]
+mod appimage;
+
+{% endif -%}
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {name}! You've been greeted from Rust!")
@@ -12,8 +18,15 @@ pub fn run() {
         .plugin(tauri_plugin_process::init());
     builder
 {% else %}    tauri::Builder::default()
-{% endif %}        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
+{% endif %}{% if linux_appimage %}        .invoke_handler(tauri::generate_handler![
+            greet,
+            #[cfg(target_os = "linux")]
+            appimage::download_appimage,
+            #[cfg(target_os = "linux")]
+            appimage::install_appimage
+        ])
+{% else %}        .invoke_handler(tauri::generate_handler![greet])
+{% endif %}        .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
 }
 
