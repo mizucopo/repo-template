@@ -1,4 +1,4 @@
-{% set tauri_tag_numbering = release_type == 'tauri' and tauri_release_commit == 'tag' -%}
+{% from "tauri.jinja" import updater_enabled with context -%}
 {% set python_standard_release = use_python and release_type == 'standard' and not (use_rust or use_tauri or use_chrome_extension) -%}
 # 採番・公開
 
@@ -6,18 +6,17 @@
 
 - squash merge を使う。方式別公開方針、分類基準と投稿者・メンテナーの手順は [CONTRIBUTING.md](../CONTRIBUTING.md#リリース分類) に従う。通常のテスト・lint は公開の選択にかかわらず実行する。
 - 手動公開では main branch を指定する。main 以外の branch・tag を指定すると、checkout・認証設定・採番の前に失敗し、main を指定する案内を表示する。
-{% if tauri_tag_numbering %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。`tauri_release_commit=tag` は採番 commit を指すタグを作成する。main は通常の PR で更新する。
-{% elif python_standard_release %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許し、公開タグを作成できるようにする。採番先は main の保護状態で自動的に決まる。
+{% if python_standard_release %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許し、公開タグを作成できるようにする。採番先は main の保護状態で自動的に決まる。
 {% else %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
 {% endif -%}
 - Docker Hub は DOCKERHUB_TOKEN、ECR は AWS_ROLE_ARN と OIDC の権限を設定する。採番時にも公開先を照会するため、image の照会権限が必要。
-- version source、lockfile、公開タグ・画像は .github/release.json の version と publication に宣言する。{% if tauri_updater_targets | default([]) %}アプリ内更新には [Updater 署名鍵](tauri-updater.md) が必要。{% else %}専用 App、署名鍵、CI 登録、初回移行 helper は不要。{% endif %}{% if release_type == 'tauri' %}
+- version source、lockfile、公開タグ・画像は .github/release.json の version と publication に宣言する。{% if updater_enabled %}アプリ内更新には [Updater 署名鍵](tauri-updater.md) が必要。{% else %}専用 App、署名鍵、CI 登録、初回移行 helper は不要。{% endif %}{% if release_type == 'tauri' %}
 
 Tauri の配布ジョブは起動時の main コミットから検証スクリプトを読み込む。その run の候補 SHA・候補 ref・main の first-parent 履歴を確認してから、採番コミットへ切り替える。配布ワークフローの共有 Actions キャッシュは `cache-mode: none` で読み書きともに無効にする。品質検証とビルドにはリポジトリの読み取り権限を与え、Git 認証情報は checkout 後に残さない。{% endif %}
 
 ## 通常の流れ
 
-PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を固定 → 同じ Actions run でビルド・検証 → 競合を再確認 → {% if python_standard_release %}採番先に従って正式タグを push{% elif tauri_tag_numbering %}検証済み commit を指す正式タグを push{% else %}検証済み commit と正式タグを atomic push{% endif %} → 検証済み成果物を公開。
+PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を固定 → 同じ Actions run でビルド・検証 → 競合を再確認 → {% if python_standard_release %}採番先に従って正式タグを push{% else %}検証済み commit と正式タグを atomic push{% endif %} → 検証済み成果物を公開。
 
 公開 workflow 全体は release-main の concurrency group に入り、queue:max、cancel-in-progress:false で直列化する。実行定義・script・設定が待機中に変わった場合は、その変更の新しい run に任せる。開始時点の最新 main の履歴を新しい順に確認し、前回採番以後で最後にマージされた PR 一つを選ぶ。どの方式でも、その PR の分類で公開の可否を判断する。main 上の commit と PR のマージイベントの対応で選び、作成日時・PR 番号・run の待機順をマージ順の代用にしない。未マージ PR、別 branch へのマージ、採番 commit は新しい公開の対象 PR にしない。
 
@@ -41,9 +40,7 @@ Git tag、draft を含む Release、設定した image tag の未使用を確認
 
 Rust CLI と Tauri を併用する場合は、公開を有効にする前にルートと `src-tauri/` の Cargo マニフェスト、`package.json`、`src-tauri/tauri.conf.json` のバージョンを揃える。共通の採番ではこれらと既存のロックファイルを更新する。GUI からルート crate を参照するには、依存関係を `path = ".."` で指定すると次の採番にも追随できる。採番時には `src-tauri/Cargo.lock` 内のルート crate のバージョンも更新する。配布物には GUI を収録する。{% endif %}
 
-採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID、前回採番の基準を trailer に記録する。候補を `refs/heads/automation/release-candidates/<run-id>` に保存し、再実行時も同じ SHA を取得する。候補 ref への push を許可する設定が必要になる。{% if tauri_tag_numbering or python_standard_release %}採番 commit と更新済みのマニフェスト・ロックファイルは公開用の注釈付きタグから参照する。次の採番では、タグの記録を main のマージ順で読み、直近の採番済みバージョンを使う。main でバージョンを明示する場合は全ソースを揃える。採番記録に使うタグは保持する。{% else %}main とタグを一度に push する。{% endif %}確定時に main または採番の基準が変わったり、予定していたタグ・Release・配布用イメージタグが使われたりした場合は停止する。後続の run が最新 main から採番・検証する。保護設定や認証の拒否でも停止する。{% if tauri_tag_numbering %}
-
-main に採番していた既存プロジェクトでは、切り替え前に旧方式の公開実行を完了させる。切り替え後の再実行には、タグに採番記録を保存する方式で開始した Actions run を使う。{% endif %}
+採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID、前回採番の基準を trailer に記録する。候補を `refs/heads/automation/release-candidates/<run-id>` に保存し、再実行時も同じ SHA を取得する。候補 ref への push を許可する設定が必要になる。{% if python_standard_release %}採番 commit と更新済みのマニフェスト・ロックファイルは公開用の注釈付きタグから参照する。次の採番では、タグの記録を main のマージ順で読み、直近の採番済みバージョンを使う。main でバージョンを明示する場合は全ソースを揃える。採番記録に使うタグは保持する。{% else %}main とタグを一度に push する。{% endif %}確定時に main または採番の基準が変わったり、予定していたタグ・Release・配布用イメージタグが使われたりした場合は停止する。後続の run が最新 main から採番・検証する。保護設定や認証の拒否でも停止する。
 
 後続 job は採番 commit の SHA を checkout する。GITHUB_SHA は元イベントの SHA のままなので、公開対象には使わない。タグ作成による別 workflow の起動を待たず、同じ run の後続 job で完結させる。
 
@@ -92,7 +89,7 @@ upstream-revision でも公開する PR には [分類ラベルと理由](../CON
 
 ## GitHub Release の表示
 
-共通公開ワークフローは GitHub の自動生成ノートを使う。同じ系列（対象タグの first-parent 履歴、同じ安定版・プレリリース区分）にある直前の公開済み Release を Full Changelog の比較元にする。Tauri のタグ採番では採番 commit の親を系列判定に使う。初回はタグまでの履歴を表示する。GitHub が別系列を自動で比較元に選んだ場合は、同じ自動生成 API でそれ以前の履歴を補い、タグまでの変更をまとめる。ドラフトを公開する直前に比較元を確定する。
+共通公開ワークフローは GitHub の自動生成ノートを使う。同じ系列（対象タグの first-parent 履歴、同じ安定版・プレリリース区分）にある直前の公開済み Release を Full Changelog の比較元にする。以前の Tauri タグ採番では採番 commit の親を系列判定に使う。初回はタグまでの履歴を表示する。GitHub が別系列を自動で比較元に選んだ場合は、同じ自動生成 API でそれ以前の履歴を補い、タグまでの変更をまとめる。ドラフトを公開する直前に比較元を確定する。
 
 変更 PR がない場合も What's Changed と Full Changelog を表示する。Contributors と Assets の表示は GitHub が行う。添付した ZIP、署名、チェックサムは Assets に表示し、Docker image の参照と製品固有の配布情報は本文に記載する。
 
@@ -168,17 +165,11 @@ PR で全対象のアーカイブを展開し、起動を確認する。
 
 {% if release_type == 'tauri' %}### Tauri 配布
 
-`tauri_release_targets` が、ビルドする native runner と、検証・公開する配布物を決める。既定は Windows x64・Windows ARM64・macOS ARM64。Linux x86_64 も追加で選べる。たとえば、最初に Apple Silicon 版だけを配布する場合は、clean な専用 branch で次のように適用する。
+Linux x86_64、Windows x64・ARM64、macOS ARM64 の4環境でビルドと起動検証を行う。採番コミットは `main` に反映する。旧方式でタグに保存済みの採番記録は次回の採番に使うため保持する。
 
-```sh
-copier update --trust --defaults --vcs-ref HEAD \
-  -d release_type=tauri \
-  -d 'tauri_release_targets=["aarch64-apple-darwin"]'
-```
+ZIP 名は `<repository>-<version>-<platform>.zip`。Updater を有効にした場合は同じ接頭辞の `linux-x86_64.AppImage` を直接配布する。各 native runner が ZIP から展開したアプリまたは AppImage を起動し、4環境の配布物の検証がすべて成功してから公開する。起動後 5 秒以内に終了した場合は build job が失敗し、公開へ進まない。WebView の起動完了を検証する場合は [製品スクリプト](native-distribution-configuration.md) を `tests/gui-smoke.sh` に配置する。
 
-ZIP 名は `<repository>-<version>-<platform>.zip`。Linux x86_64 を Updater 対象に含めた場合は同じ接頭辞の `linux-x86_64.AppImage` を直接配布する。各 native runner が ZIP から展開したアプリまたは AppImage を起動し、選択した配布物の検証がすべて成功してから公開する。起動後 5 秒以内に終了した場合は build job が失敗し、公開へ進まない。WebView の起動完了を検証する場合は [製品スクリプト](native-distribution-configuration.md) を `tests/gui-smoke.sh` に配置する。
-
-正式タグ発行時に元の run ID、リポジトリ名、対象 platform、Linux の配布形式、prerelease の有無をタグの注釈に保存する。`Tauri Release Monitor` は main 上で 30 分ごとに動き、元 run が停止してもタグに対応する非 draft の Release と、選択された配布物のアップロード完了（AppImage の安定版は `.sig` と `latest.json` も含む）を確認する。意図した prerelease は安定版への昇格なしで完了する。監視は注釈付き正式タグから始まる。タグ発行前に止まったビルドは元の Actions run で確認する。
+正式タグ発行時に元の run ID、リポジトリ名、対象 platform、Linux の配布形式、prerelease の有無をタグの注釈に保存する。`Tauri Release Monitor` は main 上で 30 分ごとに動き、元 run が停止してもタグに対応する非 draft の Release と、各配布物のアップロード完了（AppImage の安定版は `.sig` と `latest.json` も含む）を確認する。意図した prerelease は安定版への昇格なしで完了する。監視は注釈付き正式タグから始まる。タグ発行前に止まったビルドは元の Actions run で確認する。
 
 実行中または採番不要の run は通知しない。元 run の失敗が確定した時点、またはタグ発行後 1 時間を過ぎても公開完了を確認できない時点で、タグ、欠けた配布物、元 run へのリンクをリポジトリの Issue に記録する。同じタグと同じ公開状態・不足する配布物の組み合わせには Issue を一件だけ作るため、リポジトリで Issues を利用できる必要がある。
 

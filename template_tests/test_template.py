@@ -54,8 +54,11 @@ class TemplateTest(unittest.TestCase):
         overwrite: bool = False,
         pretend: bool = False,
         timeout: float | None = None,
+        data_file: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         command = ["copier", "copy", "--trust", "--defaults"]
+        if data_file is not None:
+            command.extend(["--data-file", str(data_file)])
         if overwrite:
             command.append("--overwrite")
         if pretend:
@@ -84,12 +87,19 @@ class TemplateTest(unittest.TestCase):
             text=True,
         )
 
-    def copy_template(self, *answers: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    def copy_template(
+        self, *answers: str, data: dict[str, object] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
         destination_root = tempfile.TemporaryDirectory()
         self.addCleanup(destination_root.cleanup)
 
         destination = Path(destination_root.name) / "project"
-        result = self.copy_template_into(destination, *answers)
+        data_file = None
+        if data is not None:
+            # Unrecognized replay markers passed via -d would become strings.
+            data_file = destination.parent / "answers.json"
+            data_file.write_text(json.dumps(data))
+        result = self.copy_template_into(destination, *answers, data_file=data_file)
         return result, destination
 
     def create_versioned_template(
@@ -2870,20 +2880,27 @@ except m.PreparationError as exc:
                 saved_answers = (destination / ".copier-answers.yml").read_text()
                 self.assertEqual(yaml.safe_load(saved_answers)["release_type"], "tauri" if expected else "none")
 
-    def test_tauri_tag_numbering_keeps_the_shared_distribution_workflow(self) -> None:
+    def test_retired_tauri_answers_keep_the_common_workflow_and_main_numbering(self) -> None:
         answers = ("use_rust=true", "use_tauri=true", "release_type=tauri")
         default, main = self.copy_template(*answers)
-        tagged, tag = self.copy_template(*answers, "tauri_release_commit=tag")
+        legacy = {
+            "tauri_release_commit": "tag",
+            "tauri_release_targets": ["aarch64-apple-darwin"],
+            "tauri_distribution_licenses": ["src/assets/NOTICE.md"],
+        }
+        tagged, tag = self.copy_template(*answers, data=legacy)
         self.assertEqual(default.returncode, 0, default.stdout)
         self.assertEqual(tagged.returncode, 0, tagged.stdout)
         main_policy = json.loads((main / ".github/release.json").read_text())
         tag_policy = json.loads((tag / ".github/release.json").read_text())
-        self.assertTrue(tag_policy["publication"].pop("tauri_tag_numbering"))
+        saved = yaml.safe_load((tag / ".copier-answers.yml").read_text())
+        self.assertTrue(legacy.keys().isdisjoint(saved))
+        self.assertNotIn("tauri_tag_numbering", tag_policy["publication"])
         self.assertEqual(main_policy, tag_policy)
         workflow = ".github/workflows/tauri-build.yml"
         self.assertEqual((main / workflow).read_bytes(), (tag / workflow).read_bytes())
 
-    def test_tauri_build_releases_three_zips_after_main_merge(self) -> None:
+    def test_tauri_build_releases_four_zips_after_main_merge(self) -> None:
         result, destination = self.copy_template(
             "use_tauri=true",
             "release_type=tauri",
@@ -2915,6 +2932,7 @@ except m.PreparationError as exc:
             workflow,
         )
         for platform, runner, target in (
+            ("linux-x86_64", "ubuntu-22.04", "x86_64-unknown-linux-gnu"),
             ("windows-x64", "windows-latest", "x86_64-pc-windows-msvc"),
             ("windows-arm64", "windows-11-arm", "aarch64-pc-windows-msvc"),
             ("macos-arm64", "macos-latest", "aarch64-apple-darwin"),
@@ -3123,7 +3141,7 @@ except m.PreparationError as exc:
         decision_script = self.workflow_step_script(
             project, "tauri-build.yml", "Decide whether to build"
         )
-        platforms = ("windows-x64", "windows-arm64", "macos-arm64")
+        platforms = ("linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64")
         original_assets = [f"original-app-0.1.0-{p}.zip" for p in platforms]
         renamed_assets = [f"renamed-app-0.1.0-{p}.zip" for p in platforms]
         other_assets = [f"other-app-0.1.0-{p}.zip" for p in platforms]
@@ -3140,12 +3158,9 @@ except m.PreparationError as exc:
             ("new-push", "renamed-app", "renamed-app", [], "404", None, "build"),
             ("new-name-rerun", "renamed-app", "renamed-app", renamed_assets,
              "200", "HEAD", "skip"),
-            ("missing-x64", "renamed-app", "original-app", original_assets[1:],
-             "200", "HEAD", "incomplete"),
-            ("missing-arm64", "renamed-app", "original-app", original_assets[::2],
-             "200", "HEAD", "incomplete"),
-            ("missing-macos", "renamed-app", "original-app", original_assets[:2],
-             "200", "HEAD", "incomplete"),
+            *((f"missing-{platform}", "renamed-app", "original-app",
+               original_assets[:index] + original_assets[index + 1:], "200", "HEAD", "incomplete")
+              for index, platform in enumerate(platforms)),
             ("mixed-prefixes", "renamed-app", "original-app",
              original_assets[:2] + renamed_assets[2:], "200", "HEAD", "incomplete"),
             ("ambiguous-prefixes", "renamed-app", "original-app",
@@ -3469,7 +3484,7 @@ except m.PreparationError as exc:
             b"configured output",
         )
 
-    def test_tauri_windows_zip_selects_only_executable(self) -> None:
+    def test_tauri_windows_zip_includes_one_executable_and_staged_licenses(self) -> None:
         result, project = self.copy_template(
             "use_tauri=true", "release_type=tauri"
         )
@@ -3479,7 +3494,10 @@ except m.PreparationError as exc:
         )
         self.assertIn('Get-ChildItem -LiteralPath $releaseDir -Filter "*.exe" -File', script)
         self.assertIn("$applications.Count -ne 1", script)
-        self.assertIn("Compress-Archive -LiteralPath $applications[0].FullName", script)
+        self.assertIn("tauri-licenses.py stage $staging", script)
+        self.assertIn("$distributionFiles = @($applications[0].FullName)", script)
+        self.assertIn("$distributionFiles += @(Get-ChildItem -LiteralPath $staging -File", script)
+        self.assertIn("Compress-Archive -LiteralPath $distributionFiles", script)
         self.assertIn('$($env:ZIP_PREFIX)-$($env:ARTIFACT_PLATFORM).zip', script)
         self.assertNotIn("*.pdb", script)
 
@@ -3850,7 +3868,7 @@ except m.PreparationError as exc:
         release = yaml.safe_load((workflows / "tauri-build.yml").read_text())
         self.assertEqual(
             [target["platform"] for target in release["jobs"]["build"]["strategy"]["matrix"]["include"]],
-            ["windows-x64", "windows-arm64", "macos-arm64"],
+            ["linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64"],
         )
 
     def test_tauri_with_root_rust_rejects_unsupported_workflows(self) -> None:

@@ -1,54 +1,42 @@
-{% from "includes/tauri_platforms.jinja" import linux_appimage, zip_targets, tauri_platforms with context -%}
-{% set windows_updater = 'x86_64-pc-windows-msvc' in tauri_updater_targets -%}
-{% set macos_updater = 'aarch64-apple-darwin' in tauri_updater_targets -%}
+{% from "includes/tauri_platforms.jinja" import zip_targets, tauri_platforms with context -%}
 # Tauri 公式 Updater の導入
 
 公開 GitHub.com リポジトリに安定版を配布する Tauri 2 アプリ向けです。新しい専用サーバーは不要です。
 
 ## アプリごとの設定
 
-1. `npm install` 後に、信頼できる端末で `npm run tauri -- signer generate -w ~/.tauri/PROJECT-updater.key` を実行します。別のアプリには別の鍵を作成します。`.pub` の内容だけを Copier に渡します。Tauri Updater は Ed25519 鍵を使用します。Minisign 2.0.0 の既定で生成される SLH-DSA 鍵は非対応です。
-2. `use_tauri=true` と `release_type=tauri` を指定し、以下の回答を追加します。公開元は `mizucopo/{{ project_name }}` に固定され、GitHub Actions の `GITHUB_REPOSITORY` と照合されます。Copier 管理外で保持している製品差分は、更新時に統合してください。
-
-   - `tauri_release_targets` に配布対象の `{{ tauri_release_targets | join('`、`') }}` を指定します。
-   - `tauri_updater_targets` に署名付き更新を使う `{{ tauri_updater_targets | join('`、`') }}` を指定します。
-   - `tauri_updater_public_key` にこのアプリの公開鍵ファイルの内容を指定します。
-
+1. `npm install` 後に、信頼できる端末で `npm run tauri -- signer generate -w ~/.tauri/PROJECT-updater.key` を実行します。別のアプリには別の鍵を作成します。既存アプリでは公開済みの版と同じ鍵を使います。Tauri Updater は Ed25519 鍵を使用します。Minisign 2.0.0 の既定で生成される SLH-DSA 鍵は非対応です。
+2. `src-tauri/tauri.conf.json` の `plugins.updater` に `pubkey`（`.pub` の内容）、`endpoints: []`、`requireSignedVersion: true` を設定します。ライセンスは `bundle.resources` の `licenses/` に配置し、`use_tauri=true`、`release_type=tauri` で Copier を更新します。公開元は `mizucopo/{{ project_name }}` に固定され、GitHub Actions の `GITHUB_REPOSITORY` と照合されます。
 3. 公開リポジトリの Actions secrets に、秘密鍵ファイルの内容を `TAURI_SIGNING_PRIVATE_KEY`、設定したパスワードを `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` として登録します。秘密鍵・パスワードを Copier の回答、ソース、ログ、CI 成果物へ入れないでください。署名ステップは main を起点に検証した採番コミットを使います。生成先の PR では署名鍵を使いません。
 4. npm と Cargo のロックファイルを更新します。既存アプリでは生成された `src-tauri/src/lib.rs` を参照し、Updater プラグイン、共通の状態とコマンドを既存の builder に登録します。手順は[共通ダイアログの組み込み](#共通ダイアログを組み込む)を参照してください。ベースの `src-tauri/tauri.conf.json` では `plugins.updater.endpoints` を空配列とし、`requireSignedVersion: true` を保持します。対象の安定版ビルドだけに署名付き配布設定と公開先が入ります。
 
 ## 安定版の配布物と導入方法
 
+対象は `{{ tauri_platforms | join('`、`') }}` の4種類です。署名付き更新は Linux x86_64 と macOS ARM64 に提供します。
+
 {% for target, (platform, name) in tauri_platforms.items() if target in zip_targets -%}
-- **{{ name }}** の ZIP は `<repository>-<version>-{{ platform }}.zip` です。{% if target == 'aarch64-apple-darwin' and macos_updater %}展開した `.app` をインストールします。同じ `.app` から署名付き更新用の `.app.tar.gz` も作成し、公開します。{% else %}展開して利用します。この ZIP はアプリ内更新に対応していないため、新版も手動で入れ替えてください。{% endif %}
+- **{{ name }}** の ZIP は `<repository>-<version>-{{ platform }}.zip` です。{% if target == 'aarch64-apple-darwin' %}展開した `.app` をインストールします。同じ `.app` から署名付き更新用の `.app.tar.gz` も作成し、公開します。{% else %}展開して利用します。この ZIP はアプリ内更新に対応していないため、新版も手動で入れ替えてください。{% endif %}
 {% endfor -%}
-{% if windows_updater -%}
-- **Windows x64** では、ZIP に加えて署名付き NSIS インストーラーを公開します。アプリ内更新を使う場合、初回は `<repository>-<version>-windows-x86_64-setup.exe` を実行してください。
-{% endif -%}
-{% if linux_appimage -%}
 - **Linux x86_64** は `<repository>-<version>-linux-x86_64.AppImage` を配布と更新の両方に使います。初回は書き込み可能なディレクトリに保存し、実行権限を付けて起動してください。
-{% endif %}
-{% if linux_appimage -%}
+
 ### Linux x86_64 の AppImage
 
 安定版の `latest.json` は `linux-x86_64` に AppImage のタグ付き URL と対応する `.sig` の内容を記録します。プレリリースと PR は署名も更新先も持たない AppImage で起動を確認します。[Tauri 公式のビルド形式](https://v2.tauri.app/plugin/updater/#building)
 
-{% endif -%}
 {% if homebrew_tap_repository -%}
 ### macOS ARM64 の Homebrew Cask
 
-安定版の ZIP を Cask で配布するには、[Homebrew Tap 通知](homebrew-tap-notification.md) に従って `{{ homebrew_tap_repository }}` への通知を有効にします。{% if macos_updater %}Cask と ZIP は同じアプリバンドルと安定版マニフェストを使います。実機での更新確認と対応版の公開後に、Tap 側で `auto_updates true` を設定します。{% else %}Cask から導入したアプリは Homebrew で更新します。{% endif %}
+安定版の ZIP を Cask で配布するには、[Homebrew Tap 通知](homebrew-tap-notification.md) に従って `{{ homebrew_tap_repository }}` への通知を有効にします。Cask と ZIP は同じアプリバンドルと安定版マニフェストを使います。実機での更新確認と対応版の公開後に、Tap 側で `auto_updates true` を設定します。
 
 {% endif -%}
 ## リリースと鍵の運用
 
 署名付き更新の対象ごとに更新ファイルと対応する `.sig` を公開します。採番コミット・タグ・署名に記録されたバージョンをそろえ、全対象の署名、バージョンおよびタグ付きダウンロード URL を検証したあとに `latest.json` を含む Release を公開します。アプリは `https://github.com/mizucopo/{{ project_name }}/releases/latest/download/latest.json` を参照します。プレリリースでは更新用の署名とマニフェストを公開せず、この URL の配布先を切り替えません。
 
-GitHub Release を Latest にする操作は共通ワークフローに任せてください。ドラフトの再実行では完成した配布物を保持し、未完了分を補います。{% if macos_updater %}macOS ZIP が未登録で再ビルドした場合は ZIP と更新アーカイブに同じアプリが入っていることを確認します。{% endif %}既存の正常な公開済み成果物は再アップロードしません。失敗した実行は [リリース手順](release.md) に沿って復旧してください。公開済み成果物の修復が必要な場合は、修正を反映した新しい版を公開します。
+GitHub Release を Latest にする操作は共通ワークフローに任せてください。ドラフトの再実行では完成した配布物を保持し、未完了分を補います。macOS ZIP が未登録で再ビルドした場合は ZIP と更新アーカイブに同じアプリが入っていることを確認します。既存の正常な公開済み成果物は再アップロードしません。失敗した実行は [リリース手順](release.md) に沿って復旧してください。公開済み成果物の修復が必要な場合は、修正を反映した新しい版を公開します。
 
 秘密鍵とパスワードの復元手段を、アプリごとにアクセスを制限した保管先に用意します。紛失、漏えい、失効時は署名と公開を停止し、Actions secrets を無効化または差し替えます。既に配布されたアプリは組み込まれた公開鍵を信頼するため、新しい鍵を含む版への手動再インストールを案内します。失効した秘密鍵での更新配布は行いません。
 
-{% if macos_updater -%}
 ## macOS ARM64 で有効にする
 
 Tauri の更新署名は、取得したアーカイブと版が開発元の配布物に一致することの検証に使います。Developer ID Application 署名と Apple の公証は、macOS がアプリの起動を評価するための仕組みです。Apple の署名・公証を利用する場合は、配布物を Gatekeeper が受け入れることを確認します。OS 署名用の証明書と認証情報はアップデート鍵と別に管理します。
@@ -63,21 +51,16 @@ Apple Silicon で署名拒否時の旧版保持、同じ導入先への正しい
 
 [Apple の公証ガイド](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
 
-{% endif -%}
 ## 共通ダイアログを組み込む
 
 1. `src-tauri/src/update_policy.rs` と `src-tauri/src/update_commands.rs` を取り込みます。`lib.rs` と同じ builder に `.manage(update_policy::UpdateGate::default())` を一度だけ登録します。既存の `generate_handler!` に `should_offer_update`、`skip_update`、`download_update`、`install_update` を追加し、生成例の OS 条件を保ちます。
 2. `src-tauri/capabilities/updater.json` のプラグイン権限はメイン画面の `updater:allow-check` だけです。移行時は旧 `updater-install.json` と、直接インストールや再起動ができる権限を外してください。更新専用に使っていた Process プラグインも不要です。
 3. `src/lib/updater.ts` の `startUpdater(isBusy)` をメイン画面のマウント後に一度呼び、戻り値の関数を作業状態が変わるたびに呼びます。`isBusy()` はアプリ側で定義し、下記の Rust 側の作業登録と併用します。
 
-{% if linux_appimage -%}
 Linux x86_64 では `src-tauri/src/appimage.rs` も取り込みます。旧ダイアログ用の `download_appimage` と `install_appimage` は登録から外します。共通コマンドが署名と版を検証し、元の AppImage と同じファイルシステムに新版を準備して実行権限を引き継ぎ、同期後に元のパスに置き換えます。
 
-{% endif -%}
-{% if macos_updater -%}
 ad-hoc 署名の macOS 版を有効にする前に、`install_update` 内で排他制御を維持したまま、適用と再起動を[隔離情報を維持する製品側の処理](#macos-arm64-で有効にする)に差し替えてください。
 
-{% endif -%}
 起動時の確認はバックグラウンドで一度だけ行います。通信失敗、タイムアウト、更新なし、対象外のときは何も表示しません。作業中は案内を保留します。「更新して再起動」を選んだときだけダウンロードし、作業状態を再確認してから適用します。ダウンロード中に作業が始まった場合や Rust 側が適用を拒んだ場合は、作業終了後にもう一度「更新して再起動」を選んでください。
 
 ## スキップ設定を引き継ぐ

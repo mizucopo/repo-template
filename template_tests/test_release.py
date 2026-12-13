@@ -499,11 +499,67 @@ class TauriNumberingTest(NumberingRepository):
         result = number_release(tauri, tauri.Git(self.root), self.gh, "101")
         self.assertEqual(result["version"], "3.0.0")
 
+    def test_tauri_main_numbering_continues_from_legacy_tag_and_preserves_reruns(self):
+        tauri = self.install_rendered_numbering(
+            "0.1.0", "use_tauri=true", "use_rust=true", "release_type=tauri",
+        )
+        git = tauri.Git(self.root)
+        path = self.root / tauri.POLICY
+        current = path.read_text()
+        old = json.loads(current)
+        old["publication"]["tauri_tag_numbering"] = True
+        path.write_text(json.dumps(old))
+        self.commit("Legacy Tauri project")
+        source = self.merge_pr(1)
+        with self.assertRaisesRegex(tauri.PreparationError, "tauri_tag_numbering"):
+            tauri.prepare(git, self.gh, "100")
+
+        # The old numbering commit only exists on the candidate ref and its tag.
+        # Its source on main stayed at the original version.
+        old_sha = git.commit(
+            tauri.update_versions(git, source, old, "3.0.6", None),
+            source,
+            "chore(release): 3.0.6\n\nRepo-Template-Release: 1\n"
+            f"Release-Source: {source}\nRelease-Run: 101\nRelease-Tag: 3.0.6\n"
+            "Release-Version: 3.0.6\nRelease-PRs: 1\nRelease-Base: -\n",
+        )
+        git.command("push", "origin", f"{old_sha}:{tauri.candidate_ref('101')}")
+        receipt = {
+            "repository": "owner/project", "head": source, "run": "101",
+            "platforms": ["macos-arm64"], "version": "3.0.6", "prerelease": False,
+        }
+        tag = tauri.finalize(
+            git, self.gh, old_sha, "101",
+            tag_trailers=lambda *_: f"\n{tauri.TAURI_RECEIPT}: {json.dumps(receipt)}\n",
+        )
+        self.assertEqual(git.fetch_main(), source)
+        self.assertEqual(tauri.read_version(git, source, old), "0.1.0")
+
+        path.write_text(current)
+        migration = self.merge_pr(2)
+        self.gh.prs[migration]["labels"] = []
+        self.assertEqual(tauri.prepare(git, self.gh, "102"), {"publish": "false"})
+        for number, expected in ((3, "3.0.7"), (4, "3.0.8")):
+            self.merge_pr(number)
+            run = str(100 + number)
+            result = number_release(tauri, git, self.gh, run)
+            self.assertEqual(result["release_tag"], expected)
+            self.assertEqual(git.fetch_main(), result["release_sha"])
+            self.assertEqual(tauri.read_version(git, result["release_sha"], json.loads(current)), expected)
+            self.assertEqual(number_release(tauri, git, self.gh, run), result)
+            self.sync()
+
+        # The monitor and the original run still recognize the old tag and targets.
+        annotation, = tauri.tauri_tag_annotations(git)
+        legacy = tauri.tauri_tag_receipt(git, annotation)
+        self.assertEqual(legacy["platforms"], ["macos-arm64"])
+        self.assertEqual(legacy["oid"], tag)
+        self.assertEqual(number_release(tauri, git, self.gh, "101")["release_sha"], old_sha)
+        self.assertEqual(git.fetch_main(), result["release_sha"])
+
     def test_tauri_finalize_records_original_monitor_data_in_the_remote_tag(self):
         tauri = self.install_rendered_numbering(
             "2.1.1", "use_tauri=true", "release_type=tauri",
-            "tauri_release_commit=tag",
-            'tauri_release_targets=["aarch64-apple-darwin"]',
         )
         self.commit("Initial Tauri profile")
         source = self.merge_pr(144, "major")
@@ -531,10 +587,14 @@ class TauriNumberingTest(NumberingRepository):
         self.assertEqual(receipt["run"], "144")
         self.assertEqual(receipt["head"], source)
         self.assertEqual(receipt["repository"], "owner/original-name")
-        self.assertEqual(receipt["platforms"], ["macos-arm64"])
+        self.assertCountEqual(
+            receipt["platforms"], ["linux-x86_64", "windows-x64", "windows-arm64", "macos-arm64"]
+        )
         self.assertEqual(receipt["oid"], command(self.remote, "rev-parse", "3.0.0"))
         self.assertEqual(receipt["commit"], command(self.remote, "rev-parse", "3.0.0^{}"))
-        self.assertEqual(command(self.remote, "rev-parse", "main"), source)
+        self.assertEqual(receipt["source"], source)
+        self.assertEqual(command(self.remote, "rev-parse", "main"), candidate["release_sha"])
+        self.assertEqual(receipt["commit"], candidate["release_sha"])
         # A later run without a new merge must not write a tag or receipt.
         self.assertEqual(number_release(tauri, git, self.gh, "145"), {"publish": "false"})
         self.assertEqual(tauri.tauri_tag_annotations(git), [annotation])

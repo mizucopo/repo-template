@@ -45,7 +45,7 @@ SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `rel
 
 通常は検証後に標準の `GITHUB_TOKEN` で採番コミットと正式タグを同時に push し、採番結果を `main` に反映します。標準 Python Release では、候補作成時に [`GITHUB_REF_PROTECTED`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) が `true` なら、採番コミットを指すタグだけを push します。PR 必須以外の保護やルールセットも対象です。`false` なら通常どおり `main` にも反映します。再実行では候補に記録した採番先を維持します。
 
-Tauri 配布では `tauri_release_commit=tag` でタグだけに保存できます。タグだけに保存する場合、`main` のバージョンは更新されません。公開版を使う環境ではタグを指定してください。GitHub が必要な push を拒否すると公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
+Tauri 配布では `main` に採番コミットを保存し、正式タグと同時に push します。以前のタグによる採番記録は次回の採番に使うため保持してください。GitHub が必要な push を拒否すると公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
 
 ### 図2 Docker の単一イメージ公開
 
@@ -102,9 +102,9 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 ## Rust・Tauri の配布対象
 
 - **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
-- **Tauri** の配布対象は `tauri_release_targets` で選びます。既定は Windows x64・ARM64、macOS ARM64 で、Linux x64 も選べます。各対象で配布物の起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
-- **Tauri 公式 Updater** の署名付き安定版配布は `tauri_updater_targets` で Linux x64・Windows x64・macOS ARM64 を選べます。既定では無効です。
-- **Linux x64** を `tauri_release_targets` だけに含めると従来の ZIP を配布します。両方に `x86_64-unknown-linux-gnu` を含めると、手動配布と更新で同じ `<repository>-<version>-linux-x86_64.AppImage` を使います。安定版は本体と `.sig` を検証し、`latest.json` の `linux-x86_64` に本体の URL と署名を載せます。プレリリースは本体のみで、同じ Linux ZIP はどちらにも含めません。[Tauri の更新用ビルド](https://v2.tauri.app/plugin/updater/#building)
+- **Tauri** は Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。各対象で配布物の起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
+- **Tauri 公式 Updater** は `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` で有効になります。署名付き安定版の対象は Linux x64 と macOS ARM64 です。Windows は手動更新用 ZIP を配布します。
+- **Linux x64** は通常 ZIP を配布します。Updater が有効な場合は、手動配布と更新で同じ `<repository>-<version>-linux-x86_64.AppImage` を使います。安定版は本体と `.sig` を検証し、`latest.json` の `linux-x86_64` に本体の URL と署名を載せます。プレリリースは本体のみで、同じ Linux ZIP はどちらにも含めません。[Tauri の更新用ビルド](https://v2.tauri.app/plugin/updater/#building)
 - **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。
 
 ## 生成先で読む文書

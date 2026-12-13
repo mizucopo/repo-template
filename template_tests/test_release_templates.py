@@ -24,12 +24,11 @@ class ReleaseTemplateTest(unittest.TestCase):
         return root
 
     def test_tauri_release_checks_out_verified_numbering_without_shared_caches(self):
-        for mode in ("main", "tag"):
-            with self.subTest(mode=mode):
-                root = self.render(
-                    "use_tauri=true", "release_type=tauri",
-                    f"tauri_release_commit={mode}",
-                )
+        for legacy in ((), ("tauri_release_commit=tag",)):
+            with self.subTest(legacy=legacy):
+                root = self.render("use_tauri=true", "release_type=tauri", *legacy)
+                policy = json.loads((root / ".github/release.json").read_text())
+                self.assertNotIn("tauri_tag_numbering", policy["publication"])
                 workflow = yaml.safe_load(
                     (root / ".github/workflows/tauri-build.yml").read_text()
                 )
@@ -204,8 +203,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_representative_publication_projects_are_already_formatted(self):
         self.assert_publication_projects_are_formatted([
             ("use_chrome_extension=true", "release_type=chrome-extension"),
-            ("use_tauri=true", "use_rust=true", "release_type=tauri",
-             "tauri_release_commit=tag"),
+            ("use_tauri=true", "use_rust=true", "release_type=tauri"),
             ("use_tauri=true", "use_docker=true", "release_type=docker-project"),
         ])
 

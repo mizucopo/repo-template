@@ -1,10 +1,8 @@
-{% from "includes/tauri_platforms.jinja" import linux_appimage with context -%}
-{% set updater_os %}any(target_os = "windows", target_os = "macos"{% if linux_appimage %}, target_os = "linux"{% endif %}){% endset -%}
-{% if linux_appimage -%}
+{% from "tauri.jinja" import updater_enabled with context -%}
+{% set updater_os %}any(target_os = "macos", target_os = "linux"){% endset -%}
+{% if updater_enabled -%}
 #[cfg(target_os = "linux")]
 mod appimage;
-{% endif -%}
-{% if tauri_updater_targets | default([]) -%}
 #[cfg({{ updater_os }})]
 mod update_commands;
 pub mod update_policy;
@@ -17,7 +15,7 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-{% if tauri_updater_targets | default([]) %}    let builder = tauri::Builder::default().manage(update_policy::UpdateGate::default());
+{% if updater_enabled %}    let builder = tauri::Builder::default().manage(update_policy::UpdateGate::default());
     #[cfg({{ updater_os }})]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())

@@ -101,7 +101,7 @@ Tauri では Cargo の直接依存とテスト登録から認証情報の保管�
 
 Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。Tauri では各対象 OS で配布物を作成し、起動を確認します。併用時は Tauri でネイティブ検証を行い、ルートの Rust の品質チェックも実行します。
 
-各ランナーで `scripts/native-pr-hook.sh` があれば、検証の前後に実行します。Tauri は公開の有無にかかわらず `tauri_release_targets` で PR の対象を指定します。Linux の品質ジョブも維持し、フックがあれば事前処理を実行します。
+各ランナーで `scripts/native-pr-hook.sh` があれば、検証の前後に実行します。Tauri は公開の有無にかかわらず [全4環境](#配布ターゲット) で PR を検証します。Linux の品質ジョブも維持し、フックがあれば事前処理を実行します。
 
 生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
@@ -142,9 +142,9 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ### 配布ターゲット
 
-Rust CLI は以下の全4種類を対象にします。Tauri の PR と公開では `tauri_release_targets` を共用します。Updater はこのうち Windows x64 と macOS ARM64 に対応します。
+Rust CLI と Tauri は PR と公開で以下の4環境を使います。Tauri の Updater は Linux x64 と macOS ARM64 に対応します。
 
-| 対象 | 選択肢 |
+| 対象 | Rust ターゲット |
 | --- | --- |
 | Linux x64 | `x86_64-unknown-linux-gnu` |
 | Windows x64 | `x86_64-pc-windows-msvc` |
@@ -159,19 +159,18 @@ Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します�
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `tauri_release_commit` | `main` | Tauri と Tauri 公開が有効なときに表示。`main` は採番コミットを main に保存し、`tag` は公開タグが指すコミットに保存します。main への変更に PR が必須なら `tag` を選びます。 |
-| `tauri_release_targets` | `[x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, aarch64-apple-darwin]` | `use_tauri=true` で表示。PR 検証と公開に共通の[配布ターゲット](#配布ターゲット)から 1 件以上を重複なしで選びます。 |
-| `tauri_distribution_licenses` | `[]` | Tauri で表示。ZIP、AppImage、macOS バンドルに同梱するライセンス・NOTICE のリポジトリ相対 `.txt` / `.md` パスのリスト。同じファイル名は大文字・小文字の違いだけでも指定できません。 |
-| `tauri_updater_targets` | `[]` | Tauri と Tauri 公開が有効なときに表示。署名付き安定版を配布する OS を `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-apple-darwin` から選びます。Linux を選ぶとその配布形式が ZIP から AppImage に変わります。重複不可で、対象は `tauri_release_targets` にも必要です。空なら無効です。 |
-| `tauri_updater_public_key` | `""` | Tauri 公開で Updater 対象を選ぶと表示。Tauri の signer が生成した Base64 の公開鍵（`.pub` の内容）を指定します。 |
 | `homebrew_tap_repository` | `""` | `release_type=tauri` で通知先を `owner/repository` 形式で指定します。空欄なら無効です。通知には macOS ARM64 配布と GitHub App の設定が必要です。 |
 
-配布 ZIP にライセンスを添え、公開前に起動確認を行う例です。
+Tauri の採番コミットは `main` に保存します。公開する場合は Actions が `main` と正式タグを同時に push できる設定が必要です。
 
-```yaml
-use_tauri: true
-release_type: tauri
-tauri_distribution_licenses: ["licenses/NOTICE.txt"]
+Updater を使う場合は `src-tauri/tauri.conf.json` の `plugins.updater` に `pubkey`（Tauri 公開鍵）、`endpoints: []`、`requireSignedVersion: true` を設定して Copier を更新します。既存アプリでは配布済みの鍵を維持してください。公開鍵は Copier に保存しません。初期設定では Updater は無効です。配布対象の再現に使う検出結果は自動で記録され、共通ポリシーが製品の設定との一致を検証します。
+
+無効に戻すときは `plugins.updater` を削除して Copier を更新します。独自実装や生成済みの更新用コード、権限、依存、テスト、`.github/scripts/tauri-updater.py` が残る場合は差分を確認し、不要なものを削除します。
+
+`src-tauri/tauri.conf.json` の `bundle.resources` で `licenses/` に配置するファイルと、`bundle.macOS.files` で `Resources/licenses/` に配置するファイルを全環境の同梱対象とします。Updater を有効にする場合は Linux AppImage にも同梱できるよう、ライセンスをすべて `bundle.resources` の `licenses/` に指定します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
+
+```json
+{ "bundle": { "resources": { "../licenses/NOTICE.txt": "licenses/NOTICE.txt" } } }
 ```
 
 配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)

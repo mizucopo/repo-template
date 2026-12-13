@@ -1,6 +1,5 @@
 """Runtime-specific security workflows, fail-closed scanners, and Copier ownership contracts."""
 
-import base64
 import importlib.util
 import json
 import os
@@ -21,8 +20,8 @@ class SecurityTemplateTest(unittest.TestCase):
         self.helper = test_template.TemplateTest(methodName="runTest")
         self.addCleanup(self.helper.doCleanups)
 
-    def render(self, *answers):
-        result, root = self.helper.copy_template(*answers)
+    def render(self, *answers, data=None):
+        result, root = self.helper.copy_template(*answers, data=data)
         self.assertEqual(result.returncode, 0, result.stdout)
         return root
 
@@ -142,23 +141,19 @@ echo create >> "$TEST_CALLS"
                 self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
-        updater_key = base64.b64encode(b"untrusted comment: minisign public key: test").decode()
         cases = (
             (["release_type=standard"], 3),
             (["use_docker=true", "release_type=docker"], 3),
             (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 3),
             (["use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"], 3),
             (["use_rust=true", "release_type=standard"], 5),
-            (["use_rust=true", "use_tauri=true"], 4),
-            ([
-                "use_tauri=true", "release_type=tauri",
-                'tauri_updater_targets=["aarch64-apple-darwin"]',
-                f"tauri_updater_public_key={updater_key}",
-            ], 6),
+            (["use_rust=true", "use_tauri=true"], 5),
+            (["use_tauri=true", "release_type=tauri"], 7),
         )
         for answers, file_count in cases:
             with self.subTest(answers=answers):
-                root = self.render("use_python=true", *answers)
+                data = {"repo_template_tauri_updater_detected": True} if "release_type=tauri" in answers else None
+                root = self.render("use_python=true", *answers, data=data)
                 python = os.environ.get("BANDIT_PYTHON", sys.executable)
 
                 def scan(python=python, root=root):

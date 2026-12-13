@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 REPOSITORY = {{ ('mizucopo/' ~ project_name) | tojson }}
 ENDPOINT = f"https://github.com/{REPOSITORY}/releases/latest/download/latest.json"
 TARGETS = {
-{% for target, platform in tauri_updater_platforms.items() if target in tauri_updater_targets %}
+{% for target, platform in tauri_updater_platforms.items() %}
     {{ target | tojson }}: ({{ platform | map('tojson') | join(', ') }}),
 {% endfor %}
 }

@@ -20,6 +20,13 @@ TARGETS = {
     "aarch64-apple-darwin": "macos-latest",
 }
 
+TAURI_MATRIX = [
+    {"target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-22.04", "platform": "linux-x86_64"},
+    {"target": "x86_64-pc-windows-msvc", "runner": "windows-latest", "platform": "windows-x64"},
+    {"target": "aarch64-pc-windows-msvc", "runner": "windows-11-arm", "platform": "windows-arm64"},
+    {"target": "aarch64-apple-darwin", "runner": "macos-latest", "platform": "macos-arm64"},
+]
+
 
 class NativePullRequestTemplateTest(unittest.TestCase):
     def setUp(self):
@@ -95,10 +102,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         path = self.workflow(root, "tauri")
         workflow = yaml.safe_load(path.read_text())
         native = workflow["jobs"]["native-pr-checks"]
-        self.assertEqual(native["strategy"]["matrix"]["include"], [
-            {"target": target, "runner": runner, "platform": platform}
-            for (target, runner), platform in zip(list(TARGETS.items())[1:], ("windows-x64", "windows-arm64", "macos-arm64"), strict=True)
-        ])
+        self.assertEqual(native["strategy"]["matrix"]["include"], TAURI_MATRIX)
         self.assertEqual(workflow["jobs"]["tauri-quality-checks"]["runs-on"], "ubuntu-latest")
         rendered = path.read_text()
         for command in ("npm ci", "npm run build", "cargo clippy --locked", "cargo test --locked"):
@@ -108,13 +112,13 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.assertFalse((root / ".github/scripts/rust-native-pr.py").exists())
         self.lint(path)
 
-    def test_tauri_targets_can_be_selected_without_publication(self):
-        target = "aarch64-apple-darwin"
-        root = self.copy("use_tauri=true", "tauri_release_targets=" + json.dumps([target]))
+    def test_tauri_legacy_target_list_cannot_limit_pr_checks(self):
+        root = self.copy("use_tauri=true", 'tauri_release_targets=["aarch64-apple-darwin"]')
         path = self.workflow(root, "tauri")
         jobs = yaml.safe_load(path.read_text())["jobs"]
         matrix = jobs["native-pr-checks"]["strategy"]["matrix"]["include"]
-        self.assertEqual([row["target"] for row in matrix], [target])
+        self.assertEqual(matrix, TAURI_MATRIX)
+        self.assertNotIn("tauri_release_targets", yaml.safe_load((root / ".copier-answers.yml").read_text()))
         self.assertIn("tauri-quality-checks", jobs)
         self.assertFalse((path.parent / "tauri-build.yml").exists())
         self.lint(path)
@@ -123,7 +127,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         root = self.copy(
             "use_tauri=true", "release_type=tauri",
             "use_native_pr_hook=false", 'tauri_native_pr_targets=["aarch64-apple-darwin"]',
-            'tauri_release_targets=["x86_64-pc-windows-msvc","aarch64-pc-windows-msvc"]',
         )
         answers = yaml.safe_load((root / ".copier-answers.yml").read_text())
         self.assertNotIn("use_native_pr_hook", answers)
@@ -133,7 +136,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         jobs = yaml.safe_load(path.read_text())["jobs"]
         native = jobs["native-pr-checks"]
         matrix = native["strategy"]["matrix"]["include"]
-        self.assertEqual([row["target"] for row in matrix], answers["tauri_release_targets"])
+        self.assertEqual(matrix, TAURI_MATRIX)
         self.assertEqual(jobs["tauri-quality-checks"]["env"]["NATIVE_PR_TARGET"], "x86_64-unknown-linux-gnu")
         for job, phases in ((jobs["tauri-quality-checks"], ["before"]), (native, ["before", "after"])):
             hooks = [s for s in job["steps"] if "native-pr-hook.sh" in s.get("run", "")]
@@ -154,11 +157,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         self.lint(path)
 
     def test_tauri_pr_and_release_share_linux_packaging_and_project_checks(self):
-        targets = json.dumps(list(TARGETS))
-        root = self.copy(
-            "use_tauri=true", "release_type=tauri",
-            "tauri_release_targets=" + targets,
-        )
+        root = self.copy("use_tauri=true", "release_type=tauri")
         package = json.loads((root / "package.json").read_text())
         cargo = tomllib.loads((root / "src-tauri/Cargo.toml").read_text())
         tauri_versions = (
@@ -172,9 +171,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         pr_job = yaml.safe_load(pr.read_text())["jobs"]["native-pr-checks"]
         release_job = yaml.safe_load(release.read_text())["jobs"]["build"]
         self.assertEqual(pr_job["strategy"]["matrix"]["include"], release_job["strategy"]["matrix"]["include"])
-        self.assertEqual(pr_job["strategy"]["matrix"]["include"][0], {
-            "target": "x86_64-unknown-linux-gnu", "platform": "linux-x86_64", "runner": "ubuntu-22.04",
-        })
+        self.assertEqual(pr_job["strategy"]["matrix"]["include"], TAURI_MATRIX)
         shared_steps = (
             "Run project preflight", "Run project native verification",
             "Create Linux distribution ZIP", "Smoke test Linux distribution ZIP",
@@ -216,7 +213,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("unzip") and os.name == "posix", "Requires Unix unzip")
     def test_project_gui_check_runs_after_standard_startup_and_propagates_failure(self):
         target = "x86_64-unknown-linux-gnu"
-        root = self.copy("use_tauri=true", "release_type=tauri", f"tauri_release_targets=[{target}]")
+        root = self.copy("use_tauri=true", "release_type=tauri")
         workflow = yaml.safe_load((root / ".github/workflows/tauri-build.yml").read_text())
         steps = workflow["jobs"]["build"]["steps"]
         smoke = next(s["run"] for s in steps if s["name"] == "Smoke test Linux distribution ZIP")
@@ -256,7 +253,6 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         root = self.copy(
             "use_rust=true", "use_tauri=true",
             "release_type=tauri",
-            'tauri_release_targets=["x86_64-unknown-linux-gnu"]',
             "rust_quality_ffmpeg=true",
         )
         rust = self.workflow(root, "rust")
@@ -271,9 +267,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         tauri_jobs = yaml.safe_load(tauri.read_text())["jobs"]
         self.assertEqual(set(tauri_jobs), {"tauri-quality-checks", "native-pr-checks"})
         native = tauri_jobs["native-pr-checks"]
-        self.assertEqual(native["strategy"]["matrix"]["include"], [{
-            "target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-22.04", "platform": "linux-x86_64",
-        }])
+        self.assertEqual(native["strategy"]["matrix"]["include"], TAURI_MATRIX)
         steps = {step["name"]: step for step in native["steps"]}
         self.assertIn("Smoke test Linux distribution ZIP", steps)
         hook = steps["Run project native verification"]

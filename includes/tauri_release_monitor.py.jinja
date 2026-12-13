@@ -7,7 +7,7 @@ HOSTED_RUNNER_UNACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
 TAURI_PLATFORMS = {{ tauri_platforms.values() | map(attribute=0) | list | tojson }}
-TAURI_RELEASE_PLATFORMS = {{ tauri_platforms.items() | selectattr('0', 'in', tauri_release_targets) | map(attribute='1.0') | list | tojson }}
+TAURI_RELEASE_PLATFORMS = TAURI_PLATFORMS
 REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RELEASE_ALERT_BOT = "github-actions[bot]"
 

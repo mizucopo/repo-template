@@ -52,13 +52,12 @@ class HomebrewNotificationTest(unittest.TestCase):
                     self.assertFalse((project / ".github/workflows/tauri-build.yml").exists())
                     self.assertFalse((project / "docs/homebrew-tap-notification.md").exists())
 
-    def test_notification_requires_a_macos_distribution(self) -> None:
-        result, _ = self.helper.copy_template(
-            "use_tauri=true", "release_type=tauri", "homebrew_tap_repository=owner/tap",
-            'tauri_release_targets=["x86_64-pc-windows-msvc"]',
-        )
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("Homebrew", result.stdout)
+    def test_homebrew_always_has_a_macos_distribution(self) -> None:
+        project, workflow = self.render()
+        targets = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
+        self.assertIn("macos-arm64", [row["platform"] for row in targets])
+        self.assertIn("notify-homebrew", workflow["jobs"])
+        self.assertNotIn("tauri_release_targets", yaml.safe_load((project / ".copier-answers.yml").read_text()))
 
     def test_generated_job_has_completion_stability_and_permission_guards(self) -> None:
         project, workflow = self.render()
