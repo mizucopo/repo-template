@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -10,6 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+
+from template_tests import test_template
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLE = {
@@ -62,10 +65,10 @@ class DockerProjectPipelineTest(unittest.TestCase):
     def test_generated_workflows_and_helpers(self) -> None:
         workflows = self.destination / ".github/workflows"
         for name in ("release-classification.yml",
-                     "docker-project-quality-checks.yml",
-                     "docker-project-release.yml"):
+                     "docker-quality-checks.yml",
+                     "docker-release.yml"):
             self.assertTrue((workflows / name).is_file(), name)
-        for name in ("docker-release.yml", "docker-quality-checks.yml",
+        for name in ("docker-project-release.yml", "docker-project-quality-checks.yml",
                      "pr-tag-check.yml"):
             self.assertFalse((workflows / name).exists(), name)
         for name in ("manage-docker-image-owner.sh", "release.py"):
@@ -77,7 +80,7 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertTrue(
             (self.destination / "docs/examples/docker-project-n8n.sh").is_file()
         )
-        release = (workflows / "docker-project-release.yml").read_text()
+        release = (workflows / "docker-release.yml").read_text()
         self.assertIn("${{ secrets.DOCKERHUB_TOKEN }}", release)
         self.assertNotIn("secrets.DOCKER_TOKEN", release)
         self.assertIn("group: release-main\n", release)
@@ -87,6 +90,62 @@ class DockerProjectPipelineTest(unittest.TestCase):
         self.assertIn("needs.release.outputs.promote_latest == 'true'", release)
         self.assertLess(release.index("release.py release-tag-state"), release.index("Validate project images"))
         self.assertIn("if: steps.tag-state.outputs.tag_exists != 'true'", release)
+
+    def test_update_preserves_shared_workflow_paths_under_the_base_policy(self) -> None:
+        helper = test_template.TemplateTest()
+        self.addCleanup(helper.doCleanups)
+        template = helper.copy_template_repository()
+        workflows = template / "template/.github/workflows"
+        names = {"docker-quality-checks.yml", "docker-release.yml"}
+        legacy = {name: name.replace("docker-", "docker-project-") for name in names}
+        # Model the old template while retaining the unchanged policy checker.
+        renamed = {}
+        for name, old_name in legacy.items():
+            source, = workflows.glob(f"*== 'docker-project'*{name}*")
+            renamed[source] = source.rename(source.with_name(source.name.replace(name, old_name)))
+        helper.commit_repository(template, "Separate Docker Project workflow paths")
+        projects = {
+            mode: helper.create_versioned_project(
+                template, "use_docker=true", "use_python=false", f"release_type={mode}",
+                f"docker_version_scheme={scheme}",
+            )
+            for mode, scheme in (("docker", "semver"), ("docker-project", "upstream-revision"))
+        }
+        for current, previous in renamed.items():
+            previous.rename(current)
+        helper.commit_repository(template, "Share Docker workflow paths")
+
+        for mode, head in projects.items():
+            with self.subTest(previous=mode):
+                base = shutil.copytree(head, head.parent / "base")
+                folder = head / ".github/workflows"
+                original = names if mode == "docker" else set(legacy.values())
+                self.assertEqual({p.name for p in folder.glob("docker*.yml")}, original)
+                updated = helper.update_versioned_project(head, "release_type=docker-project")
+                self.assertEqual(updated.returncode, 0, updated.stdout)
+                self.assertEqual({p.name for p in folder.glob("docker*.yml")}, names)
+                quality = yaml.safe_load((folder / "docker-quality-checks.yml").read_text())
+                release = yaml.safe_load((folder / "docker-release.yml").read_text())
+                self.assertEqual(quality["name"], "Docker Project Quality Checks")
+                self.assertEqual(release["name"], "Docker Project Release")
+                job = "docker-project-quality-checks" if mode == "docker" else "docker-quality-checks"
+                self.assertEqual(set(quality["jobs"]), {job})
+                self.assertIn("docker-image-pipeline.py quality", str(quality["jobs"][job]))
+                self.assertIn("docker-image-pipeline.py release", str(release["jobs"]["release"]))
+
+                # The checker accepts only canonical sources, even for local fixtures.
+                for checkout in (base, head):
+                    answers = checkout / ".copier-answers.yml"
+                    answers.write_text(answers.read_text().replace(
+                        str(template), "gh:mizucopo/repo-template"
+                    ))
+                    helper.commit_repository(checkout, "Record canonical template source")
+                checked = subprocess.run(
+                    [sys.executable, str(base / ".github/scripts/check-template-policy.py"),
+                     "--base", str(base), "--head", str(head), "--template", str(template)],
+                    text=True, capture_output=True, timeout=240,
+                )
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_declarative_build_example_is_project_owned(self) -> None:
         guide = (self.destination / "docs/docker-project-pipeline.md").read_text()

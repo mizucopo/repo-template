@@ -1,4 +1,4 @@
-{% from 'includes/docker_platforms.jinja' import platforms with context -%}
+{% from 'includes/docker_platforms.jinja' import platforms -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
 {% from 'includes/dockerhub_auth.yml.jinja' import dockerhub_token with context -%}
 {% from 'includes/release_latest.yml.jinja' import image_repository, read_latest_state, publish_latest_image, mark_github_release_latest with context -%}
@@ -99,13 +99,11 @@ jobs:
       - name: Validate Docker build definition
         if: steps.release-state.outputs.tag_exists != 'true'
         run: docker build --check .
-{% if 'linux/arm64' in platforms %}
       - name: Set up QEMU
         if: steps.release-state.outputs.tag_exists != 'true'
         uses: {{ action('docker/setup-qemu-action') }}
         with:
           platforms: arm64
-{% endif %}
       - name: Set up Docker Buildx
         uses: {{ action('docker/setup-buildx-action') }}
 {% if use_aws_ecr %}
@@ -125,8 +123,8 @@ jobs:
         with:
           context: .
           push: true
-{% if platforms %}          platforms: {{ platforms | join(',') | tojson }}
-{% endif %}          tags: {{ image_repository }}:{{ '${{ steps.staging.outputs.stage_tag }}' }}
+          platforms: {{ platforms | join(',') | tojson }}
+          tags: {{ image_repository }}:{{ '${{ steps.staging.outputs.stage_tag }}' }}
       - name: Verify candidate image digest
         id: verified-image
         if: steps.release-state.outputs.tag_exists != 'true'
@@ -140,7 +138,7 @@ jobs:
           DIGEST: {{ '${{ steps.verified-image.outputs.digest }}' }}
         run: |
           image="{{ image_repository }}@$DIGEST"
-          docker pull{% if platforms == ["linux/arm64"] %} --platform linux/arm64{% endif %} "$image"
+          docker pull "$image"
           docker tag "$image" release-check
       - name: Run repository Docker smoke tests
         if: steps.release-state.outputs.tag_exists != 'true' && hashFiles('tests/docker_smoke.sh') != ''

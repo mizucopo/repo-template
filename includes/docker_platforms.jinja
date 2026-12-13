@@ -1,5 +1,2 @@
-{# Both ARM64 test runners publish the same platform. #}
-{% set platforms = [] -%}
-{% for target in docker_quality_targets -%}
-{% set _ = platforms.append('linux/amd64' if target == 'amd64' else 'linux/arm64') -%}
-{% endfor -%}
+{# Standard Docker PR runners and the platforms published together by Buildx. #}
+{% set platforms = {"linux/amd64": "ubuntu-latest", "linux/arm64": "ubuntu-24.04-arm"} -%}

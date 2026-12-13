@@ -48,14 +48,14 @@ class DockerCommonizationTest(unittest.TestCase):
     def workflows(project, name):
         return project / ".github" / "workflows" / f"{name}.yml"
 
-    def test_default_docker_quality_keeps_single_job(self):
+    def test_docker_without_publication_still_checks_both_targets(self):
         project = self.render()
         workflow = self.workflows(project, "docker-quality-checks")
         text = workflow.read_text()
-        self.assertIn("  docker-quality-checks:\n    runs-on: ubuntu-latest", text)
+        self.assertIn("  docker-quality-checks:\n    needs: docker-quality-platforms", text)
         self.assertIn("      contents: read".lstrip(), text)
         self.assertIn("persist-credentials: false", text)
-        self.assertNotIn("matrix:", text)
+        self.assertIn("matrix:", text)
         self.assertNotIn("secrets.", text)
         self.assertIn('bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"', text)
         self.assertEqual(text.count("hashFiles('.github/scripts/docker-quality-hook.sh') != ''"), 3)
@@ -65,42 +65,46 @@ class DockerCommonizationTest(unittest.TestCase):
         self.lint(workflow)
 
     def test_multi_arch_test_target_and_hooks(self):
-        for arm in ("native", "qemu"):
-            with self.subTest(arm=arm):
-                project = self.render(
-                    docker_quality_targets=["amd64", f"arm64-{arm}"],
-                )
-                workflow = self.workflows(project, "docker-quality-checks")
-                text = workflow.read_text()
-                self.assertIn("- platform: linux/amd64", text)
-                self.assertIn("- platform: linux/arm64", text)
-                self.assertEqual("ubuntu-24.04-arm" in text, arm == "native")
-                self.assertEqual("docker/setup-qemu-action@" in text, arm == "qemu")
-                self.assertEqual(text.count("          push: false"), 2)
-                self.assertEqual(text.count('          context: "."'), 2)
-                self.assertTrue((project / ".dockerignore").is_file())
-                self.assertIn('DOCKER_TEST_IMAGE: repo-template-test:', text)
-                self.assertIn('--call=targets,format=json --quiet --platform "$DOCKER_QUALITY_PLATFORM"', text)
-                self.assertIn("if: steps.stages.outputs.test == 'true'", text)
-                self.assertIn("          target: test", text)
-                self.assertNotIn("DOCKER_TEST_TARGET", text)
-                self.assertIn('bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"', text)
-                self.assertIn('DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}', text)
-                self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh before", text)
-                self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh after", text)
-                self.assertIn("if: always() && steps.checkout.outcome == 'success'", text)
-                self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh cleanup", text)
-                self.assertIn("timeout-minutes: 5", text)
-                self.assertNotIn("continue-on-error", text)
-                self.assertNotIn("secrets.", text)
-                self.assertIn("  docker-quality-checks:\n    needs: docker-quality-platforms", text)
-                self.assertIn('run: test "$PLATFORM_RESULT" = success', text)
-                self.lint(workflow)
+        project = self.render(release_type="docker")
+        workflow = self.workflows(project, "docker-quality-checks")
+        text = workflow.read_text()
+        jobs = yaml.safe_load(text)["jobs"]
+        job = jobs["docker-quality-platforms"]
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"platform": "linux/amd64", "runner": "ubuntu-latest"},
+            {"platform": "linux/arm64", "runner": "ubuntu-24.04-arm"},
+        ])
+        self.assertFalse(job["strategy"]["fail-fast"])
+        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual(job["env"]["DOCKER_QUALITY_PLATFORM"], "${{ matrix.platform }}")
+        self.assertNotIn("docker/setup-qemu-action@", text)
+        self.assertNotIn("emulated", text)
+        self.assertEqual(text.count('platforms: ${{ matrix.platform }}'), 2)
+        self.assertEqual(text.count("          push: false"), 2)
+        self.assertEqual(text.count('          context: "."'), 2)
+        self.assertTrue((project / ".dockerignore").is_file())
+        self.assertIn('DOCKER_TEST_IMAGE: repo-template-test:', text)
+        self.assertIn('--call=targets,format=json --quiet --platform "$DOCKER_QUALITY_PLATFORM"', text)
+        self.assertIn("if: steps.stages.outputs.test == 'true'", text)
+        self.assertIn("          target: test", text)
+        self.assertNotIn("DOCKER_TEST_TARGET", text)
+        self.assertIn('bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"', text)
+        self.assertIn('DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}', text)
+        self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh before", text)
+        self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh after", text)
+        self.assertIn("if: always() && steps.checkout.outcome == 'success'", text)
+        self.assertIn("run: bash -- .github/scripts/docker-quality-hook.sh cleanup", text)
+        self.assertIn("timeout-minutes: 5", text)
+        self.assertNotIn("continue-on-error", text)
+        self.assertNotIn("secrets.", text)
+        self.assertIn("  docker-quality-checks:\n    needs: docker-quality-platforms", text)
+        self.assertIn('run: test "$PLATFORM_RESULT" = success', text)
+        self.lint(workflow)
 
     def test_buildx_detection_requires_a_named_test_stage_and_valid_output(self):
         project = self.render()
         quality = self.workflows(project, "docker-quality-checks")
-        job = yaml.safe_load(quality.read_text())["jobs"]["docker-quality-checks"]
+        job = yaml.safe_load(quality.read_text())["jobs"]["docker-quality-platforms"]
         detect = next(step for step in job["steps"] if step.get("id") == "stages")
         self.assertEqual(detect["shell"], "bash")
         output = project / "outputs"
@@ -205,7 +209,7 @@ docker_version_scheme:"""))
             docker_quality_arm_mode="qemu",
         )
         answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
-        self.assertEqual(answers["docker_quality_targets"], ["amd64", "arm64-qemu"])
+        self.assertNotIn("docker_quality_targets", answers)
         self.assertEqual(answers["docker_version_scheme"], "upstream-revision-python")
         self.assertFalse({"docker_quality_platforms", "docker_quality_arm_mode",
                           "docker_project_version_scheme", "docker_project_upstream_version_format"} & answers.keys())
@@ -230,7 +234,7 @@ docker_version_scheme:"""))
         self.assertEqual(policy["version"]["revision_path"], "revision")
         self.assertTrue(policy["version"]["initial_revision_zero"])
         self.assertNotIn("revision_policy", policy["version"])
-        self.assertNotIn("    paths:", self.workflows(project, "docker-project-release").read_text())
+        self.assertNotIn("    paths:", self.workflows(project, "docker-release").read_text())
         self.assertEqual(
             controller.choose(policy, "3.4.5", None, None, lambda _: [],
                               base_revision="r9", input_version="3.5.0")[2]["release_tag"],

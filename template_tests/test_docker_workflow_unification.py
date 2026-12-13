@@ -100,12 +100,12 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
     def test_numbered_single_image_uses_shared_classification_and_publication(self):
         self.numbered()
         script = self.import_pipeline()
-        quality = self.yaml("docker-project-quality-checks.yml")
+        quality = self.yaml("docker-quality-checks.yml")
         self.assertEqual(set(quality["jobs"]), {"docker-quality-checks"})
         steps = quality["jobs"]["docker-quality-checks"]["steps"]
         self.assertEqual(steps[0]["with"]["persist-credentials"], "false")
         self.assertEqual(set(self.yaml("release-classification.yml")["jobs"]), {"release-classification"})
-        release = self.yaml("docker-project-release.yml")
+        release = self.yaml("docker-release.yml")
         self.assertEqual(release["on"], {"push": {"branches": ["main"]}, "workflow_dispatch": ""})
         self.assertIn("prepare", release["jobs"])
         self.assertIn("promote-latest", release["jobs"])
@@ -370,15 +370,41 @@ class DockerWorkflowUnificationTest(unittest.TestCase):
                     docker_release_platforms=["linux/amd64", "linux/arm64"])
         answers = yaml.safe_load((self.repo / ".copier-answers.yml").read_text())
         self.assertNotIn("docker_release_platforms", answers)
-        self.assertEqual(answers["docker_quality_targets"], ["amd64", "arm64-native"])
+        self.assertNotIn("docker_quality_targets", answers)
         self.assertIn('platforms: "linux/amd64,linux/arm64"',
                       (self.repo / ".github/workflows/docker-release.yml").read_text())
 
-    def test_docker_rejects_loss_of_existing_release_targets(self):
-        result = self.copy(release_type="docker", docker_quality_targets=["amd64"],
-                           docker_release_platforms=["linux/amd64", "linux/arm64"])
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("docker_quality_targets", result.stdout + result.stderr)
+    def test_legacy_targets_cannot_override_native_pr_or_release(self):
+        self.render(release_type="docker", docker_quality_targets=["amd64"],
+                    docker_release_platforms=["linux/amd64"])
+        pr = self.yaml("docker-quality-checks.yml")["jobs"]["docker-quality-platforms"]
+        self.assertEqual([item["runner"] for item in pr["strategy"]["matrix"]["include"]],
+                         ["ubuntu-latest", "ubuntu-24.04-arm"])
+        build = next(s for s in self.yaml("docker-release.yml")["jobs"]["release"]["steps"]
+                     if s.get("id") == "build-image")
+        self.assertEqual(build["with"]["platforms"], "linux/amd64,linux/arm64")
+
+    def test_project_smoke_receives_tested_image_and_blocks_failures(self):
+        self.numbered()
+        script = self.import_pipeline()
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo)
+        smoke = Path("tests/docker_smoke.sh")
+        smoke.parent.mkdir(exist_ok=True)
+        smoke.write_text(
+            'set -eu\ntest "$#" = 1\ntest "$1" = repo-template-extended:pr\n'
+            'test "$DOCKER_DEFAULT_PLATFORM" = linux/amd64\n'
+            'test -z "${GITHUB_TOKEN-}${GH_TOKEN-}${DOCKERHUB_TOKEN-}"\n'
+            'echo ran > smoke-result\nexit 42\n'
+        )
+        spec = {"images": {"extended": {"platform": "linux/amd64", "dockerfile": "Dockerfile"}}}
+        plan = {"images": [{"name": "extended"}]}
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "x", "GITHUB_TOKEN": "x", "DOCKERHUB_TOKEN": "x"}), \
+                mock.patch.object(script, "docker_build") as build:
+            with self.assertRaises(script.PipelineError):
+                script.build_quality(plan, "2.3.4", spec)
+            build.assert_called_once()
+        self.assertEqual(Path("smoke-result").read_text().strip(), "ran")
 
     def test_legacy_context_cannot_override_the_common_rules(self):
         self.render(

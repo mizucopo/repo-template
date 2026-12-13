@@ -1,3 +1,4 @@
+{% from "includes/docker_platforms.jinja" import platforms -%}
 {% from "includes/action_pins.yml.jinja" import action -%}
 name: Docker Quality Checks
 
@@ -8,24 +9,20 @@ permissions:
   contents: read
 
 jobs:
-{% if docker_quality_targets %}  docker-quality-platforms:
+  docker-quality-platforms:
     strategy:
       fail-fast: false
       matrix:
         include:
-{% for target in docker_quality_targets %}          - platform: {{ 'linux/amd64' if target == 'amd64' else 'linux/arm64' }}
-            runner: {{ 'ubuntu-24.04-arm' if target == 'arm64-native' else 'ubuntu-latest' }}
-            emulated: {{ (target == 'arm64-qemu') | lower }}
+{% for platform, runner in platforms.items() %}          - platform: {{ platform }}
+            runner: {{ runner }}
 {% endfor %}    runs-on: {{ '${{ matrix.runner }}' }}
-{% else %}  docker-quality-checks:
-    runs-on: ubuntu-latest
-{% endif %}
     env:
       DOCKERFILE_PATH: "Dockerfile"
       DOCKER_BUILD_CONTEXT: "."
       LOCAL_IMAGE: repo-template-smoke:{{ '${{ github.sha }}' }}
-{% if docker_quality_targets %}      DOCKER_QUALITY_PLATFORM: {{ '${{ matrix.platform }}' }}
-{% endif %}      DOCKER_TEST_IMAGE: repo-template-test:{{ '${{ github.sha }}' }}
+      DOCKER_QUALITY_PLATFORM: {{ '${{ matrix.platform }}' }}
+      DOCKER_TEST_IMAGE: repo-template-test:{{ '${{ github.sha }}' }}
     steps:
       - name: Check out repository
         id: checkout
@@ -37,20 +34,15 @@ jobs:
         if: hashFiles('.github/scripts/docker-quality-hook.sh') != ''
         timeout-minutes: 10
         run: bash -- .github/scripts/docker-quality-hook.sh before
-{% if 'arm64-qemu' in docker_quality_targets %}      - name: Set up QEMU for ARM64
-        if: matrix.emulated
-        uses: {{ action('docker/setup-qemu-action') }}
-        with:
-          platforms: arm64
-{% endif %}      - name: Set up Docker Buildx
+      - name: Set up Docker Buildx
         uses: {{ action('docker/setup-buildx-action') }}
       - name: Run Docker build checks
-        run: docker buildx build --check{% if docker_quality_targets %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT"
+        run: docker buildx build --check --platform "$DOCKER_QUALITY_PLATFORM" --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT"
       - name: Detect Docker test stage
         id: stages
         shell: bash
         run: |
-          docker buildx build --call=targets,format=json --quiet{% if docker_quality_targets %} --platform "$DOCKER_QUALITY_PLATFORM"{% endif %} --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT" |
+          docker buildx build --call=targets,format=json --quiet --platform "$DOCKER_QUALITY_PLATFORM" --file "$DOCKERFILE_PATH" "$DOCKER_BUILD_CONTEXT" |
             jq -er '"test=" + (any(.targets[]; .name == "test") | tostring)' >> "$GITHUB_OUTPUT"
       - name: Build Docker test stage
         if: steps.stages.outputs.test == 'true'
@@ -59,8 +51,8 @@ jobs:
           context: "."
           file: "Dockerfile"
           target: test
-{% if docker_quality_targets %}          platforms: {{ '${{ matrix.platform }}' }}
-{% endif %}          load: true
+          platforms: {{ '${{ matrix.platform }}' }}
+          load: true
           push: false
           tags: {{ '${{ env.DOCKER_TEST_IMAGE }}' }}
 
@@ -69,16 +61,16 @@ jobs:
         with:
           context: "."
           file: "Dockerfile"
-{% if docker_quality_targets %}          platforms: {{ '${{ matrix.platform }}' }}
-{% endif %}          load: true
+          platforms: {{ '${{ matrix.platform }}' }}
+          load: true
           push: false
           tags: {{ '${{ env.LOCAL_IMAGE }}' }}
       - name: Run repository Docker smoke tests
         if: hashFiles('tests/docker_smoke.sh') != ''
         timeout-minutes: 10
-{% if docker_quality_targets %}        env:
+        env:
           DOCKER_DEFAULT_PLATFORM: {{ '${{ matrix.platform }}' }}
-{% endif %}        run: bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"
+        run: bash -- tests/docker_smoke.sh "$LOCAL_IMAGE"
 
       - name: Run repository post-build checks
         if: hashFiles('.github/scripts/docker-quality-hook.sh') != ''
@@ -88,7 +80,7 @@ jobs:
         if: always() && steps.checkout.outcome == 'success' && hashFiles('.github/scripts/docker-quality-hook.sh') != ''
         timeout-minutes: 5
         run: bash -- .github/scripts/docker-quality-hook.sh cleanup
-{% if docker_quality_targets %}
+
   docker-quality-checks:
     needs: docker-quality-platforms
     if: always()
@@ -98,4 +90,3 @@ jobs:
     steps:
       - name: Require all Docker platform checks
         run: test "$PLATFORM_RESULT" = success
-{% endif -%}

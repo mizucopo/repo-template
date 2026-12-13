@@ -39,7 +39,7 @@ Copier を初めて既存プロジェクトに導入する場合は、[既存プ
 
 ### Docker を併用する
 
-`use_docker=true` で、全プロジェクト共通の `.dockerignore` を生成し、更新後も共通ポリシーで一致を検査します。標準の PR 検証ではリポジトリ直下の `Dockerfile` とルートのビルドコンテキストを使います。起動検証は任意です。Dockerfile は手動で用意します。
+`use_docker=true` で、全プロジェクト共通の `.dockerignore` を生成し、更新後も共通ポリシーで一致を検査します。標準構成の PR ではリポジトリ直下の `Dockerfile` を AMD64 と ARM64 の両方で検査します。標準 Docker 公開も同じ2種類が対象です。単一アーキテクチャ専用のイメージには `release_type=docker-project` を使用します。起動検証は任意です。Dockerfile は手動で用意します。
 
 ## テンプレートを変更する
 
