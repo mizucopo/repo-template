@@ -45,6 +45,8 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         }]
         self.annotations = []
         self.releases = []
+        self.latest = self.publication()
+        self.latest_reads = 0
         self.issues = []
         self.statuses = []
         self.writes = []
@@ -78,6 +80,10 @@ class TauriReleaseMonitorTest(unittest.TestCase):
 
     def repo(self, path, method="GET", payload=None, missing=False):
         if method == "GET":
+            if path == "/releases/latest":
+                self.assertTrue(missing)
+                self.latest_reads += 1
+                return self.latest
             if path == "/actions/runs/123":
                 return self.run_state
             if path == "/actions/runs/124" and missing:
@@ -513,6 +519,94 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         self.releases = [self.publication(prerelease=True)]
         self.scan()
         self.assertEqual(self.writes, [])
+        self.assertEqual(self.latest_reads, 0)
+
+    def test_failed_promotion_alerts_once_per_observed_latest_without_retrying(self):
+        self.releases = [self.publication()]
+        self.latest = dict(self.publication(), tag_name="v3.0.9")
+        self.runner_evidence()
+        self.scan()
+        self.issues[0]["state"] = "closed"
+        self.scan(age=7200)
+        self.assertEqual(self.writes, ["/issues"])
+        issue, = self.issues
+        self.assertIn("3.1.0 is published but not Latest", issue["title"])
+        self.assertIn("Observed GitHub Latest: `v3.0.9`", issue["body"])
+        self.assertIn("https://github.com/owner/renamed/actions/runs/123", issue["body"])
+        self.assertNotIn("missing or incompletely uploaded", issue["body"])
+
+        self.run_state["conclusion"] = "cancelled"
+        self.latest = None
+        self.scan()
+        self.scan()
+        self.assertEqual(self.writes, ["/issues", "/issues"])
+        self.assertIn("Observed GitHub Latest: not set", self.issues[1]["body"])
+        self.assertIn("(cancelled)", self.issues[1]["body"])
+
+    def test_waiting_or_running_promotion_is_not_a_failure_even_after_grace(self):
+        self.releases = [self.publication()]
+        self.latest = None
+        for status in ("queued", "waiting", "in_progress"):
+            self.run_state.update(status=status, conclusion=None)
+            self.scan(age=7200)
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.latest_reads, 0)
+
+    def test_promoted_or_superseded_release_never_requests_a_rollback(self):
+        self.releases = [self.publication()]
+        for tag in ("3.1.0", "3.1.1", "3.10.0"):
+            self.latest = dict(self.publication(), tag_name=tag)
+            self.scan()
+        self.assertEqual(self.writes, [])
+
+    def test_only_newest_published_stable_on_main_needs_promotion(self):
+        successor = dict(self.successor(), platforms=["macos-arm64"])
+        self.latest = None
+        self.releases = [self.publication(), self.publication(successor)]
+        # The successor's original run is unavailable. Do not promote or alert on the older tag.
+        self.scan(others=[successor])
+        self.assertEqual(self.writes, [])
+        self.releases[1]["draft"] = True
+        self.scan(others=[successor])
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("3.1.0 is published but not Latest", self.issues[0]["title"])
+
+    def test_latest_alert_rechecks_promotion_and_run_after_issue_lookup(self):
+        self.releases = [self.publication()]
+        for recover in (
+            lambda: setattr(self, "latest", self.publication()),
+            lambda: setattr(self, "latest", dict(self.publication(), tag_name="3.1.1")),
+            self.manually_retry,
+        ):
+            with self.subTest(recover=recover):
+                self.latest = None
+                self.on_issue_read = recover
+                self.scan()
+                self.assertEqual(self.writes, [])
+
+    def test_latest_alert_rechecks_published_assets_and_tag_identity(self):
+        self.latest = None
+        self.releases = [self.publication()]
+        self.tag_oid = "0" * 40
+        self.scan()
+        self.tag_oid = self.receipt["oid"]
+        self.on_issue_read = lambda: self.releases[0]["assets"].clear()
+        self.scan()
+        self.assertEqual(self.writes, [])
+        self.scan()
+        self.assertEqual(self.writes, ["/issues"])
+        self.assertIn("published with missing ZIPs", self.issues[0]["title"])
+
+    def test_latest_alert_uses_refreshed_evidence_and_rejects_invalid_responses(self):
+        self.releases = [self.publication()]
+        self.latest = None
+        self.on_issue_read = lambda: setattr(self, "latest", dict(self.publication(), tag_name="3.0.1"))
+        self.scan()
+        self.assertIn("Observed GitHub Latest: `3.0.1`", self.issues[0]["body"])
+        self.on_issue_read = lambda: setattr(self, "latest", {})
+        with self.assertRaises(self.release.PreparationError):
+            self.scan()
+        self.assertEqual(self.writes, ["/issues"])
 
     def test_ambiguous_release_does_not_block_notifications_for_other_tags(self):
         older = {**self.receipt, "tag": "3.0.0", "run": "122"}
