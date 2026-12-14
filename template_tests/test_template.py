@@ -453,20 +453,32 @@ rust_release_verify_existing_script: tests/release_smoke.py
                     f'    directory: "{directory}"',
                     "    schedule:",
                     '      interval: "weekly"',
-                    "    groups:",
                 ]
             )
             if ecosystem == "github-actions":
                 lines.extend(
                     [
+                        "    groups:",
                         "      github-actions:",
                         "        patterns:",
                         '          - "*"',
                     ]
                 )
+            elif ecosystem == "npm":
+                if ("cargo", "/src-tauri") in updates:
+                    lines.extend([
+                        "    groups:",
+                        "      tauri:",
+                        "        patterns:",
+                        '          - "@tauri-apps/*"',
+                        "        update-types:",
+                        '          - "minor"',
+                        '          - "patch"',
+                    ])
             else:
                 lines.extend(
                     [
+                        "    groups:",
                         "      minor-and-patch:",
                         "        update-types:",
                         '          - "minor"',
@@ -4241,27 +4253,28 @@ except m.PreparationError as exc:
                         "version-update:semver-patch",
                     })
 
-    def test_root_npm_dependabot_group_exclusions_preserve_other_rules(self) -> None:
-        answers = ("use_python=false", "use_tauri=true")
-        config_path = ".github/dependabot.yml"
-        baseline_result, baseline = self.copy_template(*answers)
-        self.assertEqual(baseline_result.returncode, 0, baseline_result.stdout)
-        result, destination = self.copy_template(
-            *answers, 'dependabot_root_npm_group_exclude_patterns=["pdfmake", "@example/*"]',
-        )
-        self.assertEqual(result.returncode, 0, result.stdout)
+    def test_dependabot_recopy_retires_root_npm_group_exclusions(self) -> None:
+        retired = "dependabot_root_npm_group_exclude_patterns"
+        for profile in ("use_tauri", "use_chrome_extension"):
+            with self.subTest(profile=profile):
+                result, project = self.copy_template(f"{profile}=true")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                path = project / ".copier-answers.yml"
+                self.assertNotIn(retired, yaml.safe_load(path.read_text()))
+                path.write_text(path.read_text() + f'{retired}: ["pdfmake", "@tauri-apps/*"]\n')
 
-        config = yaml.safe_load((destination / config_path).read_text())
-        npm = next(
-            update for update in config["updates"]
-            if (update["package-ecosystem"], update["directory"]) == ("npm", "/")
-        )
-        patterns = npm["groups"]["minor-and-patch"].pop("exclude-patterns")
-        self.assertEqual(patterns, ["pdfmake", "@example/*"])
-        self.assertEqual(config, yaml.safe_load((baseline / config_path).read_text()))
-
-        recorded_answers = yaml.safe_load((destination / ".copier-answers.yml").read_text())
-        self.assertEqual(recorded_answers["dependabot_root_npm_group_exclude_patterns"], patterns)
+                result = self.recopy_template(project)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn(retired, yaml.safe_load(path.read_text()))
+                config = yaml.safe_load((project / ".github/dependabot.yml").read_text())
+                npm = next(item for item in config["updates"] if item["package-ecosystem"] == "npm")
+                if profile == "use_tauri":
+                    self.assertEqual(npm["groups"], {
+                        "tauri": {"patterns": ["@tauri-apps/*"], "update-types": ["minor", "patch"]},
+                    })
+                else:
+                    self.assertNotIn("groups", npm)
+                self.assertNotIn("pdfmake", {rule["dependency-name"] for rule in npm["ignore"]})
 
     def test_shared_actions_follow_the_policy_without_disabling_other_updates(self):
         for policy in (True, False):

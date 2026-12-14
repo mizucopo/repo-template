@@ -330,22 +330,6 @@ docker_version_scheme:
     upstream-revisionのDocker releaseはChrome/Tauriと組み合わせられません。
     {% endif %}
 
-dependabot_root_npm_group_exclude_patterns:
-  type: yaml
-  default: []
-  when: "{{ use_chrome_extension or use_tauri }}"
-  help: "ルート npm の minor/patch グループから外し、個別 PR で更新する依存名・パターン"
-  validator: >-
-    {% if dependabot_root_npm_group_exclude_patterns is string or dependabot_root_npm_group_exclude_patterns is mapping or dependabot_root_npm_group_exclude_patterns is not sequence %}
-    npm の更新グループから外す依存名・パターンは文字列のリストで指定してください。
-    {% else %}
-    {% for pattern in dependabot_root_npm_group_exclude_patterns %}
-    {% if pattern is not string or not pattern or pattern != (pattern | trim) %}
-    npm の更新グループから外す依存名・パターンに空文字列や前後の空白は使えません。
-    {% endif %}
-    {% endfor %}
-    {% endif %}
-
 use_mit_license:
   type: bool
   default: false
