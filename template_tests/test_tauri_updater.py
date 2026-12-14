@@ -62,7 +62,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         for path in (".github/scripts/tauri-updater.py", "docs/tauri-updater.md", "src/lib/updater.ts",
                      "src/lib/update-preferences.ts", "src-tauri/src/update_policy.rs",
                      "src-tauri/src/update_commands.rs", "src-tauri/src/macos_app_update.rs",
-                     "tests/updater.test.ts"):
+                     "src-tauri/src/macos_replace.jxa", "tests/updater.test.ts"):
             self.assertTrue((project / path).is_file(), path)
         workflow = (project / ".github/workflows/tauri-build.yml").read_text()
         self.assertIn("TAURI_SIGNING_PRIVATE_KEY", workflow)
@@ -76,6 +76,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("updater", (project / "src-tauri/tauri.conf.json").read_text())
         self.assertFalse((project / "src/lib/updater.ts").exists())
+        self.assertFalse((project / "src-tauri/src/macos_replace.jxa").exists())
 
     def test_signed_targets_are_release_only(self):
         key = PUBLIC_KEY
