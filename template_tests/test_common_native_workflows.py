@@ -38,36 +38,27 @@ class CommonNativeWorkflowTest(unittest.TestCase):
             )
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
-    def test_rust_quality_gate_discovers_sidecar_tests_at_runtime(self):
+    def test_rust_quality_gate_only_runs_cargo_with_python_tests_present(self):
         root = self.copy("use_rust=true")
         path, doc = self.workflow(root, "rust-quality-checks")
         self.assertNotIn("ffmpeg", path.read_text())
         gate = doc["jobs"]["rust-quality-checks"]["steps"][-1]["run"]
-        self.assertEqual(gate.splitlines()[:4], [
+        tests = root / "tests"
+        tests.mkdir(exist_ok=True)
+        for name in ("release_smoke.py", "test_sidecar.py"):
+            (tests / name).write_text("raise AssertionError('unexpected Python test')\n")
+
+        result = subprocess.run(
+            ["bash", "-ec", 'cargo() { echo "cargo $*"; }\n' + gate], cwd=root,
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
             "cargo fmt --all --check",
             "cargo clippy --locked --all-targets --all-features -- -D warnings",
             "cargo test --locked --all-targets --all-features",
             "cargo build --release --locked",
         ])
-
-        def run_gate():
-            return subprocess.run(
-                ["bash", "-ec", "cargo() { true; }\n" + gate], cwd=root,
-                capture_output=True, text=True,
-            )
-
-        self.assertEqual(run_gate().returncode, 0)
-        tests = root / "tests"
-        tests.mkdir(exist_ok=True)
-        (tests / "release_smoke.py").write_text("raise RuntimeError('not a unittest')\n")
-        self.assertEqual(run_gate().returncode, 0)
-        (tests / "test_sidecar.py").write_text(
-            "import unittest\nclass Example(unittest.TestCase):\n"
-            "    def test_example(self): self.fail('sidecar detected')\n"
-        )
-        failed = run_gate()
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn("sidecar detected", failed.stderr)
         self.lint(path)
 
     @staticmethod

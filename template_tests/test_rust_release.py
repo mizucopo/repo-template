@@ -369,8 +369,9 @@ class RustReleaseTemplateTest(unittest.TestCase):
         self.assertEqual(json.loads((root / ".github/release.json").read_text())["publication"]["rust"]["targets"], TARGETS)
         self.assertIn('[profile.release]', (root / "Cargo.toml").read_text())
         gate = (root / ".github/workflows/rust-quality-checks.yml").read_text()
-        for command in ("cargo test --locked", "cargo build --release --locked", "python3 -m unittest"):
-            self.assertIn(command, gate)
+        self.assertIn("cargo test --locked", gate)
+        self.assertIn("cargo build --release --locked", gate)
+        self.assertNotIn("unittest", gate)
         self.assertFalse((root / ".github/scripts/rust-verified-distribution.py").exists())
         self.assertTrue((root / ".github/scripts/rust-native-pr.py").exists())
 

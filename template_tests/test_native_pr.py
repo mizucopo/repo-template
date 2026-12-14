@@ -262,11 +262,10 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         tauri = self.workflow(root, "tauri")
         rust_jobs = yaml.safe_load(rust.read_text())["jobs"]
         self.assertEqual(set(rust_jobs), {"rust-quality-checks"})
-        self.assertTrue(rust.read_bytes().endswith(b"          fi\n"))
+        self.assertTrue(rust.read_bytes().endswith(b"\n"))
         self.assertNotIn("cargo build --release", rust.read_text())
-        for command in ("cargo test --locked --all-targets --all-features", "ffmpeg",
-                        "python3 -m unittest discover -s tests"):
-            self.assertIn(command, rust.read_text())
+        self.assertIn("cargo test --locked --all-targets --all-features", rust.read_text())
+        self.assertIn("ffmpeg", rust.read_text())
         tauri_jobs = yaml.safe_load(tauri.read_text())["jobs"]
         self.assertEqual(set(tauri_jobs), {"tauri-quality-checks", "native-pr-checks"})
         native = tauri_jobs["native-pr-checks"]
