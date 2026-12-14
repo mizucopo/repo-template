@@ -1,13 +1,19 @@
 {% import "includes/language_toolchain.jinja" as tools -%}
 {% macro quality_steps(name, timeout, linux=false, release_build=false, condition='') -%}
-{% if linux and rust_quality_ffmpeg | default(false) %}      - name: Install FFmpeg for Rust quality checks
+{% if linux and rust_quality_tools %}      - name: Install Rust quality tools
 {% if condition %}        if: {{ condition }}
 {% endif %}        run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
-          ffmpeg -version
+          sudo apt-get install --yes --no-install-recommends {{ rust_quality_tools | join(' ') }}
+{% if 'ffmpeg' in rust_quality_tools %}          ffmpeg -version
           ffprobe -version
-
+{% endif %}{% if 'imagemagick' in rust_quality_tools %}          if command -v magick > /dev/null; then
+            magick -version
+          else
+            convert -version
+          fi
+{% endif %}{% if 'jq' in rust_quality_tools %}          jq --version
+{% endif %}
 {% endif %}      - name: {{ name }}
 {% if condition %}        if: {{ condition }}
 {% endif %}        timeout-minutes: {{ timeout }}

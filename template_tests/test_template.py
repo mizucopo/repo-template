@@ -274,7 +274,7 @@ codeql_languages:
         template = self.copy_template_repository()
         config = template / "copier.yml"
         current = config.read_text()
-        old = re.sub(r"^(docker_smoke_offline|rust_quality_ffmpeg):\n(?: .+\n)+", "", current, flags=re.M)
+        old = re.sub(r"^(docker_smoke_offline|rust_quality_tools):\n(?: .+\n)+", "", current, flags=re.M)
         answers_template = template / "template/{{ _copier_conf.answers_file }}.jinja"
         current_answers = answers_template.read_text()
         answers_template.write_text("{{ _copier_answers | to_nice_yaml -}}\n")
@@ -3833,11 +3833,64 @@ except m.PreparationError as exc:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Tauri と Chrome Extension", result.stdout)
 
+    def test_rust_quality_tools_select_only_supported_linux_packages(self) -> None:
+        for selected in ([], ["jq"], ["imagemagick"], ["ffmpeg", "imagemagick", "jq"]):
+            with self.subTest(selected=selected):
+                result, project = self.copy_template("use_rust=true", data={"rust_quality_tools": selected})
+                self.assertEqual(result.returncode, 0, result.stdout)
+                recorded = yaml.safe_load((project / ".copier-answers.yml").read_text())
+                self.assertEqual(recorded["rust_quality_tools"], selected)
+                jobs = yaml.safe_load((project / ".github/workflows/rust-quality-checks.yml").read_text())["jobs"]
+                steps = jobs["rust-quality-checks"]["steps"]
+                installs = [step["run"] for step in steps if "apt-get install" in step.get("run", "")]
+                self.assertEqual(len(installs), int(bool(selected)))
+                self.assertNotIn("apt-get install", str(jobs["native-pr-checks"]))
+                if installs:
+                    script = installs[0]
+                    self.assertIn("sudo apt-get install --yes --no-install-recommends " + " ".join(selected),
+                                  script.splitlines())
+                    for tool, probe in (("ffmpeg", "ffmpeg -version"), ("ffmpeg", "ffprobe -version"),
+                                        ("imagemagick", "magick -version"), ("imagemagick", "convert -version"),
+                                        ("jq", "jq --version")):
+                        self.assertEqual(probe in script, tool in selected)
+        result, _ = self.copy_template("use_rust=true", "rust_quality_tools=[unsupported]")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rust_quality_tools", result.stdout)
+
+    def test_rust_quality_tools_migrate_boolean_once(self) -> None:
+        template = self.copy_template_repository()
+        config = template / "copier.yml"
+        current = config.read_text()
+        config.write_text(current[:current.index("rust_quality_tools:")] + """
+rust_quality_ffmpeg:
+  type: bool
+  default: false
+  when: "{{ use_rust }}"
+""" + current[current.index("homebrew_tap_repository:"):])
+        self.commit_repository(template, "Legacy FFmpeg selection")
+        projects = [self.create_versioned_project(template, "use_rust=true", f"rust_quality_ffmpeg={value}")
+                    for value in ("true", "false")]
+        config.write_text(current)
+        self.commit_repository(template, "Select quality tools")
+        for project, expected in zip(projects, (["ffmpeg"], []), strict=True):
+            with self.subTest(expected=expected):
+                result = self.update_versioned_project(project)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
+                self.assertNotIn("rust_quality_ffmpeg", answers)
+                self.assertEqual(answers["rust_quality_tools"], expected)
+                workflow = project / ".github/workflows/rust-quality-checks.yml"
+                self.assertEqual("ffprobe -version" in workflow.read_text(), bool(expected))
+        self.commit_repository(projects[0], "Migrate tools")
+        result = self.update_versioned_project(projects[0], "rust_quality_tools=[]")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("ffmpeg", (projects[0] / ".github/workflows/rust-quality-checks.yml").read_text())
+
     def test_tauri_with_root_rust_generates_both_quality_gates(self) -> None:
         result, destination = self.copy_template(
             "use_rust=true",
             "use_tauri=true",
-            "rust_quality_ffmpeg=true",
+            "rust_quality_tools=[ffmpeg]",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
 
@@ -3878,7 +3931,7 @@ except m.PreparationError as exc:
         project = self.create_versioned_project(
             template,
             "use_rust=true",
-            "rust_quality_ffmpeg=true",
+            "rust_quality_tools=[ffmpeg]",
         )
         rust_source = project / "src/main.rs"
         original_source = 'fn main() { println!("existing CLI"); }\n'
