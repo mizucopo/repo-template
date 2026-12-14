@@ -420,6 +420,84 @@ class ReleaseTemplateTest(unittest.TestCase):
                         field,
                     )
 
+    def test_release_guide_matches_generated_publication(self):
+        cases = [
+            ("release_type=tauri", "use_tauri=true"),
+            (
+                "release_type=tauri", "use_tauri=true", "use_rust=true", "use_docker=true",
+                "homebrew_tap_repository=owner/homebrew-app",
+            ),
+            ("release_type=standard",),
+            ("release_type=standard", "use_rust=true"),
+            ("release_type=standard", "use_python=true", "use_docker=true"),
+            ("release_type=docker", "use_docker=true"),
+            ("release_type=docker", "use_docker=true", "use_rust=true"),
+            ("release_type=docker", "use_docker=true", "docker_version_scheme=upstream-revision-python"),
+            (
+                "release_type=docker-project", "use_docker=true", "use_rust=true",
+                "use_aws_ecr=true", "docker_version_scheme=upstream-revision",
+            ),
+            ("release_type=docker", "use_docker=true", "use_tauri=true"),
+            ("release_type=chrome-extension", "use_chrome_extension=true", "use_rust=true"),
+        ]
+        for answers in cases:
+            with self.subTest(answers=answers):
+                root = self.render(*answers)
+                policy = json.loads((root / ".github/release.json").read_text())
+                publication = policy["publication"]
+                workflows = root / ".github/workflows"
+                guide = (root / "docs/release.md").read_text()
+                self.assertIn("## 通常の流れ", guide)
+                self.assertIn("refs/heads/automation/release-candidates/", guide)
+                self.assertIn("## 失敗と復旧", guide)
+                self.assertIn("../CONTRIBUTING.md#リリース分類", guide)
+
+                registries = {image["registry"] for image in publication["images"]}
+                rust = "rust" in publication
+                tauri = (workflows / "tauri-build.yml").exists()
+                chrome = (workflows / "chrome-extension-release.yml").exists()
+                tap = (root / "docs/homebrew-tap-notification.md").exists()
+                sections = [
+                    (rust or tauri or chrome or bool(registries), ("## 配布案内",)),
+                    (rust or tauri, ("native-distribution-configuration.md",)),
+                    (rust, (
+                        "Rust CLI", "<package>-<tag>-linux-x86_64.tar.gz", "<archive>.sha256",
+                        "tests/release_smoke.py", "publication.rust.stage_command",
+                    )),
+                    (bool(registries), (
+                        "Docker Release", "docker-build-context.md", "image-verify",
+                        "cleanup-image-owners", "automation/docker-images/", "docker pull",
+                    )),
+                    ("dockerhub" in registries, ("Docker Hub", "DOCKERHUB_TOKEN")),
+                    ("ecr" in registries, ("ECR", "AWS_ROLE_ARN")),
+                    (policy["version"]["scheme"] == "upstream-revision", (
+                        "## upstream-revision への更新", "version や revision を元に戻さない",
+                    )),
+                    ("python_tag_numbering" in publication, ("## Python と保護された main",)),
+                    (tauri, (
+                        "### Tauri 配布", "linux-x86_64.AppImage", "tests/gui-smoke.sh",
+                        "tauri-updater.md", "Tauri Release Monitor", "latest.json",
+                    )),
+                    (tap, ("homebrew-tap-notification.md",)),
+                    (chrome, ("<repository>-<version>.zip",)),
+                ]
+                for enabled, markers in sections:
+                    for marker in markers:
+                        self.assertEqual(marker in guide, enabled, marker)
+                if not registries:
+                    self.assertNotRegex(guide, r"Docker|image tag|イメージ")
+                if not rust:
+                    self.assertNotRegex(guide, r"rust-release-|Rust manifest|rust-builds|RUST_RELEASE_")
+                if tauri and "use_rust=true" in answers:
+                    self.assertIn('path = ".."', guide)
+                if "use_docker=true" in answers:
+                    docker_guide = (root / "docs/docker-build-context.md").read_text()
+                    self.assertEqual("Docker Release" in docker_guide, bool(registries))
+                    self.assertEqual("tests/release_smoke.py" in docker_guide, bool(registries) and rust)
+                for link in re.findall(r"\]\(([^)]+)\)", guide):
+                    if not link.startswith("https://"):
+                        self.assertTrue((root / "docs" / link.split("#")[0]).is_file(), link)
+
     def test_contribution_policy_is_generated_and_all_reader_links_resolve(self):
         cases = [
             ("release_type=standard",),
@@ -436,6 +514,7 @@ class ReleaseTemplateTest(unittest.TestCase):
             ),
             (),
             ("project_version=",),
+            ("use_tauri=true", "use_rust=true", "use_docker=true", "release_type=none"),
         ]
         for answers in cases:
             with self.subTest(answers=answers):
@@ -454,10 +533,10 @@ class ReleaseTemplateTest(unittest.TestCase):
                     self.assertIn("SemVer・Chrome・upstream-revision は同じ分類ラベル", text)
                     self.assertIn("分類ラベルがなければ", text)
                     self.assertIn("成功扱いでスキップ", text)
-                    release_guide = (root / "docs/release.md").read_text()
-                    self.assertIn("## upstream-revision への更新", release_guide)
-                    self.assertIn("version や revision を元に戻さない", release_guide)
+                    self.assertIn("](docs/release.md)", text)
                 else:
+                    self.assertFalse((root / "docs/release.md").exists())
+                    self.assertNotIn("docs/release.md", guide.read_text())
                     self.assertNotIn("`release:patch`", guide.read_text())
                     self.assertIn(
                         "このテンプレートの回答では公開 workflow を生成しません。",
