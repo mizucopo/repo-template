@@ -256,7 +256,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         root = self.copy(
             "use_rust=true", "use_tauri=true",
             "release_type=tauri",
-            "rust_quality_ffmpeg=true",
+            "rust_quality_tools=[ffmpeg]",
         )
         rust = self.workflow(root, "rust")
         tauri = self.workflow(root, "tauri")

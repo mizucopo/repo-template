@@ -244,11 +244,17 @@ release_type:
     {% endif %}
     {% endif %}
 
-rust_quality_ffmpeg:
-  type: bool
-  default: false
+rust_quality_tools:
+  type: str
+  multiselect: true
+  choices:
+    - ffmpeg
+    - imagemagick
+    - jq
+  default: >-
+    {{ ['ffmpeg'] if rust_quality_ffmpeg is sameas true or rust_quality_ffmpeg == 'true' else [] }}
   when: "{{ use_rust }}"
-  help: "Linux Rust 品質ゲートに FFmpeg/ffprobe を用意する"
+  help: "Linux のルート Rust 品質チェックに追加するツール（複数選択可）"
   validator: >-
     {% if use_rust and not use_tauri %}
     {% for script in [rust_packaged_smoke_script, rust_native_pr_packaged_smoke, rust_release_verify_existing_script] %}
