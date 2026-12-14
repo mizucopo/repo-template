@@ -71,7 +71,8 @@ pub fn install(app: &AppHandle, update: &Update, bytes: &[u8]) -> Result<PathBuf
                 bundle,
                 &original,
                 &new_id,
-                privileged.then_some((AUTHORIZE, hash.as_str())),
+                &hash,
+                privileged.then_some(AUTHORIZE),
                 REPLACE,
             )
         },
@@ -230,12 +231,18 @@ fn directories(parent: &Path, bundle: &Path) -> io::Result<[String; 2]> {
 // AppleScript quotes every argument individually. The privileged process runs
 // only the embedded system-script source, never code from either application.
 const AUTHORIZE: &str = r#"on run argv
-    set cmd to "/usr/bin/osascript -l JavaScript -e"
+    set cmd to "/bin/sh -c"
     repeat with arg in argv
         set cmd to cmd & " " & quoted form of (contents of arg)
     end repeat
     return do shell script cmd with administrator privileges
 end run"#;
+
+// Keep the supervisor in the same authorization session. A worker killed between
+// moves cannot run its finally block. Recovery never retries the installation.
+const SUPERVISE: &str = r#"token=$(/usr/bin/uuidgen) || exit 1
+/usr/bin/osascript -l JavaScript -e "$@" "$token" ||
+    exec /usr/bin/osascript -l JavaScript -e "$@" "$token" recover"#;
 
 const REPLACE: &str = include_str!("macos_replace.jxa");
 
@@ -292,23 +299,36 @@ fn run_worker(
     installed: &Path,
     original: &[String; 2],
     new_id: &str,
-    authorization: Option<(&str, &str)>,
+    hash: &str,
+    authorization: Option<&str>,
     script: &str,
 ) -> io::Result<()> {
-    let mut command = Command::new("/usr/bin/osascript");
-    if let Some((source, _)) = authorization {
-        command.args(["-e", source]);
-    } else {
-        command.args(["-l", "JavaScript", "-e"]);
-    }
+    let mut command = match authorization {
+        Some(source) => {
+            let mut command = Command::new("/usr/bin/osascript");
+            command.args(["-e", source]);
+            command
+        }
+        None => {
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c");
+            command
+        }
+    };
     let output = command
+        .args([SUPERVISE, "tauri-replace"])
         .arg(script)
         .arg(installed.parent().ok_or(io::ErrorKind::InvalidInput)?)
         .arg(installed.file_name().ok_or(io::ErrorKind::InvalidInput)?)
         .args(original)
         .arg(staged)
         .arg(new_id)
-        .arg(authorization.map_or("", |(_, hash)| hash))
+        .arg(hash)
+        .arg(if authorization.is_some() {
+            "copy"
+        } else {
+            "move"
+        })
         .process_group(0)
         .output()
         .map_err(io::Error::other)?;
@@ -431,13 +451,13 @@ mod tests {
         }
 
         fn worker(&self, authorization: Option<&str>, script: &str) -> io::Result<()> {
-            let hash = authorization.map(|_| code_hash(&self.new)).transpose()?;
             run_worker(
                 &self.new,
                 &self.old,
                 &self.original,
                 &self.new_id,
-                authorization.zip(hash.as_deref()),
+                &code_hash(&self.new)?,
+                authorization,
                 script,
             )
         }
@@ -512,9 +532,11 @@ mod tests {
         for fault in [
             "return false;",
             "throw Error('interrupted');",
+            "ObjC.import('stdlib'); $.exit(23);",
             "$.mkdir(destination, 448); return false;",
         ] {
             let f = Fixture::create();
+            f.sign();
             // Inject only the second move. The first move and recovery use FileManager.
             let script = format!(
                 r#"{REPLACE}
@@ -621,7 +643,8 @@ mod tests {
                 &f.old,
                 &f.original,
                 &f.new_id,
-                Some((&approved, "0000000000000000000000000000000000000000")),
+                "0000000000000000000000000000000000000000",
+                Some(&approved),
                 REPLACE
             )
             .is_err()
@@ -658,7 +681,22 @@ mod tests {
         f.sign();
         assert!(verify_bundle(&f.new, "other", "2.0.0").is_err());
         assert!(verify_bundle(&f.new, "test.fixture", "3.0.0").is_err());
+        let hash = code_hash(&f.new).unwrap();
         fs::write(f.new.join("Contents/MacOS/fixture"), "invalid").unwrap();
+        assert!(
+            replace_bundle(
+                &f.new,
+                &f.old,
+                &f.original,
+                |_, _| Err(io::Error::from_raw_os_error(libc::ENOTSUP)),
+                |admin| {
+                    assert!(!admin);
+                    run_worker(&f.new, &f.old, &f.original, &f.new_id, &hash, None, REPLACE)
+                }
+            )
+            .is_err()
+        );
+        f.old_intact();
         assert!(verify_bundle(&f.new, "test.fixture", "2.0.0").is_err());
         let bare = f.staging.path().join("bare.app");
         fs::create_dir(&bare).unwrap();
@@ -668,6 +706,7 @@ mod tests {
                 &f.old,
                 &f.original,
                 &directory_id(&bare).unwrap(),
+                "0000000000000000000000000000000000000000",
                 None,
                 REPLACE
             )

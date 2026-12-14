@@ -12,12 +12,13 @@ function move(source, destination, error) {
 }
 
 function run(argv) {
-    const [parent, name, parentId, oldId, staged, newId, hash] = argv;
+    const [parent, name, parentId, oldId, staged, newId, hash, mode, token, recovery] = argv;
+    const copy = mode === "copy";
     const fm = $.NSFileManager.defaultManager;
     const current = "./" + name;
-    const work = "./.tauri-rollback-" + $.NSUUID.UUID.UUIDString.js;
+    const work = "./.tauri-rollback-" + token;
     const backup = work + "/previous.app";
-    const candidate = hash ? work + "/update.app" : staged;
+    const candidate = copy ? work + "/update.app" : staged;
 
     function checkDirectory(path, expected) {
         const attrs = fm.attributesOfItemAtPathError(path, null);
@@ -52,6 +53,14 @@ function run(argv) {
 
     // Pin all destination operations to the original directory, including rollback.
     if ($.chdir(parent) !== 0) throw Error("missing application directory");
+    if (recovery === "recover") {
+        checkDirectory(parent, parentId);
+        checkDirectory(".", parentId);
+        if (fm.fileExistsAtPath(current)) return "failed";
+        checkDirectory(backup, oldId);
+        if (move(backup, current, null)) $.rmdir(work);
+        return "failed";
+    }
     checkTarget();
     checkDirectory(staged, newId);
     checkQuarantine(staged);
@@ -63,16 +72,20 @@ function run(argv) {
     let retired = false;
     let installed = false;
     try {
-        if (hash) {
+        if (copy) {
             // Revalidate a private copy after the interactive authorization delay.
             // The pinned CodeDirectory seals the executable, Info.plist and resources.
             if (!fm.copyItemAtPathToPathError(staged, candidate, null)) return "failed";
             checkDirectory(staged, newId);
             if (fm.attributesOfItemAtPathError(candidate, null).objectForKey($.NSFileType).js !== $.NSFileTypeDirectory.js)
                 throw Error("invalid application directory");
-            verifySignature();
-            checkQuarantine(candidate);
-            checkTarget();
+        }
+        // Check the pinned signature even on the unprivileged fallback: a directory
+        // can keep its inode while the contents change during process startup.
+        verifySignature();
+        checkQuarantine(candidate);
+        checkTarget();
+        if (copy) {
             if ($.renamex_np(candidate, current, 2 /* RENAME_SWAP */) === 0) {
                 installed = true;
                 return "installed";
@@ -92,7 +105,7 @@ function run(argv) {
         retired = true;
         checkDirectory(backup, oldId);
         checkDirectory(parent, parentId);
-        if (!hash) checkDirectory(staged, newId);
+        if (!copy) checkDirectory(staged, newId);
         checkQuarantine(candidate);
         installed = move(candidate, current, null);
         return installed ? "installed" : "failed";
@@ -105,7 +118,7 @@ function run(argv) {
         if (installed) {
             fm.removeItemAtPathError(work, null);
         } else {
-            if (hash) fm.removeItemAtPathError(candidate, null);
+            if (copy) fm.removeItemAtPathError(candidate, null);
             $.rmdir(work); // Only succeeds when there is no backup.
         }
     }
