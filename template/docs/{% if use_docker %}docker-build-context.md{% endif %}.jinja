@@ -23,7 +23,7 @@
 - `linux/amd64` は `ubuntu-latest`、`linux/arm64` は `ubuntu-24.04-arm` でネイティブにビルドします。両方の検査結果を `docker-quality-checks` に集約します。
 - `tests/docker_release_checks.sh` がある場合、各ランナーでビルド前に実行します。版の整合性などをこのスクリプトで確認してください。
 - Dockerfile に `test` ステージがあればそれを build し、ローカルの `DOCKER_TEST_IMAGE` として読み込みます。通常の runtime image は別に build されます。既定の Dockerfile/context と `.dockerignore` を両方で使います。
-- PR と Docker Release は `bash tests/docker_smoke.sh IMAGE` を自動実行します。スクリプトがない場合は省略します。スクリプト内では `docker run --rm --network none "$1" ...` を使い、失敗を呼び出し元に返してください。PR では `DOCKER_DEFAULT_PLATFORM` に対象が入ります。
+- PR では `bash tests/docker_smoke.sh IMAGE` を自動実行します。スクリプトがない場合は省略します。スクリプト内では `docker run --rm --network none "$1" ...` を使い、失敗を呼び出し元に返してください。`DOCKER_DEFAULT_PLATFORM` に対象が入ります。
 - 製品が所有する `.github/scripts/docker-quality-hook.sh` があれば repository root から `before`（10 分）、`after`（10 分）、`cleanup`（5 分）の順に呼びます。最初の2段階は成功時のみ、cleanup は checkout 後なら失敗時も実行します。未使用の phase は成功で戻し、cleanup は何度呼んでも安全にします。
 - hook は `DOCKERFILE_PATH`、`DOCKER_BUILD_CONTEXT`、`LOCAL_IMAGE`、`DOCKER_QUALITY_PLATFORM`、`DOCKER_TEST_IMAGE` を使えます。製品の UID/GID や /health、cache 権限、ポート等の検証はここに置きます。読み取り専用 PR job で公開や認証を行わず、新規 clone から hook を実行して失敗時もリソースが残らないことを確認します。
 {% if release_type in ['docker', 'docker-project'] %}
@@ -36,5 +36,7 @@ QEMU と Buildx を使い、`linux/amd64` と `linux/arm64` を同じタグで�
 - `tests/docker_release_checks.sh` があると、採番コミットを読み取り専用ジョブで検証します。
 
 - 追加の検証は `tests/docker_smoke.sh` に置きます。引数は検証済みのローカルイメージ名 `release-check` です。公開やログインは行わず、必要なネットワーク分離をそのテストで明示します。
+{% if use_rust -%}
 - Rust の Docker 公開では Clippy・テスト・リリースビルドに `--locked` を付けます。`tests/release_smoke.py` があれば、ネイティブ PR と公開で作成済みのアーカイブを検証します。
+{% endif -%}
 {% endif -%}
