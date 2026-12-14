@@ -3905,7 +3905,7 @@ rust_quality_ffmpeg:
         self.assertIn("rust-quality-checks:", rust_gate)
         self.assertIn("cargo test --locked --all-targets --all-features", rust_gate)
         self.assertIn("sudo apt-get install --yes --no-install-recommends ffmpeg", rust_gate)
-        self.assertIn("python3 -m unittest discover -s tests", rust_gate)
+        self.assertNotIn("unittest", rust_gate)
         tauri_gate = (workflows / "tauri-quality-checks.yml").read_text()
         self.assertIn("tauri-quality-checks:", tauri_gate)
         self.assertIn("run: npm run check", tauri_gate)
@@ -3914,6 +3914,7 @@ rust_quality_ffmpeg:
         rust_guidance = (destination / ".codex/languages/rust.md").read_text()
         self.assertIn("cargo test --locked --all-targets --all-features", rust_guidance)
         self.assertIn("src-tauri/Cargo.toml", rust_guidance)
+        self.assertNotIn("unittest", rust_guidance)
 
         dependabot = yaml.safe_load((destination / ".github/dependabot.yml").read_text())
         self.assertEqual(
