@@ -15,12 +15,10 @@
 {% if python_standard_release %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許し、公開タグを作成できるようにする。採番先は main の保護状態で自動的に決まる。
 {% else %}- 標準 GITHUB_TOKEN に contents:write と pull-requests:read を許す。main とタグへの直接 push を許す repository 設定を使う。force push は不要。PR 必須等の設定で拒否される場合は設定を確認し、workflow 側で保護を回避しない。
 {% endif -%}
-{% if docker_release -%}
 {% if use_aws_ecr -%}
-- ECR への公開には `AWS_ROLE_ARN` と OIDC の権限を設定する。採番時にもイメージの照会権限が必要。
-{% else -%}
+- 公開対象がある場合、`prepare` ジョブが採番前に AWS 認証を行う。`AWS_ROLE_ARN` と OIDC の権限を設定する。{% if docker_release %}ECR への公開とイメージの照会権限が必要。{% endif %}
+{% elif docker_release -%}
 - Docker Hub への公開には `DOCKERHUB_TOKEN` を設定する。採番時にもイメージの照会権限が必要。
-{% endif -%}
 {% endif -%}
 - バージョンの取得元、ロックファイル、公開タグ{% if docker_release %}、イメージ{% endif %}は `.github/release.json` の `version` と `publication` に宣言する。
 {% if tauri_release -%}
@@ -38,7 +36,7 @@ PR 品質 CI → squash merge → 最新 main から採番して候補 SHA を�
 
 選んだ PR のマージイベント、記録された base SHA、main の first-parent 履歴、各 commit を取り込んだ PR の GitHub API 応答で、main に一つの commit として取り込まれたことを検証する。元 PR が複数 commit でも、通常の squash merge は受け入れる。merge commit と、base 以後の main に同じ PR の中間 commit がある複数 commit の rebase merge は、採番・公開の前に停止する。base の証拠や API 照会が不明な場合も停止する。
 
-履歴の関連 PR は GraphQL で 50 commit ずつまとめて取得し、PR 接続のページ送りも確認する。古い base から commit ごとに REST リクエストを発行しない。{% if docker_release and use_aws_ecr %}ECR の事前 intent と採番 prepare はそれぞれ最新 main の証拠を取り直し、事前照会後に履歴が更新されても古い判定を再利用しない。{% endif %}GraphQL のエラー・部分応答・取得不能も公開前に停止する。
+履歴の関連 PR は GraphQL で 50 commit ずつまとめて取得し、PR 接続のページ送りも確認する。古い base から commit ごとに REST リクエストを発行しない。{% if use_aws_ecr %}AWS 認証前の `intent` と採番時の `prepare` はそれぞれ最新 main の証拠を取り直し、事前照会後に履歴が更新されても古い判定を再利用しない。{% endif %}GraphQL のエラー・部分応答・取得不能も公開前に停止する。
 
 記録された base は、別 PR や直接 push による main 更新より古いことがあるため、base 以後の総 commit 数だけでは判定しない。base 以前の関連 commit と過去 PR の取り込み方を再検証したり、過去 PR の分類を集計したりしない。一つの commit だけを取り込む rebase と squash はこの証拠では区別できず、一つの main commit として受け入れる。GitHub のマージ方法は squash を選ぶ。
 

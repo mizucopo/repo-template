@@ -423,6 +423,7 @@ class ReleaseTemplateTest(unittest.TestCase):
     def test_release_guide_matches_generated_publication(self):
         cases = [
             ("release_type=tauri", "use_tauri=true"),
+            ("release_type=tauri", "use_tauri=true", "use_docker=true", "use_aws_ecr=true"),
             (
                 "release_type=tauri", "use_tauri=true", "use_rust=true", "use_docker=true",
                 "homebrew_tap_repository=owner/homebrew-app",
@@ -457,6 +458,10 @@ class ReleaseTemplateTest(unittest.TestCase):
                 tauri = (workflows / "tauri-build.yml").exists()
                 chrome = (workflows / "chrome-extension-release.yml").exists()
                 tap = (root / "docs/homebrew-tap-notification.md").exists()
+                aws_auth = any(
+                    "secrets.AWS_ROLE_ARN" in path.read_text()
+                    for path in workflows.glob("*.yml")
+                )
                 sections = [
                     (rust or tauri or chrome or bool(registries), ("## 配布案内",)),
                     (rust or tauri, ("native-distribution-configuration.md",)),
@@ -469,7 +474,8 @@ class ReleaseTemplateTest(unittest.TestCase):
                         "cleanup-image-owners", "automation/docker-images/", "docker pull",
                     )),
                     ("dockerhub" in registries, ("Docker Hub", "DOCKERHUB_TOKEN")),
-                    ("ecr" in registries, ("ECR", "AWS_ROLE_ARN")),
+                    ("ecr" in registries, ("ECR",)),
+                    (aws_auth, ("AWS_ROLE_ARN", "OIDC")),
                     (policy["version"]["scheme"] == "upstream-revision", (
                         "## upstream-revision への更新", "version や revision を元に戻さない",
                     )),
