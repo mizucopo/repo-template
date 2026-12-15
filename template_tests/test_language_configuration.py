@@ -156,7 +156,7 @@ class LanguageConfigurationTest(unittest.TestCase):
         expected = (
             common + " && npm run cargo:fmt && npm run cargo:clippy && npm run cargo:test"
             if flavor == "tauri"
-            else common
+            else common + " && node .github/scripts/check-content-scripts.mjs"
         )
         self.assertEqual(gate, expected)
         manifest_value["name"] = "business-product"
@@ -164,6 +164,7 @@ class LanguageConfigurationTest(unittest.TestCase):
         manifest_value.setdefault("dependencies", {})["business-module"] = "1.2.3"
         manifest_value["devDependencies"]["business-report"] = "^3.0.0"
         manifest_value["scripts"]["build"] += " && node scripts/business-build.mjs"
+        manifest_value["scripts"]["postbuild"] = "node scripts/business-postbuild.mjs"
         manifest_value["scripts"]["precheck"] = "node scripts/business-check.mjs"
         self.write_json(manifest, manifest_value)
         lock_path = self.project / "package-lock.json"
