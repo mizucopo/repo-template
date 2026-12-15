@@ -14,13 +14,37 @@
 ## Chrome Extension
 
 - Target Manifest V3.
-- Import runtime TypeScript modules with `.js` extensions so compiled output works in Chrome.
+- The service worker and popup load ES modules. Use `.js` extensions in relative imports.
 - Treat `dist/` as generated output.
-- Run the TypeScript quality gate from the repository root:
+- Run the TypeScript quality gate from the repository root.
 {%- endif %}
 
 ```bash
 npm run check
 ```
+{%- if use_chrome_extension %}
+
+### Content scripts
+
+Chrome loads each file in [`content_scripts[].js`](https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts)
+as a classic script. TypeScript can preserve static `import` declarations or emit `export {};`
+even in a file with no imports. Both cause syntax errors in a classic script.
+
+After `npm run build` finishes, including the project's `postbuild` hook, `npm run check` reads
+`dist/manifest.json` and checks that each listed script exists and parses without executing it.
+
+For example, if the manifest lists `content.js`, you can install esbuild with
+`npm install -D esbuild` and add this hook to `scripts` in `package.json` to bundle the entry
+point and its imports into an immediately invoked function expression (IIFE).
+
+```json
+{
+  "postbuild": "esbuild src/content.ts --bundle --format=iife --outfile=dist/content.js"
+}
+```
+
+If `postbuild` already exists, append the bundling command with `&&`. Keep the choice of bundler,
+build settings, match patterns and permissions in the project.
+{%- endif %}
 
 See [language configuration](../../docs/language-configuration.md) for the boundary between the shared baseline and project settings.

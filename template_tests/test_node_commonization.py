@@ -65,6 +65,8 @@ class NodeCommonizationTest(unittest.TestCase):
                              tauri_package["devDependencies"][tool])
         self.assertEqual((chrome / ".node-version").read_text().strip(), "24")
         self.assertEqual((tauri / ".node-version").read_text().strip(), "26")
+        self.assertFalse((tauri / ".github/scripts/check-content-scripts.mjs").exists())
+        self.assertNotIn("content_scripts", (tauri / ".codex/languages/typescript.md").read_text())
 
     def test_legacy_node_answers_retire_without_changing_the_shared_profile(self):
         baseline, package = self.render("default", CHROME)
@@ -90,26 +92,65 @@ class NodeCommonizationTest(unittest.TestCase):
                 output = self.render(f"invalid-{index}", TAURI | answers, check=False)
                 self.assertIn(message, output)
 
+    def npm(self, project, *args, success=True):
+        result = subprocess.run(
+            ["npm", *args], cwd=project, capture_output=True, text=True,
+            env={**os.environ, "npm_config_cache": str(NPM_CACHE)}, timeout=120,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode == 0, success, output)
+        return output
+
     def test_vitest_discovers_project_setup_and_only_collects_coverage_on_request(self):
         project, _ = self.render("runtime", CHROME)
-
-        def npm(*args):
-            result = subprocess.run(
-                ["npm", *args], cwd=project, capture_output=True, text=True,
-                env={**os.environ, "npm_config_cache": str(NPM_CACHE)}, timeout=120,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-        npm("install", "--no-audit", "--no-fund", "--ignore-scripts")
-        npm("run", "test:run")
+        self.npm(project, "install", "--no-audit", "--no-fund", "--ignore-scripts")
+        self.npm(project, "run", "test:run")
         self.assertFalse((project / "coverage").exists())
         (project / "tests/setup.ts").write_text('process.env.APP_SETUP = "ready";\n')
         (project / "tests/setup.test.ts").write_text(
             'import { expect, test } from "vitest";\n'
             'test("setup", () => expect(process.env.APP_SETUP).toBe("ready"));\n'
         )
-        npm("run", "test:coverage")
+        self.npm(project, "run", "test:coverage")
         self.assertTrue((project / "coverage/index.html").is_file())
+
+    def test_chrome_check_validates_only_content_scripts_after_postbuild(self):
+        project, package = self.render("extension", CHROME)
+        self.npm(project, "install", "--no-audit", "--no-fund", "--ignore-scripts")
+        self.npm(project, "run", "check")
+
+        # Only the product hook adds content scripts to the built manifest.
+        output = self.root / "product"
+        (output / "js").mkdir(parents=True)
+        package["scripts"]["postbuild"] = (
+            "node -e \"require('node:fs').cpSync('../product', 'dist', { recursive: true })\""
+        )
+        (project / "package.json").write_text(json.dumps(package))
+        manifest = json.loads((project / "src/manifest.json").read_text())
+        matches = ["https://example.com/*"]
+        manifest["content_scripts"] = [
+            {"matches": matches, "css": ["popup.css"]},
+            {"matches": matches, "js": ["missing.js", "js/import.js"]},
+            {"matches": matches, "js": ["js/export.js", "js/return.js", "../package.json"]},
+        ]
+        (output / "manifest.json").write_text(json.dumps(manifest))
+        (output / "js/import.js").write_text('import "../lib/extension-title.js";\n')
+        (output / "js/export.js").write_text("export {};\n")
+        (output / "js/return.js").write_text("return;\n")
+        errors = self.npm(project, "run", "check", success=False)
+        self.assertRegex(errors, r"missing\.js.*ENOENT")
+        self.assertRegex(errors, r"js/import\.js.*import")
+        self.assertRegex(errors, r"js/export\.js.*export")
+        self.assertRegex(errors, r"js/return\.js.*return")
+        self.assertRegex(errors, r"\.\./package\.json.*inside dist/")
+
+        # Unreferenced modules and the generated module worker and popup stay valid.
+        manifest["content_scripts"][1:] = [{"matches": matches, "js": ["/js/bundle.js"]}]
+        (output / "manifest.json").write_text(json.dumps(manifest))
+        (output / "js/bundle.js").write_text(
+            '(() => { document.documentElement.dataset.example = "Example 1"; })();\n'
+        )
+        self.npm(project, "run", "check")
 
     def test_npm_precheck_keeps_product_check_before_shared_gate(self):
         self.assertIsNotNone(shutil.which("npm"), "npm required")

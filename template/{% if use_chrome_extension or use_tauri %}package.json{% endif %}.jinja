@@ -23,7 +23,7 @@
     "dev": "vite",
 {%- else %}
     "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/copy-extension-assets.mjs",
-    "check": "{{ tools.npm_check() }}",
+    "check": "{{ tools.npm_check() }} && node .github/scripts/check-content-scripts.mjs",
     "clean": "node scripts/clean-dist.mjs",
 {%- endif %}
     "format": {{ tools.npm_scripts["format"] | tojson }},
