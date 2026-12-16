@@ -114,6 +114,15 @@ class NodeCommonizationTest(unittest.TestCase):
         self.npm(project, "run", "test:coverage")
         self.assertTrue((project / "coverage/index.html").is_file())
 
+    def test_tauri_updater_dialog_runs_and_bundles_its_styles(self):
+        project, _ = self.render("updater", TAURI | {"release_type": "tauri"})
+        self.npm(project, "install", "--no-audit", "--no-fund", "--ignore-scripts")
+        self.npm(project, "run", "typecheck")
+        self.npm(project, "run", "test:run", "--", "tests/updater.test.ts")
+        self.npm(project, "run", "build")
+        styles = (project / "dist/assets").glob("*.css")
+        self.assertTrue(any("#app-update-dialog" in path.read_text() for path in styles))
+
     def test_chrome_check_validates_only_content_scripts_after_postbuild(self):
         project, package = self.render("extension", CHROME)
         self.npm(project, "install", "--no-audit", "--no-fund", "--ignore-scripts")
