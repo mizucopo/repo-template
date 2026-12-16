@@ -60,6 +60,7 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         self.assertEqual(config["plugins"]["updater"],
                          {"pubkey": "", "endpoints": [], "requireSignedVersion": True})
         for path in (".github/scripts/tauri-updater.py", "docs/tauri-updater.md", "src/lib/updater.ts",
+                     "src/lib/update-dialog.ts", "src/lib/update-dialog.css",
                      "src/lib/update-preferences.ts", "src-tauri/src/update_policy.rs",
                      "src-tauri/src/update_commands.rs", "src-tauri/src/macos_app_update.rs",
                      "src-tauri/src/macos_replace.jxa", "tests/updater.test.ts"):
@@ -75,7 +76,8 @@ class TauriUpdaterTemplateTest(unittest.TestCase):
         result, project = fixture.copy_template("use_tauri=true", "release_type=none")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("updater", (project / "src-tauri/tauri.conf.json").read_text())
-        self.assertFalse((project / "src/lib/updater.ts").exists())
+        for path in ("src/lib/updater.ts", "src/lib/update-dialog.ts", "src/lib/update-dialog.css"):
+            self.assertFalse((project / path).exists(), path)
         self.assertFalse((project / "src-tauri/src/macos_replace.jxa").exists())
 
     def test_signed_targets_are_release_only(self):
