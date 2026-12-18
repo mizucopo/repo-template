@@ -67,6 +67,10 @@ class NodeCommonizationTest(unittest.TestCase):
         self.assertEqual((tauri / ".node-version").read_text().strip(), "26")
         self.assertFalse((tauri / ".github/scripts/check-content-scripts.mjs").exists())
         self.assertNotIn("content_scripts", (tauri / ".codex/languages/typescript.md").read_text())
+        for path in ("src/lib/tauri-gui.ts", "src/lib/tauri-gui.css", "docs/tauri-gui.md",
+                     "src/examples/tauri-gui.html", "src/examples/tauri-gui.ts"):
+            self.assertTrue((tauri / path).is_file(), path)
+            self.assertFalse((chrome / path).exists(), path)
 
     def test_legacy_node_answers_retire_without_changing_the_shared_profile(self):
         baseline, package = self.render("default", CHROME)
@@ -116,9 +120,13 @@ class NodeCommonizationTest(unittest.TestCase):
 
     def test_tauri_updater_dialog_runs_and_bundles_its_styles(self):
         project, _ = self.render("updater", TAURI | {"release_type": "tauri"})
+        # Exercise the shared GUI against a rendered project without adding jsdom
+        # to apps that do not already use the updater.
+        shutil.copyfile(ROOT / "template_tests/fixtures/tauri-gui.test.ts",
+                        project / "tests/tauri-gui.test.ts")
         self.npm(project, "install", "--no-audit", "--no-fund", "--ignore-scripts")
         self.npm(project, "run", "typecheck")
-        self.npm(project, "run", "test:run", "--", "tests/updater.test.ts")
+        self.npm(project, "run", "test:run", "--", "tests/updater.test.ts", "tests/tauri-gui.test.ts")
         self.npm(project, "run", "build")
         styles = (project / "dist/assets").glob("*.css")
         self.assertTrue(any("#app-update-dialog" in path.read_text() for path in styles))
