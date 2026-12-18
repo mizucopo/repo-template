@@ -1431,6 +1431,16 @@ rust_release_verify_existing_script: tests/release_smoke.py
                         "// template-code-update",
                     ),
                     ManagedStarter(
+                        "{% if use_tauri %}src{% endif %}/lib/tauri-gui.ts",
+                        "src/lib/tauri-gui.ts",
+                        "// template-code-update",
+                    ),
+                    ManagedStarter(
+                        "{% if use_tauri %}src{% endif %}/lib/tauri-gui.css",
+                        "src/lib/tauri-gui.css",
+                        "/* template-code-update */",
+                    ),
+                    ManagedStarter(
                         "{% if use_tauri %}src{% endif %}/main.ts.jinja",
                         "src/main.ts",
                         "// template-code-update",
