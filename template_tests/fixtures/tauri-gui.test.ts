@@ -19,7 +19,9 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   main.replaceChildren(header);
-  document.body.replaceChildren(main);
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/lib/tauri-gui.css", "utf8");
+  document.body.replaceChildren(style, main);
   gui = mountGui({ main, header, settings, version: "1.2.3" });
 });
 
@@ -39,14 +41,32 @@ function escape(options: KeyboardEventInit = {}) {
   main.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
 }
 
-it("keeps one version in settings or at the end of a settings-free main screen", () => {
+it("keeps the settings header pinned and scrolls the version after the last setting", () => {
   expect(header.querySelector("button")?.getAttribute("aria-label")).toBe("設定");
   gui.settingsButton!.click();
-  expect(settings.closest("dialog")?.open).toBe(true);
-  expect(gui.settingsDialog!.lastElementChild?.textContent).toBe("v1.2.3");
+  const dialog = gui.settingsDialog!;
+  const bar = dialog.querySelector("header")!;
+  const close = bar.querySelector("button")!;
+  expect(dialog.open).toBe(true);
+  expect(getComputedStyle(dialog).overflow).toBe("auto");
+  expect(getComputedStyle(bar).position).toBe("sticky");
+  expect(getComputedStyle(bar).insetBlockStart).toBe("0px");
+  expect(bar.querySelector("h1")?.textContent).toBe("設定");
+  expect(close.getAttribute("aria-label")).toBe("設定を閉じる");
+  expect(close.textContent).toBe("×");
+  const body = bar.nextElementSibling!;
+  expect(body.firstElementChild).toBe(settings);
+  const version = body.lastElementChild!;
+  expect(version).toBe(settings.nextElementSibling);
+  expect(version.textContent).toBe("v1.2.3");
+  expect(getComputedStyle(version).textAlign).toBe("end");
+  expect(dialog.querySelectorAll(".gui-version")).toHaveLength(1);
   expect(main.textContent).not.toContain("v1.2.3");
-  gui.settingsDialog!.querySelector("button")!.click();
-  expect(gui.settingsDialog!.open).toBe(false);
+  close.click();
+  expect(dialog.open).toBe(false);
+});
+
+it("keeps the version at the end of a settings-free main screen", () => {
   gui.dispose();
   gui = mountGui({ main, header, version: "2.0.0" });
   expect(header.querySelector("button")).toBeNull();
@@ -98,9 +118,7 @@ it("routes Esc to only the top modal, then settings, then a cancellable job", ()
 
 it("labels the help icon and links its keyboard-focusable trigger to the explanation", () => {
   const help = createHelp("テスト用のキーです");
-  const style = document.createElement("style");
-  style.textContent = readFileSync("src/lib/tauri-gui.css", "utf8");
-  document.body.append(style, help);
+  document.body.append(help);
   const trigger = help.querySelector("button")!;
   const tip = help.querySelector('[role="tooltip"]')!;
   expect(trigger.tabIndex).toBe(0);

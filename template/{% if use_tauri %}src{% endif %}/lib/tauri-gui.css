@@ -27,6 +27,9 @@
   --gui-icon: 20px;
   --gui-help-size: 18px;
   --gui-settings-width: 688px;
+  --gui-settings-gap: 0.85rem;
+  --gui-settings-inset: 1.15rem;
+  --gui-close-size: 2.65rem;
 }
 
 .gui-main,
@@ -98,8 +101,11 @@ dialog.gui-dialog {
 
 .gui-version {
   text-align: end;
-  margin-block-start: auto;
   font-variant-numeric: tabular-nums;
+}
+
+.gui-main > .gui-version {
+  margin-block-start: auto;
 }
 
 dialog.gui-dialog {
@@ -118,20 +124,39 @@ dialog.gui-dialog::backdrop {
 
 dialog.gui-settings {
   width: var(--gui-settings-width);
+  max-height: calc(100dvh - 3rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-start: calc(var(--gui-close-size) + 2 * var(--gui-settings-gap));
+  padding: 0;
+  border-radius: 13px;
 }
 
-dialog.gui-settings[open] {
+.gui-settings > .gui-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: var(--gui-settings-gap) var(--gui-settings-inset);
+  background: var(--gui-background);
+}
+
+.gui-settings-body,
+.gui-sections {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--gui-gap);
+  gap: var(--gui-settings-gap);
 }
 
 .gui-settings-body {
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: var(--gui-gap);
-  margin-inline: calc(-1 * var(--gui-gap));
+  padding: 0 var(--gui-settings-inset) var(--gui-settings-inset);
+}
+
+@media (max-width: 540px) {
+  .gui-settings-body {
+    padding-inline: var(--gui-space);
+  }
 }
 
 .gui-section {
@@ -142,6 +167,11 @@ dialog.gui-settings[open] {
   border-radius: 10px;
   padding: var(--gui-space);
   background: var(--gui-surface);
+}
+
+.gui-settings .gui-section {
+  padding-block: 0.9rem;
+  gap: 0.55rem;
 }
 
 dialog.gui-confirm {
@@ -192,6 +222,20 @@ button.gui-icon > svg {
 button.gui-button:hover:enabled {
   border-color: var(--gui-primary);
   background: var(--gui-surface);
+}
+
+button.gui-close {
+  width: var(--gui-close-size);
+  height: var(--gui-close-size);
+  min-height: 0;
+  font-size: var(--gui-icon);
+  line-height: 1;
+  border-color: var(--gui-line);
+  background: var(--gui-surface);
+}
+
+button.gui-close:hover:enabled {
+  border-color: #879ab3;
 }
 
 button.gui-primary,

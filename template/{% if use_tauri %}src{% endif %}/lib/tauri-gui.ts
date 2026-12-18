@@ -21,7 +21,6 @@ function button(label: string, style = "") {
 const icons = {
   settings: `<path d="M10 2h4l.6 2.4 2 .9 2.2-1.2 2.8 3-1.2 2.2.7 2L23 12v2l-2.3.7-.9 2 1 2-2.9 2.5-2-1.1-1.8.7L13.5 23h-3l-.6-2.2-1.8-.7-2 1.1-2.9-2.5 1-2-.9-2L1 14v-2l1.9-.7.7-2-1.2-2.2 2.8-3 2.2 1.2 2-.9Z"/>
     <circle cx="12" cy="12.5" r="3.6"/>`,
-  close: '<path d="m5 5 14 14M19 5 5 19"/>',
   plug: '<path d="M8 2v6m8-6v6M4 8h16M6 8v4a6 6 0 0 0 12 0V8m-6 10v4"/>',
   help: `<circle cx="12" cy="12" r="12" stroke="none" fill="currentColor"/>
     <path d="M12 6v7m0 4v.25" stroke="var(--gui-on-color)" stroke-width="2.5"/>`,
@@ -47,10 +46,10 @@ function withTooltip(action: HTMLButtonElement, message: string) {
   host.append(action, tip);
   // Keep the tip inside the scrolling part of the dialog, including at high zoom.
   function position() {
-    const bounds = host.closest(".gui-settings-body")?.getBoundingClientRect();
+    const body = host.closest(".gui-settings-body");
     const anchor = host.getBoundingClientRect();
-    const right = bounds?.right ?? window.innerWidth;
-    const bottom = bounds?.bottom ?? window.innerHeight;
+    const right = body?.getBoundingClientRect().right ?? window.innerWidth;
+    const bottom = body?.closest("dialog")?.getBoundingClientRect().bottom ?? window.innerHeight;
     tip.style.left = Math.min(0, right - anchor.left - tip.offsetWidth) + "px";
     tip.style.top = anchor.bottom + tip.offsetHeight > bottom ? -tip.offsetHeight + "px" : "100%";
   }
@@ -154,12 +153,14 @@ export function mountGui({ main, header, settings, version, translate: t = japan
   const settingsDialog = settings && node("dialog", "gui-dialog gui-settings");
   if (settings && settingsButton && settingsDialog) {
     const bar = node("header", "gui-header");
-    const close = iconButton("close", t("設定を閉じる"));
+    const close = button("×", "gui-icon gui-close");
+    close.setAttribute("aria-label", t("設定を閉じる"));
+    close.autofocus = true;
     bar.append(node("h1", "gui-title", t("設定")), close);
     const body = node("div", "gui-settings-body");
-    body.append(settings);
+    body.append(settings, badge);
     settingsDialog.setAttribute("aria-label", t("設定"));
-    settingsDialog.append(bar, body, badge);
+    settingsDialog.append(bar, body);
     close.addEventListener("click", () => settingsDialog.close());
     settingsButton.addEventListener("click", () => settingsDialog.showModal());
     header.append(settingsButton);

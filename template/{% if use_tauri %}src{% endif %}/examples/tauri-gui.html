@@ -31,13 +31,17 @@
         accent-color: var(--gui-primary);
       }
 
-      .task,
-      .preference {
+      .task {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: var(--gui-gap);
+      }
+
+      .preference {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
       }
 
       .preference input {
@@ -82,13 +86,18 @@
       </section>
     </main>
 
-    <section class="gui-section" id="settings">
-      <h2 class="gui-heading">一般</h2>
-      <label class="gui-label preference">
-        進捗をパーセントで表示
-        <input type="checkbox" id="show-percent" />
-      </label>
-      <div id="error" role="alert" hidden></div>
-    </section>
+    <div class="gui-sections" id="settings">
+      <section class="gui-section">
+        <h2 class="gui-heading">一般</h2>
+        <label class="gui-label preference">
+          進捗をパーセントで表示
+          <input type="checkbox" id="show-percent" />
+        </label>
+        <div id="error" role="alert" hidden></div>
+      </section>
+      <section class="gui-section" id="service">
+        <h2 class="gui-heading">音声変換サービス</h2>
+      </section>
+    </div>
   </body>
 </html>
