@@ -194,10 +194,22 @@ export function mountGui({ main, header, settings, version, translate: t = japan
     action?.();
   });
 
+  // Native cancellation can restore focus to the workspace before the key is released.
+  let escapeHeld = false;
+  function releaseEscape() {
+    escapeHeld = false;
+  }
   function handleEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape") return;
+    if (event.type === "keyup") {
+      if (escapeHeld) event.stopImmediatePropagation();
+      releaseEscape();
+      return;
+    }
+    if (event.defaultPrevented) return;
     const modal = document.querySelector("dialog[open]");
-    if (!modal && !stopAction) return;
+    if (!modal && !stopAction && !(event.repeat && escapeHeld)) return;
+    escapeHeld = true;
     event.stopImmediatePropagation();
     if (event.isComposing || event.keyCode === 229 || event.repeat) {
       event.preventDefault();
@@ -209,9 +221,13 @@ export function mountGui({ main, header, settings, version, translate: t = japan
     confirmStop();
   }
   window.addEventListener("keydown", handleEscape, true);
+  window.addEventListener("keyup", handleEscape, true);
+  window.addEventListener("blur", releaseEscape);
 
   function dispose() {
     window.removeEventListener("keydown", handleEscape, true);
+    window.removeEventListener("keyup", handleEscape, true);
+    window.removeEventListener("blur", releaseEscape);
     confirmation.remove();
     settingsButton?.remove();
     settingsDialog?.remove();

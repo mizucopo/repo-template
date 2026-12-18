@@ -67,6 +67,7 @@ dialog.gui-dialog {
 .gui-title,
 .gui-heading {
   margin: 0;
+  line-height: 1.5;
   font-weight: 680;
 }
 
@@ -79,8 +80,14 @@ dialog.gui-dialog {
 }
 
 .gui-label {
+  margin: 0;
   font-size: var(--gui-control);
   font-weight: 650;
+}
+
+.gui-label > label {
+  font: inherit;
+  margin: 0;
 }
 
 .gui-note,
@@ -238,6 +245,7 @@ button.gui-help > svg {
 
 .gui-tip {
   display: none;
+  pointer-events: none;
   box-sizing: border-box;
   position: absolute;
   z-index: 1;

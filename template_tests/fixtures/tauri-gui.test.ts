@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApiKeyField, createHelp, mountGui } from "../src/lib/tauri-gui.js";
 
@@ -35,6 +36,7 @@ function escape(options: KeyboardEventInit = {}) {
   if (main.dispatchEvent(event) && top?.dispatchEvent(new Event("cancel", { cancelable: true }))) {
     top.close();
   }
+  main.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
 }
 
 it("keeps one version in settings or at the end of a settings-free main screen", () => {
@@ -54,6 +56,7 @@ it("keeps one version in settings or at the end of a settings-free main screen",
 it("routes Esc to only the top modal, then settings, then a cancellable job", () => {
   const background = vi.fn();
   main.addEventListener("keydown", background);
+  main.addEventListener("keyup", background);
   const stop = vi.fn();
   gui.setStopAction(stop);
   gui.settingsButton!.click();
@@ -88,17 +91,22 @@ it("routes Esc to only the top modal, then settings, then a cancellable job", ()
   gui.setStopAction(undefined);
   expect(confirmation.open).toBe(false);
   escape();
-  expect(background).toHaveBeenCalledOnce();
+  expect(background).toHaveBeenCalledTimes(2);
   main.removeEventListener("keydown", background);
+  main.removeEventListener("keyup", background);
 });
 
 it("labels the help icon and links its keyboard-focusable trigger to the explanation", () => {
   const help = createHelp("テスト用のキーです");
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/lib/tauri-gui.css", "utf8");
+  document.body.append(style, help);
   const trigger = help.querySelector("button")!;
   const tip = help.querySelector('[role="tooltip"]')!;
   expect(trigger.tabIndex).toBe(0);
   expect(trigger.getAttribute("aria-describedby")).toBe(tip.id);
   expect(tip.textContent).toBe("テスト用のキーです");
+  expect(getComputedStyle(tip).pointerEvents).toBe("none");
   expect(trigger.querySelector("svg circle")).toBeTruthy();
 });
 
