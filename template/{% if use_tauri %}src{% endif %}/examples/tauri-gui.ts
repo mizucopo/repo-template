@@ -1,5 +1,6 @@
 import { createApiKeyField, mountGui } from "../lib/tauri-gui.js";
 
+const options = new URLSearchParams(location.search);
 const settings = document.querySelector<HTMLElement>("#settings")!;
 const showPercent = document.querySelector<HTMLInputElement>("#show-percent")!;
 const error = document.querySelector<HTMLElement>("#error")!;
@@ -18,13 +19,42 @@ const key = createApiKeyField({
     return value === "demo" ? null : "テスト用のキーが一致しません。";
   },
 });
-settings.append(key.element);
+document.querySelector("#service")!.append(key.element);
+
+// Extra controls for testing scrolling and keyboard navigation only.
+if (options.has("long-settings")) {
+  for (const [title, ...preferences] of [
+    ["入力ファイル", "サブフォルダーも検索", "重複を除外"],
+    ["音声の調整", "音量を揃える", "前後の無音を削除"],
+    ["タグ", "タイトルを引き継ぐ", "カバー画像を保持"],
+    ["出力先", "元のフォルダー構成を維持", "同名ファイルに連番を付ける"],
+    ["完了通知", "通知音を鳴らす", "出力フォルダーを開く"],
+    ["履歴", "変換履歴を残す", "エラーの詳細を記録"],
+  ] as const) {
+    const section = document.createElement("section");
+    section.className = "gui-section";
+    const heading = document.createElement("h2");
+    heading.className = "gui-heading";
+    heading.textContent = title;
+    section.append(heading);
+    for (const text of preferences) {
+      const label = document.createElement("label");
+      label.className = "gui-label preference";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      label.append(text, checkbox);
+      section.append(label);
+    }
+    settings.append(section);
+  }
+}
+
 settings.remove();
 const gui = mountGui({
   main: document.querySelector("main")!,
   header: document.querySelector("header")!,
   version: "1.2.3",
-  ...(new URLSearchParams(location.search).has("no-settings") ? {} : { settings }),
+  ...(options.has("no-settings") ? {} : { settings }),
 });
 
 function showProgress() {
