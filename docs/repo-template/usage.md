@@ -44,9 +44,10 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - 証跡付き Rust CLI 配布（旧 `rust_verified_distribution`）は廃止しました。独自のライセンス検査や配布時の処理が必要なら更新前に移行先を確認してください。追加ファイルは `.github/release.json` の `publication.rust.stage_command`、アーカイブ検証は `tests/release_smoke.py` で扱えます。
 - `scripts/native-pr-hook.sh` があると PR 検証で自動実行されます。使わないファイルは改名し、使う場合は対象 OS ごとに動作を確認します。公開時には `scripts/native-release-hook.sh` があれば実行します。旧版で公開フックを有効にしていた場合は、更新前に公開用のファイルを追加してコミットします。両方で同じ準備が必要なら公開側から PR 側へ引数を渡して呼び出します。
 - Tauri は Linux x64、Windows x64・ARM64、macOS ARM64 で PR と配布を検証し、採番コミットを `main` に反映します。旧版で対象外だった環境のビルド依存と `main` への push 権限を確認します。
-- 既存の `src-tauri/tauri.conf.json` は初回生成後に製品側で管理します。更新前に Updater の公開鍵と配布ライセンスの指定が [Tauri の設定](copier-options.md#tauri-の公開) にあることを確認してください。
+- 既存の `src-tauri/tauri.conf.json` は初回生成後に製品側で管理します。更新前に [Tauri の公開元と配布ライセンス](copier-options.md#tauri-の公開) を確認してください。
+- 旧 Tauri Updater から移る場合は、最初の公開までに製品の README に手動更新の案内を載せます。旧 macOS・Linux 版は新方式の安定版を検出できません。初回は GitHub Releases の Latest から対象の製品 ZIP を取得して導入し、以後は更新画面から ZIP を保存できます。
 - Python は Bandit、Rust CLI と Tauri は cargo-audit を自動で実行します。既存の指摘も CI を失敗させるため、更新前に解消してください。Rust CLI と Tauri を併用している場合は、ルートと `src-tauri/` の両方で `Cargo.lock` を確認します。
-- Vitest の旧回答が `vitest_environment: jsdom` なら、DOM が必要なテストの先頭に `// @vitest-environment jsdom` を追加し、`copier update --trust --defaults --vcs-ref=:current: -d vitest_environment=node` を実行します。`jsdom` は開発依存に残します。旧版で Updater のテストが削除される場合は必要なテストを残し、同じ環境指定を付けてください。
+- Vitest の旧回答が `vitest_environment: jsdom` なら、DOM が必要なテストの先頭に `// @vitest-environment jsdom` を追加し、`copier update --trust --defaults --vcs-ref=:current: -d vitest_environment=node` を実行します。`jsdom` は開発依存に残します。
 - `vitest_setup_files` に独自のパスや複数のファイルがある場合、`tests/setup.ts` から必要な順に読み込み、旧版で `copier update --trust --defaults --vcs-ref=:current: -d 'vitest_setup_files=["./tests/setup.ts"]'` を実行します。旧回答が空でも、新版では `tests/setup.ts` があれば自動実行されます。共通初期化に使わないファイルは改名してください。
 - Chrome 拡張の `chrome_extension_version` と `project_version` が異なる場合は、有効な拡張バージョンにそろえます。`0.0.0` や各要素が 65535 を超える値は使えません。
 
@@ -64,8 +65,8 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 - ルートの Rust プロジェクトは `Cargo.lock`、Tauri は `package-lock.json` と `src-tauri/Cargo.lock` をコミットし、PR で各対象 OS の検証を確認します。Rust CLI 単独の配布は全4対象に固定し、`[profile.release]` は `lto = "thin"` と `strip = true` に統一します。旧 `distribution-targets`・`native-distribution` ジョブを必須にしている場合は、新しい `native-pr-checks` のチェック名を確認してください。
 - Chrome 拡張と Tauri では、旧 `vitest_coverage` の値にかかわらず `@vitest/coverage-v8` を使います。`package.json` が競合した場合は製品の依存を残し、`@vitest/coverage-v8` を `vitest` と同じバージョン指定で1件だけ残します。`npm install` で `package-lock.json` を更新し、`npm run test:run` と `npm run test:coverage` を確認します。
-- `release_type=tauri` では更新前に [Updater の公開鍵とライセンス](copier-options.md#tauri-の公開) を設定します。旧ポリシーが `inconsistent Updater detection` で拒否する移行 PR では、旧検査用に `repo_template_tauri_updater_detected: true` を回答ファイルの末尾に記載します。移行後の Copier 更新で自動的に消えます。
-- Tauri Updater の `tests/updater.test.ts` は `src/lib/updater.ts` 向けです。独自実装に置き換えている場合は製品の実装に合わせてください。
+- `release_type=tauri` では、生成先の `docs/tauri-updater.md` に従って全 OS に共通の更新画面を組み込み、旧プラグインとアプリ独自の更新処理を外します。Linux でも `tests/gui-smoke.sh` の第 3 引数は ZIP のパスになります。
+- 旧ポリシーが公開鍵を必須とする場合は、移行 PR に限り `src-tauri/tauri.conf.json` の既存の `plugins.updater` を保持します。PR の検査は移行前の main のスクリプトを使うためです。マージ後の次の PR でこの未使用設定を削除します。
 - Tauri の認証情報保管テストは、Cargo の直接依存とテスト登録から適用を判定します。保存するアプリは更新時に `src-tauri/Cargo.toml` で `credential_store_contract` を `tests/credential_contract/contract.rs` に登録し、アダプターを3 OS の保存処理に接続してください。独自実装を含む登録手順は生成先の `docs/tauri-credentials.md` を参照してください。
 - Chrome 拡張はルートの `package.json` と `src/manifest.json` のバージョン・説明を照合し、Homebrew 通知を使う場合は Tap の `update-casks.yml` を確認します。
 
@@ -132,7 +133,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 | ビルド | 画面側は TypeScript と Vite、アプリは Tauri CLI | `npm run build`、`npm run tauri -- build` |
 | 品質チェックをまとめて実行 | npm | `npm run check` |
 
-PR では配布物を自動で作成し、ZIP から展開したアプリまたは Linux AppImage の起動を検証します。対象 OS とフックは [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
+PR では配布 ZIP を自動で作成し、展開したアプリの起動を検証します。対象 OS とフックは [ネイティブ PR 検証](copier-options.md#ネイティブ-pr-検証) を参照してください。
 
 ### Docker
 

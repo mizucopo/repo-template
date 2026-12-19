@@ -481,8 +481,8 @@ class ReleaseTemplateTest(unittest.TestCase):
                     )),
                     ("python_tag_numbering" in publication, ("## Python と保護された main",)),
                     (tauri, (
-                        "### Tauri 配布", "linux-x86_64.AppImage", "tests/gui-smoke.sh",
-                        "tauri-updater.md", "Tauri Release Monitor", "latest.json",
+                        "### Tauri 配布", "linux-x86_64.zip", "tests/gui-smoke.sh",
+                        "tauri-updater.md", "Tauri Release Monitor", "Source code",
                     )),
                     (tap, ("homebrew-tap-notification.md",)),
                     (chrome, ("<repository>-<version>.zip",)),

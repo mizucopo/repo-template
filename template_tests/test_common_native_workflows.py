@@ -75,7 +75,8 @@ class CommonNativeWorkflowTest(unittest.TestCase):
             steps = {step.get("id"): step.get("run") for step in document["jobs"][job]["steps"]}
             self.assertIn("tauri-licenses.py stage", steps["windows-zip"])
             self.assertIn("Compress-Archive -LiteralPath $distributionFiles", steps["windows-zip"])
-            self.assertNotIn("linux-zip", steps)
+            self.assertIn("bundle/appimage/*.AppImage", steps["linux-zip"])
+            self.assertIn("unzip -tq", steps["linux-zip"])
             self.assertIn("tauri-licenses.py appimage", tauri_path.read_text())
             self.assertIn("tauri-licenses.py verify", steps["macos-zip"])
             self.lint(tauri_path)

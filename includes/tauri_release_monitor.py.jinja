@@ -1,4 +1,4 @@
-{% from "includes/tauri_platforms.jinja" import tauri_platforms with context -%}
+{% from "includes/tauri_platforms.jinja" import zip_platforms with context -%}
 TAURI_RECEIPT = "Repo-Template-Tauri-Distribution"
 TAURI_WORKFLOW = ".github/workflows/tauri-build.yml"
 TAURI_GRACE_SECONDS = 3600
@@ -6,7 +6,7 @@ TAURI_RETRY_MAX_AGE = 29 * 86400
 HOSTED_RUNNER_UNACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
-TAURI_PLATFORMS = {{ tauri_platforms.values() | map(attribute=0) | list | tojson }}
+TAURI_PLATFORMS = {{ zip_platforms | tojson }}
 TAURI_RELEASE_PLATFORMS = TAURI_PLATFORMS
 REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RELEASE_ALERT_BOT = "github-actions[bot]"
@@ -24,8 +24,7 @@ def tauri_tag_trailers(plan, version, run_id, head, event_path):
         "head": head,
         "run": run_id,
         "platforms": TAURI_RELEASE_PLATFORMS,
-        "linux_appimage": True,
-        "macos_updater": not plan["is_prerelease"],
+        "zip_download": True,
         "version": version,
         "prerelease": plan["is_prerelease"],
     }
@@ -62,6 +61,10 @@ def tauri_tag_receipt(git, row, prefix="refs/tags/"):
         and bool(receipt["platforms"])
         and len(set(receipt["platforms"])) == len(receipt["platforms"])
         and set(receipt["platforms"]) <= set(TAURI_PLATFORMS)
+        and type(receipt.get("zip_download", False)) is bool
+        and (not receipt.get("zip_download") or (
+            not receipt.get("linux_appimage") and not receipt.get("macos_updater")
+        ))
         and type(receipt.get("linux_appimage", False)) is bool
         and (not receipt.get("linux_appimage") or "linux-x86_64" in receipt["platforms"])
         and type(receipt.get("macos_updater", False)) is bool
@@ -151,8 +154,11 @@ def tauri_stable_successors(receipt, receipts, main_positions):
         and main_positions.get(candidate["source"], position) < position
         and version_key(candidate["version"], "semver") > version
         and set(receipt["platforms"]) <= set(candidate["platforms"])
-        and (not receipt.get("linux_appimage") or candidate.get("linux_appimage"))
-        and (not receipt.get("macos_updater") or candidate.get("macos_updater"))
+        and (candidate.get("zip_download") or (
+            not receipt.get("zip_download")
+            and (not receipt.get("linux_appimage") or candidate.get("linux_appimage"))
+            and (not receipt.get("macos_updater") or candidate.get("macos_updater"))
+        ))
     ]
 
 
@@ -241,9 +247,9 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
     for tag in tauri_unseen_stable_tags(receipt, receipts, positions, releases):
         try:
             probe = {**receipt, "tag": tag, "version": tag, "repository": gh.repository}
-            # A ZIP release can be superseded by an AppImage. The fetched tag
-            # must still confirm the actual format and all required assets.
-            probes = [probe]
+            # Probe both sides of the migration. Only the fetched tag can
+            # establish which format the successor really committed to.
+            probes = [probe, {**probe, "linux_appimage": False, "macos_updater": False}]
             if "linux-x86_64" in receipt["platforms"] and not receipt.get("linux_appimage"):
                 probes.append({**probe, "linux_appimage": True})
             if not any(tauri_release_state(item, releases)[0] == "complete" for item in probes):

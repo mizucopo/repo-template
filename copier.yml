@@ -15,7 +15,7 @@ _exclude:
   - ".git/**"
 
 _skip_if_exists:
-  # The app owns its updater public key, bundle resources and other product settings.
+  # The app owns its bundle resources and other product settings.
   - "src-tauri/tauri.conf.json"
   # Project-owned branding assets leave Copier management after initial generation.
   - "src-tauri/icons/**"
@@ -174,7 +174,7 @@ release_type:
     {%- endif -%}
     {%- endfor -%}
     {# Copier discards an invalid prior answer before evaluating its default.
-       Keep a missing public key from silently switching an existing release to none. #}
+       Keep existing Tauri distribution enabled during migration. #}
     {%- from 'compose.jinja' import root with context -%}
     {%- if use_tauri and (root ~ '/' ~ _copier_conf.answers_file) | fileglob
         and _external_data.previous.get('release_type') == 'tauri' -%}
@@ -220,21 +220,10 @@ release_type:
     {% if use_tauri %}
     {% from 'compose.jinja' import root with context %}
     {% if (root ~ '/src-tauri/tauri.conf.json') | fileglob %}
-    {% set plugins = _external_data.tauri.get('plugins') or {} %}
-    {% set updater = plugins.get('updater') if plugins is mapping else none %}
-    {# Ed25519 packets start with "Ed" (RW[QRST] in Base64) and occupy 42 bytes. #}
-    {% set public_key = updater.get('pubkey') if updater is mapping else none %}
-    {% if release_type != 'tauri' %}
-    {% if 'updater' in plugins %}Updater には Tauri 配布が必要です。{% endif %}
-    {% elif public_key is not string or public_key | length % 4
-        or not public_key | regex_search('^[A-Za-z0-9+/]+={0,2}\Z')
-        or not (public_key | b64decode('latin-1') | regex_search('^untrusted comment: minisign public key[^\r\n]*\r?\nRW[QRST][A-Za-z0-9+/]{53}(?:\r?\n)?\Z')) %}
-    src-tauri/tauri.conf.json の plugins.updater.pubkey に Tauri の公開鍵を設定してください。
-    {% elif updater.get('endpoints') != [] or updater.get('requireSignedVersion') is not sameas true %}
-    src-tauri/tauri.conf.json の plugins.updater には endpoints: [] と requireSignedVersion: true が必要です。
-    {% elif tauri_updater_repository and tauri_updater_repository != 'mizucopo/' ~ project_name %}
+    {% if release_type == 'tauri' %}
+    {% if tauri_updater_repository and tauri_updater_repository != 'mizucopo/' ~ project_name %}
     旧 Updater の公開元が mizucopo/{{ project_name }} と一致しません。配布先を確認してください。
-    {% else %}
+    {% endif %}
     {% set bundle = _external_data.tauri.get("bundle") or {} %}
     {% set mac_files = (bundle.get("macOS") or {}).get("files") or {} %}
     {% for dest in mac_files if dest.startswith(('Resources/licenses/', './Resources/licenses/')) %}

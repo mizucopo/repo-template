@@ -1,10 +1,6 @@
-{% set updater_os %}any(target_os = "macos", target_os = "linux"){% endset -%}
 {% if release_type == 'tauri' -%}
-#[cfg(target_os = "linux")]
-mod appimage;
-#[cfg({{ updater_os }})]
 mod update_commands;
-pub mod update_policy;
+mod update_policy;
 
 {% endif -%}
 #[tauri::command]
@@ -14,22 +10,14 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-{% if release_type == 'tauri' %}    let builder = tauri::Builder::default().manage(update_policy::UpdateGate::default());
-    #[cfg({{ updater_os }})]
-    let builder = builder
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![
+    tauri::Builder::default()
+{% if release_type == 'tauri' %}        .invoke_handler(tauri::generate_handler![
             greet,
-            update_commands::should_offer_update,
+            update_commands::check_update,
             update_commands::skip_update,
-            update_commands::download_update,
-            update_commands::install_update
-        ]);
-    #[cfg(not({{ updater_os }}))]
-    let builder = builder.invoke_handler(tauri::generate_handler![greet]);
-    builder
-{% else %}    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![greet])
+            update_commands::download_update
+        ])
+{% else %}        .invoke_handler(tauri::generate_handler![greet])
 {% endif %}        .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
 }

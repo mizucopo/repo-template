@@ -194,7 +194,7 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         publication["prerelease"] = True
         self.assertEqual(state(dict(receipt, prerelease=True), [publication]), ("complete", [], True))
 
-    def test_distribution_annotation_records_signed_macos_only_for_stable(self):
+    def test_distribution_annotation_records_zip_downloads_for_every_release(self):
         event = Mock()
         event.read_text.return_value = json.dumps({"repository": {"full_name": self.repository}})
         for prerelease in (True, False):
@@ -202,10 +202,12 @@ class TauriReleaseMonitorTest(unittest.TestCase):
                 {"is_prerelease": prerelease}, "3.1.0", "123", self.receipt["head"], event,
             )
             record = json.loads(trailer.split(": ", 1)[1])
-            self.assertIs(record["linux_appimage"], True)
-            self.assertIs(record["macos_updater"], not prerelease)
+            self.assertIs(record["zip_download"], True)
+            self.assertNotIn("linux_appimage", record)
+            self.assertNotIn("macos_updater", record)
+            self.assertEqual(record["platforms"], self.release.TAURI_PLATFORMS)
 
-    def test_only_new_stable_tags_require_the_macos_archive_and_signature(self):
+    def test_historical_signed_tags_require_the_macos_archive_and_signature(self):
         legacy = dict(self.receipt, platforms=["macos-arm64"])
         receipt = dict(legacy, macos_updater=True)
         publication = self.publication(legacy)
@@ -229,6 +231,13 @@ class TauriReleaseMonitorTest(unittest.TestCase):
         positions = {commit: i for i, commit in enumerate(self.main_history)}
         candidates = [dict(successor, linux_appimage=False), successor]
         self.assertEqual(self.release.tauri_stable_successors(self.receipt, candidates, positions), [successor])
+
+    def test_zip_migration_can_supersede_a_failed_signed_release(self):
+        self.receipt.update(platforms=self.release.TAURI_PLATFORMS, linux_appimage=True, macos_updater=True)
+        successor = dict(self.successor(), zip_download=True, linux_appimage=False, macos_updater=False)
+        positions = {commit: i for i, commit in enumerate(self.main_history)}
+        self.assertEqual(self.release.tauri_stable_successors(self.receipt, [successor], positions), [successor])
+        self.assertEqual(self.release.tauri_release_state(successor, [self.publication(successor)])[0], "complete")
 
     def test_cancelled_build_alerts_once_across_scans_even_if_issue_closed(self):
         self.scan()

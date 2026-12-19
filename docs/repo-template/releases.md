@@ -11,7 +11,7 @@
 | `release_type=standard` | Git タグと GitHub Release |
 | `release_type=docker` | Docker Hub または Amazon ECR のイメージと GitHub Release |
 | `release_type=chrome-extension` | Chrome 拡張の配布用 ZIP |
-| `release_type=tauri` | Windows・macOS の ZIP と Linux AppImage |
+| `release_type=tauri` | Windows・macOS・Linux の配布用 ZIP |
 
 Rust CLI と Tauri を併用する構成で公開する場合は `release_type=tauri` を選びます。公開時は両方の Cargo プロジェクトのバージョンを揃え、Tauri アプリを配布します。
 
@@ -102,10 +102,9 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 ## Rust・Tauri の配布対象
 
 - **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
-- **Tauri** は Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。各対象で配布物の起動を検証し、`tests/gui-smoke.sh` があれば続けて実行します。
-- **Tauri 公式 Updater** は必須です。公開鍵は `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` で管理します。署名付き安定版の対象は Linux x64 と macOS ARM64 です。Windows は手動更新用 ZIP を配布します。
-- **Linux x64** は手動配布と更新で同じ `<repository>-<version>-linux-x86_64.AppImage` を使います。安定版は本体と `.sig` を検証し、`latest.json` の `linux-x86_64` に本体の URL と署名を載せます。プレリリースは本体のみで、同じ Linux ZIP はどちらにも含めません。[Tauri の更新用ビルド](https://v2.tauri.app/plugin/updater/#building)
-- **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に別リポジトリの Tap が通知を受け、配布物を検証して Cask を更新します。
+- **Tauri** は Linux x64、Windows x64・ARM64、macOS ARM64 の製品 ZIP 4本を同じ Release に添付します。GitHub が自動表示する Source code 2件は製品 ZIP に含めません。各ランナーが ZIP を展開してアプリを起動し、`tests/gui-smoke.sh` があれば続けて実行します。Linux の ZIP には AppImage が入ります。
+- **更新画面** からは、現在の OS とアーキテクチャに合う最新安定版の ZIP を標準の「ダウンロード」フォルダに保存できます。展開と導入は利用者が行います。旧版からの最初の移行では [手動更新の案内](usage.md#旧版で先に確認すること) を用意してください。
+- **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に通知を受けた Tap が、アプリと同じ macOS ARM64 用 ZIP を検証して Cask を更新します。
 
 ## 生成先で読む文書
 
@@ -117,4 +116,4 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 | 公開設定、採番、再実行と復旧、配布フック、Copier 更新 | `docs/release.md` |
 | Docker のビルド入力と検査 | `docs/docker-build-context.md` |
 | Tap の通知先、資格情報、失敗時の対応 | `docs/homebrew-tap-notification.md` |
-| Updater の鍵、公開手順、共通ダイアログと独自画面、スキップ設定の移行、作業と更新の排他制御 | `docs/tauri-updater.md` |
+| 更新画面の組み込み、旧版からの移行、配布 ZIP の選択と保存の確認 | `docs/tauri-updater.md` |
