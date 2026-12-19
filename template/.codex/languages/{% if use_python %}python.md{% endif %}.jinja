@@ -1,7 +1,9 @@
 # Python guidance
 
-For a new project, create and commit `uv.lock` with `uv lock`. Then run the
-Python quality gate from the repository root:
+From the repository root, install dependencies with `uv sync --locked`.
+For a new project without `uv.lock`, run `uv lock` first and commit the lockfile.
+
+Run lint, formatting, type checks and tests together with coverage.
 
 ```bash
 uv run --frozen task check

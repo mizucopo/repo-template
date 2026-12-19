@@ -1,0 +1,19 @@
+# Chrome 拡張のコンテンツスクリプト
+
+Chrome は [`content_scripts[].js`](https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts) に指定されたファイルを通常のスクリプトとして読み込みます。TypeScript の出力に静的な `import` や `export {}` が残ると構文エラーになります。
+
+## esbuild でまとめる例
+
+`src/content.ts` が別のモジュールを読み込み、マニフェストに `content.js` を指定している場合の例です。プロジェクトで使うバンドラーは自由に選べます。
+
+`npm install -D esbuild` で開発用の依存を追加し、`package.json` の `scripts` に次のフックを追加します。
+
+```json
+{
+  "postbuild": "esbuild src/content.ts --bundle --format=iife --outfile=dist/content.js"
+}
+```
+
+既存の `postbuild` があれば、コマンドの末尾に `&&` でつなぎます。共通の `check` は変更しません。
+
+`npm run check` でビルド後のファイルの存在と構文を検証します。実際の動作は `dist/` を展開済みの拡張機能として読み込み、対象ページで確認します。

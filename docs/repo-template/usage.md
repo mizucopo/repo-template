@@ -76,7 +76,9 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 2. 選んだ構成の品質チェックをローカルで実行します。[使用ツールと実行コマンド](#使用ツールと実行コマンド)
 3. 生成ファイルをコミットし、初回導入や更新の PR で検証結果を確認します。[CI と依存更新](#ci-と依存更新)
 
-作業指示は `AGENTS.md`、プロジェクト固有の追記は `.codex/project.md`、言語別の指示は `.codex/languages/` にあります。適用の優先順位は `AGENTS.md` に記載しています。
+生成先の `AGENTS.md` から、作業に関係する構成のセットアップと検証手順を参照します。プロジェクト固有の起動コマンドや注意点は、初期状態では空の `.codex/project.md` に追記します。指示が重なる場合は、プロジェクト固有の指示、`.codex/languages/` の言語別ガイド、`AGENTS.md` の共通ルールの順に優先します。
+
+PR 作成時は `CONTRIBUTING.md` で公開方針を、`docs/agents/codex-review.md` で Codex レビューの依頼手順を確認します。
 
 ## 使用ツールと実行コマンド
 
@@ -166,6 +168,7 @@ Copier は CodeQL のワークフローや言語設定を生成せず、GitHub �
 | --- | --- |
 | Python の構成・品質チェック・更新 | `.codex/languages/python.md` |
 | Rust・Node のツールとプロジェクト固有設定 | `docs/language-configuration.md` |
+| Chrome 拡張のコンテンツスクリプトをまとめる例 | `docs/chrome-content-scripts.md` |
 | Docker ビルドコンテキストと品質チェック | `docs/docker-build-context.md` |
 | ネイティブ PR 検証の対象・フック・移行 | `docs/native-pr-checks.md` |
 | Rust・Tauri の品質チェックと配布 | `docs/native-distribution-configuration.md` |
