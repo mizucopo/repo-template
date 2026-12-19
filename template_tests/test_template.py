@@ -1732,192 +1732,132 @@ rust_release_verify_existing_script: tests/release_smoke.py
 
     def test_agent_workflow_guidance_and_docs_are_generated(self) -> None:
         configurations = {
-            "default": ((), ()),
-            "no_runtime": (("use_python=false",), ()),
-            "python": (("use_python=true",), ("uv run --frozen task check",)),
-            "rust": (
-                ("use_python=false", "use_rust=true"),
-                (
-                    "cargo fmt --all --check",
-                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
-                    "cargo test --locked --all-targets --all-features",
-                ),
-            ),
-            "tauri": (
-                ("use_python=false", "use_tauri=true"),
-                ("npm run check",),
-            ),
-            "chrome": (
-                (
-                    "use_python=false",
-                    "use_chrome_extension=true",
-                ),
-                ("npm run check",),
+            "default": ((), set()),
+            "no_version": (("project_version=",), set()),
+            "docker": (("use_docker=true",), set()),
+            "python": (("use_python=true",), {"python"}),
+            "rust": (("use_rust=true",), {"rust"}),
+            "tauri": (("use_tauri=true",), {"typescript", "rust"}),
+            "chrome": (("use_chrome_extension=true",), {"typescript"}),
+            "rust_tauri_docker": (
+                ("use_rust=true", "use_tauri=true", "use_docker=true"),
+                {"rust", "typescript"},
             ),
             "python_rust_chrome": (
-                (
-                    "use_python=true",
-                    "use_rust=true",
-                    "use_chrome_extension=true",
-                ),
-                (
-                    "uv run --frozen task check",
-                    "cargo fmt --all --check",
-                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
-                    "cargo test --locked --all-targets --all-features",
-                    "npm run check",
-                ),
+                ("use_python=true", "use_rust=true", "use_chrome_extension=true"),
+                {"python", "rust", "typescript"},
             ),
         }
-        required_rules = (
-            "Do not make implementation changes directly on `main`.",
-            "Use a non-`main` branch for implementation changes.",
-            "When subagent tools are available",
-            "all required repository quality gates",
-            "Generated configuration and source files remain Copier-managed.",
-            "copier update --trust --defaults --vcs-ref HEAD",
-            "use `copier update`, not `copier recopy`",
-        )
-        removed_guidance = (
-            "Before starting work, create a GitHub Issue",
-            "Track implementation changes in GitHub Issues",
-            "Creating a GitHub Issue is optional",
-            "One class per file",
-            "AAA Pattern",
-            "git mv <old-path> <new-path>",
-            "Determine the languages relevant to the task",
-            ".codex/languages/<language>.md",
-            "No language guidance is generated",
-        )
-        linked_docs = {
+        commands = {
+            "python": ("uv sync --locked", "uv run --frozen task check"),
+            "typescript": ("npm ci", "npm run check"),
+            "rust": (
+                "cargo fmt --all --check",
+                "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                "cargo test --locked --all-targets --all-features",
+            ),
+        }
+        task_docs = {
+            "docs/agents/codex-review.md": ("@codex review", "head", "base", "5 分"),
             "docs/agents/issue-tracker.md": (
-                "GitHub Issues",
-                "レビュー後の追加課題",
-                "`git remote -v`",
-                "fork の親だけでは作成先を決めない",
-                "GitHub の host・owner・repo",
-                "完了条件は役立つ場合だけ加える",
-                "`gh issue create --repo HOST/OWNER/REPO`",
-                "`gh issue view <number> --repo HOST/OWNER/REPO --comments`",
+                "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
             ),
             "docs/agents/triage-labels.md": (
-                "needs-triage",
-                "needs-info",
-                "ready-for-agent",
-                "ready-for-human",
-                "wontfix",
+                "needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix",
             ),
-            "docs/agents/domain.md": (
-                "`CONTEXT.md`",
-                "存在しない文書は飛ばす",
-                "複数のドメインを扱うようになったら",
-            ),
+            "docs/agents/domain.md": ("CONTEXT.md",),
         }
-
-        expected_languages = {
-            "default": set(),
-            "no_runtime": set(),
-            "python": {"python"},
-            "rust": {"rust"},
-            "tauri": {"typescript", "rust"},
-            "chrome": {"typescript"},
-            "python_rust_chrome": {"python", "rust", "typescript"},
-        }
-        common_guidance = None
-        for name, (answers, quality_commands) in configurations.items():
+        for name, (answers, expected_languages) in configurations.items():
             with self.subTest(name=name):
-                result, destination = self.copy_template(*answers)
+                result, destination = self.copy_template(
+                    "project_name=sample-app", *answers
+                )
                 self.assertEqual(result.returncode, 0, result.stdout)
 
                 agents_guidance = (destination / "AGENTS.md").read_text()
                 project_guidance = (destination / ".codex/project.md").read_text()
                 language_paths = sorted((destination / ".codex/languages").glob("*.md"))
-                self.assertEqual(
-                    {path.stem for path in language_paths}, expected_languages[name]
-                )
-                language_guidance = "\n".join(path.read_text() for path in language_paths)
-                all_guidance = "\n".join(
-                    (agents_guidance, project_guidance, language_guidance)
-                )
+                guides = {path.stem: path.read_text() for path in language_paths}
+                self.assertEqual(guides.keys(), expected_languages)
                 self.assertEqual(project_guidance, "")
-                additional_instructions, common_section = agents_guidance.split(
-                    "## Work boundaries", 1
-                )
-                if common_guidance is None:
-                    common_guidance = common_section
-                self.assertEqual(common_section, common_guidance)
-                self.assertIn(
-                    "Before starting work, read these files", additional_instructions
-                )
-                referenced_paths = {
-                    line.removeprefix("- `").removesuffix("`")
-                    for line in additional_instructions.splitlines()
-                    if line.startswith("- `")
-                }
-                self.assertEqual(
-                    referenced_paths,
-                    {".codex/project.md"}
-                    | {
-                        f".codex/languages/{language}.md"
-                        for language in expected_languages[name]
-                    },
-                )
-                for relative_path in referenced_paths:
-                    self.assertTrue((destination / relative_path).is_file())
-                self.assertIn("project > language > root common", agents_guidance)
-                self.assertIn("repository root", agents_guidance)
-                self.assertNotIn("~/.codex", all_guidance)
+                self.assertIn("sample-app", agents_guidance)
+                self.assertLess(len(agents_guidance.splitlines()), 70)
                 self.assertFalse((destination / "AGENTS.repo.md").exists())
                 self.assertFalse((destination / "CLAUDE.md").exists())
-                self.assertLess(len(common_section.splitlines()), 60)
-                self.assertLess(len(agents_guidance.splitlines()), 70)
-                for section in (
-                    "Delegation",
-                    "Verification",
-                    "Additional instructions",
-                    "Template updates",
-                ):
-                    self.assertIn(f"## {section}", agents_guidance)
-                for section in (
-                    "Execution",
-                    "Instructions",
-                    "Communication",
-                    "Language guidance",
-                ):
-                    self.assertNotIn(f"## {section}", agents_guidance)
-                for rule in required_rules:
-                    self.assertIn(rule, agents_guidance)
-                    self.assertEqual(all_guidance.count(rule), 1, rule)
-                for guidance in removed_guidance:
-                    self.assertNotIn(guidance, all_guidance)
-                for command in quality_commands:
-                    self.assertIn(command, language_guidance)
-                    self.assertNotIn(command, agents_guidance)
-                for language in expected_languages[name]:
-                    self.assertEqual(
-                        agents_guidance.count(f"`.codex/languages/{language}.md`"), 1
-                    )
-                for language in {"python", "rust", "typescript"} - expected_languages[name]:
-                    self.assertNotIn(f".codex/languages/{language}.md", agents_guidance)
-                if name == "tauri":
-                    self.assertIn("src-tauri/", language_guidance)
-                    self.assertIn("npm run check", language_guidance)
-                    self.assertIn(
-                        ".codex/languages/typescript.md",
-                        (destination / ".codex/languages/rust.md").read_text(),
-                    )
-                if name == "chrome":
-                    self.assertIn("Manifest V3", language_guidance)
-                    self.assertIn(".js", language_guidance)
+                for personal_path in ("~/.codex", ".agents/skills/", "SKILL.md"):
+                    self.assertNotIn(personal_path, agents_guidance)
 
-                for relative_path, required_content in linked_docs.items():
-                    self.assertIn(f"`{relative_path}`", agents_guidance)
-                    generated_doc = destination / relative_path
-                    self.assertTrue(generated_doc.is_file(), relative_path)
-                    content = generated_doc.read_text()
+                expected_links = {"CONTRIBUTING.md", ".codex/project.md", *task_docs}
+                expected_links.update(
+                    f".codex/languages/{language}.md" for language in expected_languages
+                )
+                if "use_docker=true" in answers:
+                    expected_links.add("docs/docker-build-context.md")
+                links = re.findall(r"\]\(([^)]+)\)", agents_guidance)
+                self.assertCountEqual(links, expected_links)
+                for link in links:
+                    self.assertTrue((destination / link).is_file(), link)
+                for path in language_paths:
+                    for link in re.findall(r"\]\(([^)]+)\)", guides[path.stem]):
+                        if not link.startswith("https://"):
+                            self.assertTrue((path.parent / link).is_file(), link)
+
+                for rule in (
+                    "non-`main`", "quality gates", "subagent", "@codex review",
+                    "copier update --trust --defaults --vcs-ref HEAD", "copier recopy",
+                ):
+                    self.assertIn(rule, agents_guidance)
+                for relative_path, required_content in task_docs.items():
+                    content = (destination / relative_path).read_text()
                     self.assertEqual(content, (TEMPLATE / relative_path).read_text())
                     for expected in required_content:
                         self.assertIn(expected, content)
+
+                for language, checks in commands.items():
+                    # Tauri uses npm for the shell, even if no root Rust crate exists.
+                    enabled = language in expected_languages
+                    if language == "rust":
+                        enabled = "use_rust=true" in answers
+                    for command in checks:
+                        self.assertNotIn(command, agents_guidance)
+                        self.assertEqual(command in guides.get(language, ""), enabled, command)
+                if "use_tauri=true" in answers:
+                    self.assertIn("src-tauri/", agents_guidance)
+                    self.assertIn("npm run tauri -- dev", guides["typescript"])
+                    self.assertIn("check-credential-contract.py", guides["typescript"])
+                    self.assertIn("src-tauri/Cargo.lock", guides["rust"])
+                    self.assertIn(".codex/languages/typescript.md", guides["rust"])
+                example = destination / "docs/chrome-content-scripts.md"
+                chrome = "use_chrome_extension=true" in answers
+                self.assertEqual(example.is_file(), chrome)
+                typescript = guides.get("typescript", "")
+                self.assertNotIn("esbuild", typescript)
+                self.assertEqual(f"](../../docs/{example.name})" in typescript, chrome)
+                if chrome:
+                    self.assertIn("dist/", agents_guidance)
+                    self.assertNotIn("src-tauri/", agents_guidance)
+                    self.assertIn("Manifest V3", typescript)
+                    self.assertIn("content_scripts", typescript)
+                    self.assertIn("npm install -D esbuild", example.read_text())
+                    self.assertIn('"postbuild"', example.read_text())
+
+    def test_copier_update_preserves_project_guidance(self) -> None:
+        template = self.copy_template_repository()
+        self.commit_repository(template, "template")
+        project = self.create_versioned_project(template, "use_python=true")
+        local = project / ".codex/project.md"
+        custom = "Run the product integration tests with `make integration`.\n"
+        local.write_text(custom)
+        self.commit_repository(project, "custom project instructions")
+
+        result = self.update_versioned_project(project, "use_chrome_extension=true")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(local.read_text(), custom)
+        self.assertFalse(list(project.rglob("*.rej")))
+        guidance = (project / "AGENTS.md").read_text()
+        for name in ("project", "languages/python", "languages/typescript"):
+            self.assertIn(f"](.codex/{name}.md)", guidance)
+        self.assertTrue((project / "docs/chrome-content-scripts.md").is_file())
 
     def run_preparation_version_reader(self, destination: Path) -> subprocess.CompletedProcess[str]:
         self.commit_repository(destination, "version fixture")

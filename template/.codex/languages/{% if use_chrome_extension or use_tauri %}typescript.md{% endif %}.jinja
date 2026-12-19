@@ -1,22 +1,30 @@
 # TypeScript guidance
+
+From the repository root, use the Node.js version in `.node-version`.
+Run `npm ci` with an existing `package-lock.json`. For a new project without one,
+run `npm install` and commit the lockfile.
 {%- if use_tauri %}
 
 ## Tauri
 
-- Frontend sources live in `src/`; the Rust application shell lives in `src-tauri/`.
+- Frontend sources live in `src/` and the Rust application shell lives in `src-tauri/`.
 - Treat `dist/` and `src-tauri/target/` as generated output.
-- Run the Tauri quality gate from the repository root for frontend or Rust shell changes:
+- Start the desktop app with `npm run tauri -- dev`.
+- Run the separate [credential storage check](../../docs/tauri-credentials.md) with `python3 .github/scripts/check-credential-contract.py`.
 {%- if use_rust %}
 - Follow `.codex/languages/rust.md` for the additional checks on the root Rust CLI.
 {%- endif %}
+
+Run the frontend and Rust checks together, even for Rust-only shell changes.
 {%- else %}
 
 ## Chrome Extension
 
 - Target Manifest V3.
 - The service worker and popup load ES modules. Use `.js` extensions in relative imports.
-- Treat `dist/` as generated output.
-- Run the TypeScript quality gate from the repository root.
+- Run `npm run build` and load `dist/` as an unpacked extension. Edit sources in `src/`.
+
+Run lint, formatting, type checks, tests, the build and content script validation together.
 {%- endif %}
 
 ```bash
@@ -24,27 +32,10 @@ npm run check
 ```
 {%- if use_chrome_extension %}
 
-### Content scripts
-
-Chrome loads each file in [`content_scripts[].js`](https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts)
-as a classic script. TypeScript can preserve static `import` declarations or emit `export {};`
-even in a file with no imports. Both cause syntax errors in a classic script.
-
-After `npm run build` finishes, including the project's `postbuild` hook, `npm run check` reads
-`dist/manifest.json` and checks that each listed script exists and parses without executing it.
-
-For example, if the manifest lists `content.js`, you can install esbuild with
-`npm install -D esbuild` and add this hook to `scripts` in `package.json` to bundle the entry
-point and its imports into an immediately invoked function expression (IIFE).
-
-```json
-{
-  "postbuild": "esbuild src/content.ts --bundle --format=iife --outfile=dist/content.js"
-}
-```
-
-If `postbuild` already exists, append the bundling command with `&&`. Keep the choice of bundler,
-build settings, match patterns and permissions in the project.
+Chrome loads `content_scripts[].js` as classic scripts. Their built files must contain no
+static `import` or `export`. After `postbuild`, `npm run check` verifies that each script
+listed in `dist/manifest.json` exists and parses without executing it.
+See the [bundling example](../../docs/chrome-content-scripts.md) if an entry uses modules.
 {%- endif %}
 
 See [language configuration](../../docs/language-configuration.md) for the boundary between the shared baseline and project settings.
