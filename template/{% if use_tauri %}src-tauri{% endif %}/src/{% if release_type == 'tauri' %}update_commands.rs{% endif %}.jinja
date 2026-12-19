@@ -48,6 +48,30 @@ fn platform(os: &str, arch: &str) -> Result<&'static str, &'static str> {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn native_platform() -> Result<&'static str, &'static str> {
+    use windows_sys::Win32::System::{
+        SystemInformation::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64},
+        Threading::{GetCurrentProcess, IsWow64Process2},
+    };
+    // An x64 process can be running under emulation on Windows ARM64.
+    let (mut process, mut native) = (0, 0);
+    // SAFETY: The pseudo handle is for this process and both outputs are writable.
+    if unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, &mut native) } == 0 {
+        return Err(MISSING);
+    }
+    match native {
+        IMAGE_FILE_MACHINE_AMD64 => platform("windows", "x86_64"),
+        IMAGE_FILE_MACHINE_ARM64 => platform("windows", "aarch64"),
+        _ => Err(MISSING),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn native_platform() -> Result<&'static str, &'static str> {
+    platform(std::env::consts::OS, std::env::consts::ARCH)
+}
+
 impl Release {
     fn select(&self, version: &str, platform: &str) -> Result<&Asset, &'static str> {
         if self.draft || self.prerelease || self.tag_name != version {
@@ -200,12 +224,80 @@ fn publish(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+mod quarantine {
+    use std::{ffi::CString, io, path::Path};
+
+    use objc2::{rc::autoreleasepool, runtime::AnyObject};
+    use objc2_foundation::{NSDictionary, NSString, NSURL, NSURLQuarantinePropertiesKey};
+
+    #[link(name = "CoreServices", kind = "framework")]
+    unsafe extern "C" {
+        static kLSQuarantineAgentNameKey: &'static NSString;
+        static kLSQuarantineDataURLKey: &'static NSString;
+        static kLSQuarantineTypeKey: &'static NSString;
+        static kLSQuarantineTypeWebDownload: &'static NSString;
+    }
+
+    pub fn mark(path: &Path, download_url: &str) -> io::Result<()> {
+        let file_path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        autoreleasepool(|_| {
+            let file = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(file_path), false);
+            let source = NSURL::URLWithString(&NSString::from_str(download_url))
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            let name = NSString::from_str(env!("CARGO_PKG_NAME"));
+            // SAFETY: These are immutable CoreServices NSString constants. The values are
+            // a download agent name, source NSURL and web-download type as required by the API.
+            unsafe {
+                let properties = NSDictionary::<NSString, AnyObject>::from_slices(
+                    &[
+                        kLSQuarantineAgentNameKey,
+                        kLSQuarantineDataURLKey,
+                        kLSQuarantineTypeKey,
+                    ],
+                    &[&name, &source, kLSQuarantineTypeWebDownload],
+                );
+                file.setResourceValue_forKey_error(Some(&properties), NSURLQuarantinePropertiesKey)
+            }
+            .map_err(|error| io::Error::other(error.to_string()))
+        })?;
+        let path = CString::new(path.as_os_str().as_encoded_bytes())?;
+        // SAFETY: The strings are NUL-terminated. A null buffer with length zero queries the size.
+        let size = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                libc::XATTR_NOFOLLOW,
+            )
+        };
+        match size {
+            1.. => Ok(()),
+            0 => Err(io::Error::other("empty quarantine information")),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn mark_download(path: &Path, url: &str) -> std::io::Result<()> {
+    // Record the Internet zone on the staged file. Renaming preserves its streams.
+    let mut zone = path.as_os_str().to_owned();
+    zone.push(":Zone.Identifier");
+    std::fs::write(
+        zone,
+        format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n"),
+    )
+}
+
 async fn download(
     version: &str,
     directory: &Path,
     cancelled: &watch::Sender<bool>,
 ) -> Result<PathBuf, &'static str> {
-    let target = platform(std::env::consts::OS, std::env::consts::ARCH)?;
+    let target = native_platform()?;
     let client = client()?;
     let release = latest(&client).await?;
     let asset = release.select(version, target)?;
@@ -215,13 +307,17 @@ async fn download(
         asset.name
     );
     let response = client
-        .get(url)
+        .get(url.as_str())
         .timeout(Duration::from_secs(300))
         .send()
         .await
         .map_err(|_| NETWORK)?;
     let path = directory.join(&asset.name);
     let file = stage(response, asset, directory).await?;
+    #[cfg(target_os = "macos")]
+    quarantine::mark(file.path(), &url).map_err(|_| SAVE)?;
+    #[cfg(target_os = "windows")]
+    mark_download(file.path(), &url).map_err(|_| SAVE)?;
     publish(file, &path, cancelled)?;
     Ok(path)
 }
@@ -312,6 +408,37 @@ mod tests {
             .send()
             .await
             .unwrap()
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn saved_zip_keeps_download_origin() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = NamedTempFile::new_in(directory.path()).unwrap();
+        let path = directory.path().join("release.zip");
+        let url = "https://github.com/example/app/releases/download/1.2.3/release.zip";
+        #[cfg(target_os = "macos")]
+        quarantine::mark(file.path(), url).unwrap();
+        #[cfg(target_os = "windows")]
+        mark_download(file.path(), url).unwrap();
+        publish(file, &path, &watch::Sender::new(false)).unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(
+            std::process::Command::new("/usr/bin/xattr")
+                .args(["-p", "com.apple.quarantine"])
+                .arg(path)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(target_os = "windows")]
+        {
+            let mut zone = path.into_os_string();
+            zone.push(":Zone.Identifier");
+            let contents = fs::read_to_string(zone).unwrap();
+            assert!(contents.contains("ZoneId=3") && contents.contains(url));
+        }
     }
 
     #[tokio::test]

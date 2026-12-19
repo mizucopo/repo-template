@@ -43,6 +43,8 @@ const refreshUpdater = startUpdater(isBusy, { getLocale, translate: t });
 - すでに同名のファイルがあれば上書きせずに停止します。既存ファイルを移動して再試行してください。
 - 該当 ZIP の欠落、通信や書き込みの失敗、検証エラー、キャンセルの際は完了を表示せず、未完了ファイルを製品 ZIP として残しません。
 
+Windows ではエミュレーションで起動していてもホストのアーキテクチャを使います。Windows は ZIP の `Zone.Identifier`、macOS は隔離属性にダウンロード元を記録します。保存先がこれらの記録に対応していない場合は保存を中止します。OS のセキュリティ設定は変更しません。
+
 ## 配布側で旧方式を廃止する
 
 - 新方式の初回公開までに、製品 README に上記の手動更新手順を載せます。旧版が使う `latest.json`、macOS の `.app.tar.gz`、macOS と Linux の旧更新用 `.sig` は製品 ZIP の検証には使いません。移行時点でこれらの生成と添付を終了します。Linux の AppImage は ZIP 内にだけ収録します。過去の Release とアセットは保持します。
