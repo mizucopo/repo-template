@@ -19,6 +19,7 @@ from zipfile import ZipFile
 
 VERSION = "0.1.1"
 NEW_VERSION = "0.1.2"
+SAVED_NAME = "custom name.zip"
 LICENSE = "Public Tauri native fixture license.\n"
 LAUNCH = '''import hashlib
 import os
@@ -118,21 +119,23 @@ fn fixture_ready(app: tauri::AppHandle) {
         stream.write('''
 window.addEventListener("load", async () => {
   if (!(await invoke<boolean>("fixture_enabled"))) return;
-  let clicked = false;
+  let attempts = 0;
   const timer = setInterval(() => {
     const dialog = document.querySelector("#app-update-dialog[open]");
     const button = dialog?.querySelector<HTMLButtonElement>(".app-update-primary");
-    if (!clicked && button && !button.disabled) {
-      clicked = true;
+    const status = dialog?.querySelector("[role=status]")?.textContent ?? "";
+    if (button && !button.disabled &&
+        (attempts === 0 || (attempts === 1 && status.includes("保存をキャンセルしました。")))) {
+      attempts++;
       button.click();
     }
-    if (clicked && dialog?.querySelector("[role=status]")?.textContent?.includes("保存しました")) {
+    if (attempts === 2 && status.includes("保存しました") && status.includes("SAVED_NAME")) {
       clearInterval(timer);
       void invoke("fixture_ready");
     }
   }, 100);
 });
-''')
+'''.replace("SAVED_NAME", SAVED_NAME))
 
 
 def number_fixture(root, run_id):
@@ -172,8 +175,9 @@ def local_release(root, scratch, platform, targets):
     repository = "mizucopo/test-project"
     prefix = f"test-project-{NEW_VERSION}-"
     name = f"{prefix}{platform}.zip"
-    downloads = scratch / "Downloads"
-    downloads.mkdir()
+    destination = scratch / "chosen folder" / SAVED_NAME
+    download_url = f"/{repository}/releases/download/{NEW_VERSION}/{name}"
+    requests = []
     buffer = io.BytesIO()
     with ZipFile(buffer, "w") as archive:
         archive.writestr("target.txt", platform)
@@ -192,11 +196,14 @@ def local_release(root, scratch, platform, targets):
         def do_GET(self):
             if self.path == f"/repos/{repository}/releases/latest":
                 body, content_type = metadata, "application/json"
-            elif self.path == f"/{repository}/releases/download/{NEW_VERSION}/{name}":
-                body, content_type = payload, "application/zip"
             else:
-                self.send_error(404)
-                return
+                # Only the second dialog selection creates this directory.
+                selected = destination.parent.is_dir()
+                requests.append((self.path, selected))
+                if self.path != download_url or not selected:
+                    self.send_error(404)
+                    return
+                body, content_type = payload, "application/zip"
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -207,7 +214,7 @@ def local_release(root, scratch, platform, targets):
     # selection free of environment or WebView overrides.
     commands = root / "src-tauri/src/update_commands.rs"
     original = commands.read_text(encoding="utf-8")
-    download_path = json.dumps(str(downloads), ensure_ascii=False)
+    save_path = json.dumps(str(destination), ensure_ascii=False)
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         endpoint = f"http://127.0.0.1:{server.server_port}"
         source = original
@@ -215,11 +222,25 @@ def local_release(root, scratch, platform, targets):
             ('const API: &str = "https://api.github.com";', f'const API: &str = "{endpoint}";'),
             ('const DOWNLOAD: &str = "https://github.com";', f'const DOWNLOAD: &str = "{endpoint}";'),
             (".https_only(true)", ".https_only(false).no_proxy()"),
-            ("let app = webview.app_handle();\n    let directory = app.path().download_dir().map_err(|_| SAVE)?;",
-             f"let directory = std::path::PathBuf::from({download_path});"),
+            ("choose_destination(webview, &name).await?", "fixture_destination(webview, &name)"),
         ):
             assert source.count(before) == 1, f"Unexpected updater source: {before}"
             source = source.replace(before, after)
+        # Model the native Save As result without operating a system dialog.
+        source += f'''
+fn fixture_destination(webview: &Webview, name: &str) -> Option<PathBuf> {{
+    use std::sync::atomic::{{AtomicBool, Ordering}};
+    static FIRST: AtomicBool = AtomicBool::new(true);
+    assert_eq!(webview.label(), "main");
+    assert_eq!(name, "{name}");
+    if FIRST.swap(false, Ordering::Relaxed) {{
+        return None;
+    }}
+    let path = PathBuf::from({save_path});
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    Some(path)
+}}
+'''
         commands.write_text(source, encoding="utf-8")
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
@@ -229,8 +250,9 @@ def local_release(root, scratch, platform, targets):
             server.shutdown()
             thread.join()
             commands.write_text(original, encoding="utf-8")
-    assert list(downloads.iterdir()) == [downloads / name]
-    assert (downloads / name).read_bytes() == payload
+    assert requests == [(download_url, True)], requests
+    assert list(destination.parent.iterdir()) == [destination]
+    assert destination.read_bytes() == payload
 
 
 def run_build(root, job, runner_os, bash_path, scratch, env):
@@ -313,7 +335,7 @@ def build(root, target, runner_os, bash_path, scratch):
             assert zipped.read(license_path) == LICENSE.encode()
         else:
             assert zipped.read("fixture-license.txt") == LICENSE.encode()
-    print(f"{target}: native ZIP, license, extracted WebView startup and ZIP download verified")
+    print(f"{target}: native ZIP, license, WebView startup, Save As cancellation and retry verified")
 
 
 def main():

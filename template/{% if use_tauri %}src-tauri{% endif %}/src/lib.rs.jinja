@@ -11,7 +11,8 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-{% if release_type == 'tauri' %}        .invoke_handler(tauri::generate_handler![
+{% if release_type == 'tauri' %}        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
             greet,
             update_commands::check_update,
             update_commands::skip_update,
