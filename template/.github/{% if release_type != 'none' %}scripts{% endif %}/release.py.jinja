@@ -1614,6 +1614,7 @@ def latest(git, gh, commit):
             "notes",
             "read-api",
 {% if release_type == 'tauri' %}            "tauri-monitor",
+            "tauri-promote",
 {% endif %}        ],
     )
     parser.add_argument("--root", default=".")
@@ -1719,7 +1720,13 @@ def latest(git, gh, commit):
                     tag_oid=tag_oid,
                 )
             }
-        elif args.action == "verify-uploads":
+{% if release_type == 'tauri' %}        elif args.action == "tauri-promote":
+            tag = plan["publication"]["release_tag"]
+            release = gh.repo("/releases/tags/" + parse.quote(tag, safe=""))
+            checked_release_id(release, plan["publication"])
+            files = tag_verification(git, git.text("rev-parse", f"refs/tags/{tag}"))["files"]
+            values = {"promoted": str(promote_tauri(gh, release, files)).lower()}
+{% endif %}        elif args.action == "verify-uploads":
             record = record_at(git, os.environ["RELEASE_SHA"])
             if "Base" in record:
                 oid = finalized_tag(git, record)

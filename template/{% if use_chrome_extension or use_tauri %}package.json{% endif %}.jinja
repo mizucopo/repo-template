@@ -40,8 +40,7 @@
   },
 {%- if use_tauri %}
   "dependencies": {
-    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}{% if release_type == 'tauri' %},
-    "@tauri-apps/plugin-updater": "^2.14.1"{% endif %}
+    "@tauri-apps/api": {{ tools.tauri_version_requirement | tojson }}
   },
 {%- endif %}
   "devDependencies": {

@@ -170,14 +170,11 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         release = root / ".github/workflows/tauri-build.yml"
         pr_job = yaml.safe_load(pr.read_text())["jobs"]["native-pr-checks"]
         release_job = yaml.safe_load(release.read_text())["jobs"]["build"]
-        self.assertEqual(pr_job["strategy"]["matrix"]["include"], [
-            {k: v for k, v in row.items() if k != "updater"}
-            for row in release_job["strategy"]["matrix"]["include"]
-        ])
+        self.assertEqual(pr_job["strategy"]["matrix"], release_job["strategy"]["matrix"])
         self.assertEqual(pr_job["strategy"]["matrix"]["include"], TAURI_MATRIX)
         shared_steps = (
             "Run project preflight", "Run project native verification",
-            "Smoke test Linux AppImage",
+            "Smoke test Linux distribution ZIP",
             "Run Windows GUI smoke script",
             "Smoke test Windows distribution ZIP", "Smoke test macOS distribution ZIP",
         )
@@ -193,10 +190,10 @@ class NativePullRequestTemplateTest(unittest.TestCase):
             self.assertLess(names.index("Install Tauri Linux dependencies"), names.index(shared_steps[0]))
             self.assertLess(names.index(shared_steps[0]), names.index(shared_steps[1]))
             self.assertLess(names.index(shared_steps[1]), names.index("Build Linux AppImage"))
-            self.assertLess(names.index("Build Linux AppImage"), names.index("Smoke test Linux AppImage"))
+            self.assertLess(names.index("Build Linux AppImage"), names.index("Smoke test Linux distribution ZIP"))
             steps = {step["name"]: step for step in job["steps"]}
             self.assertIn("xvfb xauth", steps["Install Tauri Linux dependencies"]["run"])
-            for step in ("Smoke test Linux AppImage", "Smoke test macOS distribution ZIP"):
+            for step in ("Smoke test Linux distribution ZIP", "Smoke test macOS distribution ZIP"):
                 run = steps[step]["run"]
                 self.assertIn("[[ -f tests/gui-smoke.sh ]]", run)
                 self.assertIn('bash tests/gui-smoke.sh "$RUST_TARGET"', run)
@@ -271,7 +268,7 @@ class NativePullRequestTemplateTest(unittest.TestCase):
         native = tauri_jobs["native-pr-checks"]
         self.assertEqual(native["strategy"]["matrix"]["include"], TAURI_MATRIX)
         steps = {step["name"]: step for step in native["steps"]}
-        self.assertIn("Smoke test Linux AppImage", steps)
+        self.assertIn("Smoke test Linux distribution ZIP", steps)
         hook = steps["Run project native verification"]
         self.assertEqual(hook["timeout-minutes"], 20)
         self.assertNotIn("env", hook)

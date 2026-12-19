@@ -337,7 +337,41 @@ def verify_release_uploads(git, gh, files, assets):
         )
 
 
-def upload_rust_asset(git, gh, release, assets, path):
+{% if release_type == 'tauri' %}def promote_tauri(gh, release, files):
+    tag = release["tag_name"]
+    version = version_key(tag, "semver")
+    require(
+        release["draft"] is False and release["prerelease"] is False and version[1] == 1,
+        "Expected a published stable Tauri release",
+    )
+    prefix = gh.repository.split("/")[1] + "-" + tag
+    names = {f"{prefix}-{platform}.zip" for platform in TAURI_PLATFORMS}
+    require(set(files) == names and len(release["assets"]) == len(names), "Unexpected Tauri ZIP set")
+    for name in names:
+        asset = completed_rust_asset(release["assets"], name)
+        require(
+            asset and asset.get("digest") == "sha256:" + files[name],
+            f"Missing or mismatched download digest for {name}",
+        )
+    current = gh.repo("/releases/latest", missing=True)
+    if current is not None:
+        require(current["draft"] is False and current["prerelease"] is False, "Invalid Latest release")
+        previous = version_key(current["tag_name"].removeprefix("v"), "semver")
+        if previous > version:
+            return False
+        if previous == version:
+            require(current["id"] == release["id"], "Another release has the same version")
+            return True
+    gh.repo(f"/releases/{release['id']}", method="PATCH", payload={"make_latest": "true"})
+    promoted = gh.repo("/releases/latest")
+    require(
+        promoted["id"] == release["id"] and promoted["tag_name"] == tag,
+        "Could not confirm Latest Tauri release",
+    )
+    return True
+
+
+{% endif %}def upload_rust_asset(git, gh, release, assets, path):
     complete = completed_rust_asset(assets, path.name)
     if complete:
         return complete

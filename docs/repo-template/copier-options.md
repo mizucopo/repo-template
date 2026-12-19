@@ -83,7 +83,7 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 
 Tauri の npm と Cargo のパッケージ名には `project_name` を使います。ルートの Rust パッケージにも依存する場合は、名前が衝突しないようにルートを `<project_name>-core` などに変更し、依存指定、ロックファイル、起動処理も更新してください。
 
-以下の質問は `use_tauri=true` のときに表示されます。配布形式、Updater、Homebrew の設定は [Tauri の公開](#tauri-の公開) にあります。
+以下の質問は `use_tauri=true` のときに表示されます。配布形式、更新画面、Homebrew の設定は [Tauri の公開](#tauri-の公開) にあります。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
@@ -139,7 +139,7 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ### 配布ターゲット
 
-Rust CLI と Tauri は PR と公開で以下の4環境を使います。Tauri の Updater は Linux x64 と macOS ARM64 に対応します。
+Rust CLI と Tauri は PR と公開で以下の4環境を使います。Tauri の更新画面も同じ4環境に対応します。
 
 | 対象 | Rust ターゲット |
 | --- | --- |
@@ -150,7 +150,7 @@ Rust CLI と Tauri は PR と公開で以下の4環境を使います。Tauri �
 
 ### Tauri の公開
 
-Updater の公開元は `mizucopo/<project_name>` です。実行先の GitHub リポジトリとの一致を検証します。
+`release_type=tauri` を選ぶと、4環境の ZIP を公開するワークフローと共通の更新画面を生成します。更新画面は公開リポジトリ `mizucopo/<project_name>` の最新安定版を参照します。`project_name` は配布先のリポジトリ名に合わせてください。OS とアーキテクチャごとの ZIP 名は [共通のターゲット定義](../../includes/tauri_platforms.jinja) から決まります。
 
 Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。配布物は対象 OS で起動確認し、`tests/gui-smoke.sh` があれば追加実行します。公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。
 
@@ -160,7 +160,7 @@ Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します�
 
 Tauri の採番コミットは `main` に保存します。公開する場合は Actions が `main` と正式タグを同時に push できる設定が必要です。
 
-`release_type=tauri` では Linux AMD64・macOS ARM64 の Updater が必須です。新規生成時は `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` が空なので、最初の PR までにアプリ専用の Tauri 公開鍵を設定します。既存アプリは Copier 更新前に同じ場所へ公開鍵を設定し、配布済みなら従来の鍵を維持します。`endpoints: []` と `requireSignedVersion: true` が必要です。鍵は Copier の回答に保存しません。共通ポリシーで設定を検査します。
+ダウンロード時には GitHub Releases API が返すサイズと SHA-256 を照合します。新規作成時に Tauri Updater の鍵は不要です。旧方式からの移行では [更新差分を確認する](usage.md#更新差分を確認する) を参照してください。
 
 Linux AppImage にも同梱できるよう、ライセンスは `bundle.resources` の `licenses/` に配置します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
 
@@ -168,7 +168,7 @@ Linux AppImage にも同梱できるよう、ライセンスは `bundle.resource
 { "bundle": { "resources": { "../licenses/NOTICE.txt": "licenses/NOTICE.txt" } } }
 ```
 
-配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。Updater の署名と Tap の通知の手順も、配布機能を選ぶと生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
+配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。共通の更新画面と Tap 通知の手順は選択に応じて生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
 
 ## Docker
 

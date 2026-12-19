@@ -1,6 +1,5 @@
 """Exercise the generated checker against rendered language profiles."""
 
-import base64
 import json
 import os
 import subprocess
@@ -9,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from template_tests.test_template import TEST_PUBLIC_KEY, configure_test_updater
 from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
@@ -80,60 +78,25 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         for failure in failures:
             self.assertIn(failure, output)
 
-    def test_updater_cannot_be_disabled_across_updates(self):
+    def test_migration_preserves_then_allows_removing_unused_updater_settings(self):
         base, head = self.project("app", *TAURI_DISTRIBUTION)
         config = head / "src-tauri/tauri.conf.json"
-        answers = head / ".copier-answers.yml"
-        updater = head / ".github/scripts/tauri-updater.py"
-        self.verify(base, head, "plugins.updater.pubkey")
-        original = config.read_bytes()
-        key = TEST_PUBLIC_KEY
-        custom = json.loads(original)
-        custom["plugins"] = {"updater": {"pubkey": key, "endpoints": [], "requireSignedVersion": True}}
+        custom = json.loads(config.read_text())
+        custom["plugins"] = {"updater": {"pubkey": "legacy", "endpoints": []}}
         custom["bundle"]["resources"] = {"../NOTICE.txt": "licenses/NOTICE.txt"}
-        configured = json.dumps(custom).encode()
-        truncated = base64.b64encode(
-            b"untrusted comment: minisign public key: truncated\n"
-        ).decode()
-        config.write_bytes(configured.replace(key.encode(), truncated.encode()))
-        record(head, "Paste only the public key comment")
-        self.verify(base, head, "plugins.updater.pubkey")
-        config.write_bytes(configured)
-        record(head, "Enable signed updates in the product")
+        config.write_text(json.dumps(custom))
+        record(head, "Keep legacy configuration for the old policy")
+        self.copier("update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD", cwd=head)
+        self.assertEqual(json.loads(config.read_text()), custom)
         self.verify(base, head)
-
-        def update():
-            self.copier("update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref", "HEAD", cwd=head)
-
-        update()
-        self.assertEqual(config.read_bytes(), configured)
-        self.assertTrue(updater.exists())
-        self.assertNotIn(key, answers.read_text())
-        self.assertEqual(git(head, "status", "--porcelain"), "")
+        custom.pop("plugins")
+        config.write_text(json.dumps(custom))
+        record(head, "Remove unused configuration")
         self.verify(base, head)
-        enabled = self.root / "enabled"
-        git(self.root, "clone", "--quiet", str(head), str(enabled))
-
         custom["bundle"]["macOS"] = {"files": {"Resources/licenses/OFL.txt": "../OFL.txt"}}
         config.write_text(json.dumps(custom))
         record(head, "Add a macOS-only license to an AppImage build")
-        self.verify(enabled, head, "bundle.resources")
-        custom["plugins"]["updater"].pop("requireSignedVersion")
-        config.write_text(json.dumps(custom))
-        record(head, "Remove the signed version check")
-        self.verify(enabled, head, "requireSignedVersion")
-
-        custom.pop("plugins")
-        config.write_text(json.dumps(custom))
-        record(head, "Remove the updater plugin configuration")
-        self.verify(enabled, head, "plugins.updater.pubkey")
-        result = self.run_command(sys.executable, "-m", "copier", "update", "--trust", "--skip-tasks",
-                                  "--defaults", "--vcs-ref", "HEAD", cwd=head)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("plugins.updater.pubkey", result.stdout + result.stderr)
-        self.assertNotIn("repo_template_tauri_updater_detected", answers.read_text())
-        self.assertTrue(updater.exists())
-        self.assertIn("TAURI_SIGNING", (head / ".github/workflows/tauri-build.yml").read_text())
+        self.verify(base, head, "bundle.resources")
 
     def test_typescript_shared_settings_and_project_extensions(self):
         for profile in ("tauri", "chrome_extension"):
@@ -256,8 +219,6 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         )
         cli = self.project("rust-cli", *RUST_CLI)
         tauri = self.project("tauri", *TAURI_DISTRIBUTION)
-        configure_test_updater(tauri[1])
-        record(tauri[1], "Configure the application public key")
         source = self.canonical / "template"
         pyproject = next(source.glob("*pyproject.toml*"))
         pyproject.write_text(pyproject.read_text().replace('"ruff>=0.16.2"', '"ruff>=0.17.0"'))
@@ -321,7 +282,6 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                         self.assertTrue((base / path).is_file())
                         self.assertFalse((head / path).exists())
                     self.assertTrue((head / WORKFLOWS / "tauri-build.yml").is_file())
-                    configure_test_updater(head)
                     record(head, "Replace the existing distribution with Tauri")
                     self.verify(base, head, *retired, key)
                     git(head, "reset", "--hard", original)

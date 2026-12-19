@@ -51,13 +51,6 @@ jobs:
           enable-cache: false
       - name: Install Python template test tools
         run: uv pip install --system "copier==$COPIER_VERSION" bandit==1.9.4
-      - name: Install Minisign for updater regression tests
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update && sudo apt-get install -y minisign
-          else
-            brew install minisign
-          fi
       - name: Set up Go for actionlint
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -126,7 +119,7 @@ jobs:
           copier copy --trust --defaults \
             -d use_tauri=true -d use_rust=true -d release_type=tauri \
             . "$RUNNER_TEMP/tauri-project"
-          test -s "$RUNNER_TEMP/tauri-project/.github/scripts/tauri-updater.py"
+          test -s "$RUNNER_TEMP/tauri-project/.github/scripts/release.py"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-build.yml"
           test -s "$RUNNER_TEMP/tauri-project/.github/workflows/tauri-release-monitor.yml"
           mv "$RUNNER_TEMP/tauri-project" .generated-tauri
@@ -235,8 +228,7 @@ jobs:
       - name: Export the generated Tauri fixture
         run: |
           python -m pip install "copier==$COPIER_VERSION"
-          python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture/zip"
-          python template_tests/tauri_distribution_smoke.py --appimage --export "$RUNNER_TEMP/tauri-distribution-fixture/appimage"
+          python template_tests/tauri_distribution_smoke.py --export "$RUNNER_TEMP/tauri-distribution-fixture"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tauri-distribution-fixture
@@ -274,13 +266,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Install Minisign for the signed macOS updater
-        if: runner.os == 'macOS'
-        run: brew install minisign
-      - name: Verify numbered checkout, build the ZIP and check WebView startup
-        if: runner.os != 'Linux'
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/zip
+      - name: Verify numbered checkout, ZIP startup and download through the update dialog
+        working-directory: ${{ runner.temp }}/tauri-distribution-fixture
         env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/tauri-target
           TAURI_TARGET: ${{ matrix.target || 'aarch64-apple-darwin' }}
         shell: bash
         run: |
@@ -289,19 +278,3 @@ jobs:
             bash_path="$(cygpath -w "$bash_path")"
           fi
           python tauri_distribution_smoke.py --target "$TAURI_TARGET" --runner-os "$RUNNER_OS" --bash "$bash_path"
-      - name: Verify signed AppImage upgrade and rejection of invalid updates
-        if: runner.os == 'Linux'
-        working-directory: ${{ runner.temp }}/tauri-distribution-fixture/appimage
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/tauri-target
-        run: |
-          # The Ubuntu 22.04 runner has no minisign package.
-          archive="$RUNNER_TEMP/minisign-2.0.1-linux.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
-            "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz" \
-            --output "$archive"
-          printf '%s  %s\n' a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d "$archive" \
-            | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
-          export PATH="$RUNNER_TEMP/minisign-linux/x86_64:$PATH"
-          python tauri_distribution_smoke.py --target x86_64-unknown-linux-gnu --runner-os Linux
