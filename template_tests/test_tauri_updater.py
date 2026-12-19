@@ -39,6 +39,9 @@ class TauriZipDownloadTest(unittest.TestCase):
                 guide = (project / "docs/tauri-updater.md").read_text()
                 commands = (project / "src-tauri/src/update_commands.rs").read_text()
                 self.assertIn('"mizucopo/sample-app"', commands)
+                self.assertIn("tauri-plugin-dialog", (project / "src-tauri/Cargo.toml").read_text())
+                builder = (project / "src-tauri/src/lib.rs").read_text()
+                self.assertEqual(builder.count(".plugin(tauri_plugin_dialog::init())"), 1)
                 for target, platform in platforms.items():
                     self.assertIn(target, guide)
                     self.assertIn(f"sample-app-<version>-{platform}.zip", guide)
@@ -56,12 +59,32 @@ class TauriZipDownloadTest(unittest.TestCase):
                     self.assertNotIn(obsolete, workflow.read_text())
                 self.assertIn("jsdom", json.loads((project / "package.json").read_text())["devDependencies"])
 
+    def test_zip_updates_restore_system_proxy_only_on_macos(self):
+        import tomllib
+
+        project = self.render("release_type=tauri")
+        manifest = tomllib.loads((project / "src-tauri/Cargo.toml").read_text())
+        common = manifest["dependencies"]["reqwest"]
+        self.assertIs(common["default-features"], False)
+        self.assertNotIn("system-proxy", common["features"])
+        proxy_targets = set()
+        for target, settings in manifest["target"].items():
+            dependency = settings["dependencies"].get("reqwest")
+            if dependency:
+                self.assertEqual(dependency["version"], common["version"])
+                self.assertIs(dependency["default-features"], False)
+                if "system-proxy" in dependency["features"]:
+                    proxy_targets.add(target)
+        self.assertEqual(proxy_targets, {'cfg(target_os = "macos")'})
+
     def test_unpublished_app_does_not_check_for_downloads(self):
         project = self.render("release_type=none")
         for path in ("src/lib/updater.ts", "src/lib/update-dialog.ts", "src-tauri/src/update_commands.rs",
                      "tests/updater.test.ts", "docs/tauri-updater.md"):
             self.assertFalse((project / path).exists(), path)
         self.assertNotIn("reqwest", (project / "src-tauri/Cargo.toml").read_text())
+        self.assertNotIn("tauri-plugin-dialog", (project / "src-tauri/Cargo.toml").read_text())
+        self.assertNotIn("tauri_plugin_dialog", (project / "src-tauri/src/lib.rs").read_text())
 
     def test_mismatched_legacy_repository_is_not_silently_redirected(self):
         fixture = test_template.TemplateTest()

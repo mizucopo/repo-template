@@ -103,7 +103,7 @@ docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
 
 - **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
 - **Tauri** は Linux x64、Windows x64・ARM64、macOS ARM64 の製品 ZIP 4本を同じ Release に添付します。GitHub が自動表示する Source code 2件は製品 ZIP に含めません。各ランナーが ZIP を展開してアプリを起動し、`tests/gui-smoke.sh` があれば続けて実行します。Linux の ZIP には AppImage が入ります。
-- **更新画面** からは、現在の OS とアーキテクチャに合う最新安定版の ZIP を標準の「ダウンロード」フォルダに保存できます。展開と導入は利用者が行います。旧版からの最初の移行では [手動更新の案内](usage.md#旧版で先に確認すること) を用意してください。
+- **更新画面** からは、現在の OS とアーキテクチャに合う最新安定版の ZIP をOS 標準の「名前を付けて保存」ダイアログで指定した場所に保存できます。展開と導入は利用者が行います。旧版からの最初の移行では [手動更新の案内](usage.md#旧版で先に確認すること) を用意してください。
 - **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に通知を受けた Tap が、アプリと同じ macOS ARM64 用 ZIP を検証して Cask を更新します。
 
 ## 生成先で読む文書
