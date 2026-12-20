@@ -62,7 +62,10 @@ const gui = mountGui({
   ...(options.has("no-settings") ? {} : { settings }),
 });
 
-settings.querySelector("#about")!.addEventListener("click", () => {
+const about = settings.querySelector<HTMLButtonElement>("#about")!;
+about.addEventListener("click", () => {
+  // WebKit does not focus buttons on pointer clicks. Restore focus here on dismissal.
+  about.focus();
   gui.notify({
     title: "音声変換の見本",
     message: "変換と疎通テストは模擬動作です。ファイル処理や外部通信は行いません。",

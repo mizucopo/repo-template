@@ -42,7 +42,7 @@ const gui = mountGui({ main, header, settings, version: await getVersion() });
 - `main` と右上の操作を置く `header` に `gui-main`、`gui-header` を使います。`settings` には 1 区画なら `<section class="gui-section">`、複数なら各区画をまとめた `<div class="gui-sections">` を渡します。共通部品がヘッダーと末尾のバージョンを追加するので、設定枠の CSS 上書きや独自のスクロール領域は不要です。`settings` を省略すると歯車は付きません。
 - 値の復元、変更時の自動保存、保存失敗の通知、認証情報の保管（生成先の `docs/tauri-credentials.md`）はアプリが担当します。
 - `test` は成功時に `null`、失敗時にキーを含まない具体的な理由を返す非同期関数です。アプリから入力値を変更するときは `field.setValue(value)`、そのキーの成功を確認済みのときだけ第 2 引数に `true` を渡します。接続先変更時も `setValue` で未確認に戻します。
-- 中断可能な間だけ `gui.setStopAction(stopJob)` を設定し、成功・失敗・中止のいずれでも終了時に `gui.setStopAction(undefined)` を呼びます。中止ボタンは `gui.confirmStop` に接続します。ダイアログは `showModal()` を使い、Esc は最前面の `cancel` だけに任せます。画面の破棄時には `gui.dispose()` を呼びます。
+- 中断可能な間だけ `gui.setStopAction(stopJob)` を設定し、成功・失敗・中止のいずれでも終了時に `gui.setStopAction(undefined)` を呼びます。中止ボタンは `gui.confirmStop` に接続します。共通部品が `showModal()` で確認を開き、Esc を処理します。画面の破棄時には `gui.dispose()` を呼びます。
 - 必要な補足だけを `createHelp(補足文)` で見出しの横に置きます。警告やエラー用アイコンとは区別します。機能固有の色には意味がある場合だけ独自色を使い、状態を必ず文言でも示します。
 
 ## 確認・通知ダイアログ

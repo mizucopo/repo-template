@@ -74,6 +74,23 @@ try {
   await page.goto(example);
   await page.getByRole("button", { name: "設定", exact: true }).waitFor();
   assert.equal(await volume.count(), 0);
+  // Browsers can group dialogs opened without intervening user activation.
+  await page.evaluate(() => {
+    document.querySelector("#start").click();
+    document.querySelector("#stop").click();
+    document.querySelector("#about").click();
+    document.querySelector("#about").click();
+  });
+  const titles = page.locator("dialog[open] h2");
+  const stack = ["処理を中止しますか？", "音声変換の見本", "音声変換の見本"];
+  assert.deepEqual(await titles.allTextContents(), stack);
+  while (stack.length) {
+    await page.keyboard.press("Escape");
+    stack.pop();
+    assert.deepEqual(await titles.allTextContents(), stack);
+  }
+  assert.equal(await page.locator("#state").textContent(), "変換中");
+  await page.reload();
   await checkDialogs(page);
   await page.setViewportSize({ width: 320, height: 600 });
   await checkDialogs(page);

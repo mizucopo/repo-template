@@ -332,7 +332,14 @@ export function mountGui({ main, header, settings, version, translate: t = japan
       event.preventDefault();
       return;
     }
-    // Leave the native cancel event to the topmost dialog, including the updater.
+    // Native Escape can dismiss a whole group of dialogs opened without another user gesture.
+    const target = event.target instanceof Element ? event.target.closest("dialog") : null;
+    if (target && dialogs.has(target)) {
+      event.preventDefault();
+      target.close();
+      return;
+    }
+    // Settings, the updater and other dialogs keep their own native cancel behavior.
     if (modal) return;
     event.preventDefault();
     confirmStop();

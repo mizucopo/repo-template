@@ -40,7 +40,11 @@ function escape(options: KeyboardEventInit = {}) {
     ...options,
   });
   const top = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
-  if (main.dispatchEvent(event) && top?.dispatchEvent(new Event("cancel", { cancelable: true }))) {
+  const target = top ?? main;
+  if (
+    target.dispatchEvent(event) &&
+    top?.dispatchEvent(new Event("cancel", { cancelable: true }))
+  ) {
     top.close();
   }
   main.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
@@ -231,8 +235,8 @@ it("dismisses only the notice above a confirmation and cancels pending actions o
 
 it("routes Esc to only the top modal, then settings, then a cancellable job", () => {
   const background = vi.fn();
-  main.addEventListener("keydown", background);
-  main.addEventListener("keyup", background);
+  document.addEventListener("keydown", background);
+  document.addEventListener("keyup", background);
   const stop = vi.fn();
   gui.setStopAction(stop);
   gui.settingsButton!.click();
@@ -273,8 +277,8 @@ it("routes Esc to only the top modal, then settings, then a cancellable job", ()
   expect(background).not.toHaveBeenCalled();
   escape();
   expect(background).toHaveBeenCalledTimes(2);
-  main.removeEventListener("keydown", background);
-  main.removeEventListener("keyup", background);
+  document.removeEventListener("keydown", background);
+  document.removeEventListener("keyup", background);
 });
 
 it("labels the help icon and links its keyboard-focusable trigger to the explanation", () => {
