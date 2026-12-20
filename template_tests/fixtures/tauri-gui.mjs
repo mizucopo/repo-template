@@ -52,6 +52,51 @@ async function checkDialogs(page) {
     assert.ok(await focused(button("見本について")));
     assert.equal(await state.textContent(), "変換中");
   }
+
+  // A startup update can arrive while settings is already open.
+  await page.evaluate(async () => {
+    const { createUpdateDialog } = await import("/src/lib/update-dialog.ts");
+    createUpdateDialog({
+      currentVersion: "1.2.3",
+      version: "1.2.4",
+      isBusy: () => false,
+      onDismiss() {},
+      onDownload: async () => null,
+      onSkip: async () => {},
+    });
+  });
+  const update = page.locator("#app-update-dialog");
+  const actions = update.getByRole("button");
+  assert.deepEqual(await actions.allTextContents(), [
+    "あとで",
+    "このバージョンはスキップ",
+    "ダウンロード",
+  ]);
+  assert.ok(await focused(button("あとで")));
+  const laterColors = await colors(button("あとで"));
+  assert.equal(laterColors[0], "rgb(245, 248, 252)");
+  assert.deepEqual(await colors(button("このバージョンはスキップ")), laterColors);
+  assert.equal((await colors(button("ダウンロード")))[0], "rgb(23, 88, 180)");
+  const [later, skip, download] = await actions.evaluateAll((buttons) =>
+    buttons.map((element) => element.getBoundingClientRect().toJSON()),
+  );
+  const content = await update.locator("h2").boundingBox();
+  assert.ok(await update.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth));
+  assert.equal(later.x, content.x);
+  assert.equal(download.right, content.x + content.width);
+  if (page.viewportSize().width === 320) {
+    assert.ok(later.bottom < skip.top && skip.bottom < download.top);
+    assert.equal(later.x, skip.x);
+    assert.equal(skip.x, download.x);
+  } else {
+    assert.equal(later.y, skip.y);
+    assert.equal(skip.y, download.y);
+    assert.ok(skip.right < download.x && skip.x - later.right > download.x - skip.right);
+  }
+  await page.keyboard.press("Escape");
+  assert.equal(await update.count(), 0);
+  assert.ok(await focused(button("見本について")));
+  assert.equal(await state.textContent(), "変換中");
   await page.keyboard.press("Escape");
   await button("中止").click();
   await button("中止する").click();
