@@ -16,6 +16,14 @@ python3 -m template_tests.run_template_tests --pr-shard 1
 python3 -m template_tests.run_template_tests --jobs 3
 ```
 
+### Tauri のプレビュー音量
+
+生成先の音量部品を Vitest で検査し、音量の復帰と再生・シーク用ショートカットとの干渉を確認します。Google Chrome がある環境では、[操作見本のブラウザテスト](../../template_tests/fixtures/preview-volume.mjs) でクリックとキー入力を行い、ミュート前後と 0%・100% で各要素の位置と寸法を比較します。Chrome がない環境ではブラウザテストだけをスキップします。Playwright はテスト用の一時プロジェクトにのみインストールします。
+
+```sh
+python3 -m unittest template_tests.test_node_commonization
+```
+
 ### ワークフローの構文検査
 
 `concurrency.queue` と `cache-mode` に対応した actionlint を、固定した上流コミットからビルドします。Git と Go 1.25 以降を用意します。[actionlint PR #654](https://github.com/rhysd/actionlint/pull/654)・[actionlint PR #745](https://github.com/rhysd/actionlint/pull/745)

@@ -2,7 +2,12 @@
 
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createApiKeyField, createHelp, mountGui } from "../src/lib/tauri-gui.js";
+import {
+  createApiKeyField,
+  createHelp,
+  createPreviewVolume,
+  mountGui,
+} from "../src/lib/tauri-gui.js";
 
 const main = document.createElement("main");
 const header = document.createElement("header");
@@ -71,6 +76,98 @@ it("keeps the version at the end of a settings-free main screen", () => {
   gui = mountGui({ main, header, version: "2.0.0" });
   expect(header.querySelector("button")).toBeNull();
   expect(main.lastElementChild?.textContent).toBe("v2.0.0");
+});
+
+it("mutes only the selected preview and restores its exact volume without seeking", () => {
+  expect(main.querySelector(".gui-volume")).toBeNull();
+  const video = document.createElement("video");
+  video.volume = 0.376;
+  video.currentTime = 15;
+  video.playbackRate = 1.5;
+  const other = new Audio();
+  const volume = createPreviewVolume(video);
+  main.append(volume.element);
+  const mute = volume.element.querySelector("button")!;
+  const slider = volume.element.querySelector("input")!;
+  const value = volume.element.querySelector("output")!;
+  const slash = mute.querySelector(".gui-slash")!;
+  const waves = mute.querySelector(".gui-waves")!;
+  function check(muted: boolean, percent: number) {
+    expect(video.muted).toBe(muted);
+    expect(video.volume).toBe(0.376);
+    expect(mute.getAttribute("aria-pressed")).toBe(String(muted));
+    expect(getComputedStyle(slash).display === "none").toBe(!muted);
+    expect(getComputedStyle(waves).display === "none").toBe(muted);
+    expect(slider.valueAsNumber).toBe(percent);
+    expect(slider.getAttribute("aria-valuetext")).toBe(percent + "%");
+    expect(value.value).toBe(percent + "%");
+  }
+  check(false, 38);
+  mute.click();
+  check(true, 0);
+  expect(other.muted).toBe(false);
+  mute.click();
+  check(false, 38);
+  expect(video.currentTime).toBe(15);
+  expect(video.playbackRate).toBe(1.5);
+  volume.dispose();
+  expect(main.contains(volume.element)).toBe(false);
+});
+
+it("tracks external audio changes and lets the slider set a new volume while muted", () => {
+  const audio = new Audio();
+  audio.muted = true;
+  const volume = createPreviewVolume(audio);
+  const mute = volume.element.querySelector("button")!;
+  const slider = volume.element.querySelector("input")!;
+  expect(slider.value).toBe("0");
+  expect([slider.type, slider.min, slider.max, slider.step]).toEqual(["range", "0", "100", "1"]);
+  for (const percent of [27, 0, 100]) {
+    slider.valueAsNumber = percent;
+    slider.dispatchEvent(new Event("input"));
+    expect(audio.muted).toBe(false);
+    expect(audio.volume).toBe(percent / 100);
+    expect(slider.getAttribute("aria-valuetext")).toBe(percent + "%");
+    mute.click();
+    mute.click();
+    expect(slider.valueAsNumber).toBe(percent);
+  }
+  volume.setDisabled(true);
+  expect(mute.disabled && slider.disabled).toBe(true);
+  volume.setDisabled(false);
+  expect(mute.disabled || slider.disabled).toBe(false);
+  audio.volume = 0.42;
+  audio.dispatchEvent(new Event("volumechange"));
+  expect(slider.value).toBe("42");
+  volume.dispose();
+  audio.muted = true;
+  audio.dispatchEvent(new Event("volumechange"));
+  expect(slider.value).toBe("42");
+});
+
+it("leaves speaker and slider keys to the native controls before playback shortcuts", () => {
+  const volume = createPreviewVolume(new Audio());
+  main.append(volume.element);
+  const mute = volume.element.querySelector("button")!;
+  const slider = volume.element.querySelector("input")!;
+  expect(mute.type).toBe("button");
+  expect(mute.getAttribute("aria-label")).toBe("プレビューのミュート");
+  expect(slider.getAttribute("aria-label")).toBe("プレビュー音量");
+  const playback = vi.fn();
+  main.addEventListener("keydown", playback);
+  function press(target: HTMLElement, key: string) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    expect(target.dispatchEvent(event)).toBe(true);
+  }
+  press(mute, "Enter");
+  press(mute, " ");
+  press(slider, "ArrowLeft");
+  press(slider, "ArrowRight");
+  expect(playback).not.toHaveBeenCalled();
+  press(slider, " ");
+  expect(playback).toHaveBeenCalledOnce();
+  main.removeEventListener("keydown", playback);
+  volume.dispose();
 });
 
 it("routes Esc to only the top modal, then settings, then a cancellable job", () => {
