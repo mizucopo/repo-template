@@ -54,6 +54,8 @@ const gui = mountGui({ main, header, settings, version: await getVersion(), tran
 const refreshUpdater = startUpdater(isBusy, { gui, getLocale, translate: t });
 ```
 
+生成時の見本は `getVersion()` で現在の版を取得します。WebView から版を取得できない場合も、起動時の更新確認は行います。
+
 ### 更新候補とスキップ設定
 
 起動時と手動確認のどちらも、公開リポジトリ `mizucopo/{{ project_name }}` の GitHub Releases API で `/releases/latest` を確認します。`src-tauri/src/update_policy.rs` は現在の版より新しい安定版だけを候補にします。取得失敗や安定版として解釈できないタグは確認失敗として扱います。起動時は確認失敗や新版なしの通知を出しません。

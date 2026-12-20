@@ -42,12 +42,14 @@ function registerGreetingForm(): void {
 window.addEventListener("DOMContentLoaded", registerGreetingForm);
 {% if release_type == 'tauri' %}window.addEventListener("DOMContentLoaded", async () => {
   if (!isTauri()) return;
+  const version = await getVersion().catch(() => null);
+  if (!version) {
+    // Keep startup checks working when the webview cannot read the app version.
+    startUpdater(() => false);
+    return;
+  }
   document.body.classList.add("gui-main");
-  const gui = mountGui({
-    main: document.body,
-    header: requireElement(".intro", HTMLElement),
-    version: await getVersion(),
-  });
+  const gui = mountGui({ main: document.body, header: document.body, version });
   startUpdater(() => false, { gui });
 });
 {% endif -%}

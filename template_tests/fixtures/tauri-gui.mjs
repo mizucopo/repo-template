@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
+async function checkStarter(browser, url) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    // A project may change its heading independently of the generated entry point.
+    window.addEventListener("DOMContentLoaded", () => document.querySelector(".intro")?.remove());
+    window.isTauri = true;
+    window.checks = 0;
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command) {
+        if (command === "plugin:app|version") {
+          if (location.search) throw new Error("Version unavailable");
+          return "1.2.3";
+        }
+        if (command === "check_update") window.checks++;
+        return null;
+      },
+    };
+  });
+  for (const query of ["", "?no-version"]) {
+    await page.goto(url + query);
+    assert.equal(await page.evaluate(() => window.checks), 1);
+    if (!query) {
+      await page.getByRole("button", { name: /新しいバージョンを確認/ }).click();
+      await page.getByRole("dialog", { name: "最新版を使用しています" }).waitFor();
+      assert.equal(await page.evaluate(() => window.checks), 2);
+    }
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkStartupEscape(browser, example) {
   const page = await browser.newPage();
   // Evaluating JS through Playwright before Esc can grant user activation and
@@ -241,6 +274,7 @@ try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
   const page = await browser.newPage();
   const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
+  await checkStarter(browser, server.resolvedUrls.local[0]);
   await checkStartupEscape(browser, example);
   await checkYesNo(browser, example);
   const volume = page.locator(".gui-volume");
