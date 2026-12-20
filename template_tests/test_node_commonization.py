@@ -136,7 +136,7 @@ class NodeCommonizationTest(unittest.TestCase):
                   or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         if not Path(chrome).is_file():
             self.skipTest("Google Chrome is required for native key and layout checks")
-        project, _ = self.render("gui", TAURI)
+        project, _ = self.render("gui", TAURI | {"release_type": "tauri"})
         # Use the runner's Chrome. Keep browser tooling out of generated dependencies.
         self.npm(project, "install", "--no-save", "--no-audit", "--no-fund", "--ignore-scripts",
                  "playwright-core@1.63.0")

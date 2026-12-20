@@ -124,7 +124,7 @@ window.addEventListener("load", async () => {
     const dialog = document.querySelector("#app-update-dialog[open]");
     const button = dialog?.querySelector<HTMLButtonElement>(".app-update-primary");
     const status = dialog?.querySelector("[role=status]")?.textContent ?? "";
-    if (button && !button.disabled && attempts < 2 && status === "") {
+    if (button?.textContent === "ダウンロード" && !button.disabled && attempts < 2 && status === "") {
       attempts++;
       button.click();
     }

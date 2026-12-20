@@ -2,6 +2,40 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
+async function checkStartupEscape(browser, example) {
+  const page = await browser.newPage();
+  // Evaluating JS through Playwright before Esc can grant user activation and
+  // hide the browser's grouped cancellation of dialogs opened at startup.
+  await page.addInitScript(() => {
+    window.addEventListener("load", async () => {
+      const { createUpdateDialog } = await import("/src/lib/update-dialog.ts");
+      document.querySelector("button[aria-label='設定']").click();
+      createUpdateDialog({
+        currentVersion: "1.2.3",
+        version: "1.2.4",
+        isBusy: () => false,
+        onDismiss() {},
+        onDownload: async () => null,
+        onSkip: () => new Promise(() => {}),
+      });
+      if (location.search === "?blur") document.activeElement.blur();
+      if (location.search === "?skipping") document.querySelector(".app-update-skip").click();
+      location.hash = "ready";
+    });
+  });
+  for (const query of ["", "?blur", "?skipping"]) {
+    await page.goto(example + query);
+    await page.waitForURL(example + query + "#ready");
+    const skipping = query === "?skipping";
+    if (skipping) await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    if (skipping) await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".gui-settings[open]").count(), 1);
+    assert.equal(await page.locator("#app-update-dialog[open]").count(), skipping ? 1 : 0);
+  }
+  await page.close();
+}
+
 async function checkDialogs(page) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = page.locator("#state");
@@ -52,6 +86,51 @@ async function checkDialogs(page) {
     assert.ok(await focused(button("見本について")));
     assert.equal(await state.textContent(), "変換中");
   }
+
+  // A startup update can arrive while settings is already open.
+  await page.evaluate(async () => {
+    const { createUpdateDialog } = await import("/src/lib/update-dialog.ts");
+    createUpdateDialog({
+      currentVersion: "1.2.3",
+      version: "1.2.4",
+      isBusy: () => false,
+      onDismiss() {},
+      onDownload: async () => null,
+      onSkip: async () => {},
+    });
+  });
+  const update = page.locator("#app-update-dialog");
+  const actions = update.getByRole("button");
+  assert.deepEqual(await actions.allTextContents(), [
+    "あとで",
+    "このバージョンはスキップ",
+    "ダウンロード",
+  ]);
+  assert.ok(await focused(button("あとで")));
+  const laterColors = await colors(button("あとで"));
+  assert.equal(laterColors[0], "rgb(245, 248, 252)");
+  assert.deepEqual(await colors(button("このバージョンはスキップ")), laterColors);
+  assert.equal((await colors(button("ダウンロード")))[0], "rgb(23, 88, 180)");
+  const [later, skip, download] = await actions.evaluateAll((buttons) =>
+    buttons.map((element) => element.getBoundingClientRect().toJSON()),
+  );
+  const content = await update.locator("h2").boundingBox();
+  assert.ok(await update.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth));
+  assert.equal(later.x, content.x);
+  assert.equal(download.right, content.x + content.width);
+  if (page.viewportSize().width === 320) {
+    assert.ok(later.bottom < skip.top && skip.bottom < download.top);
+    assert.equal(later.x, skip.x);
+    assert.equal(skip.x, download.x);
+  } else {
+    assert.equal(later.y, skip.y);
+    assert.equal(skip.y, download.y);
+    assert.ok(skip.right < download.x && skip.x - later.right > download.x - skip.right);
+  }
+  await page.keyboard.press("Escape");
+  assert.equal(await update.count(), 0);
+  assert.ok(await focused(button("見本について")));
+  assert.equal(await state.textContent(), "変換中");
   await page.keyboard.press("Escape");
   await button("中止").click();
   await button("中止する").click();
@@ -68,6 +147,7 @@ try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
   const page = await browser.newPage();
   const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
+  await checkStartupEscape(browser, example);
   const volume = page.locator(".gui-volume");
   const mute = volume.getByRole("button", { name: "プレビューのミュート" });
   const slider = volume.getByRole("slider", { name: "プレビュー音量" });
