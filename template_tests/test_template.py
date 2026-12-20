@@ -934,6 +934,32 @@ rust_release_verify_existing_script: tests/release_smoke.py
         self.assertFalse((destination / "src/sample_project").exists())
         self.assertFalse((destination / "tests/test_import.py").exists())
 
+    def test_mypy_cache_is_ignored_after_copy_and_update(self) -> None:
+        current = (TEMPLATE / ".gitignore").read_text()
+        template, gitignore = self.create_versioned_template(
+            ".gitignore", current.replace(".mypy_cache/\n", ""),
+        )
+        existing = self.create_versioned_project(template, "use_python=true")
+        gitignore.write_text(current)
+        self.commit_repository(template, "ignore mypy cache")
+
+        updated = self.update_versioned_project(existing)
+        self.assertEqual(updated.returncode, 0, updated.stdout)
+        fresh = self.create_versioned_project(template, "use_python=true")
+
+        cache = Path(".mypy_cache/3.14")
+        for operation, project in (("copy", fresh), ("update", existing)):
+            (project / cache).mkdir(parents=True)
+            for name in ("cache.0.db", "cache.0.db-wal", "cache.0.db-shm"):
+                with self.subTest(operation=operation, name=name):
+                    path = cache / name
+                    (project / path).touch()
+                    ignored = self.run_process(
+                        ["git", "check-ignore", "-v", str(path)], project,
+                    )
+                    self.assertEqual(ignored.returncode, 0, ignored.stdout)
+                    self.assertRegex(ignored.stdout, r"^\.gitignore:\d+:\.mypy_cache/\t")
+
     def test_python_tasks_separate_checks_from_fixes(self) -> None:
         result, destination = self.copy_template("use_python=true")
 
