@@ -83,6 +83,12 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
     if (dialog.open && state !== "skipping") dismiss();
   }
 
+  // Blurring a button or disabling all actions can leave Escape targeting the body.
+  dialog.addEventListener("focusout", (event) => {
+    if (dialog.open && !event.relatedTarget && document.hasFocus()) {
+      dialog.focus({ preventScroll: true });
+    }
+  });
   // Native Escape can send non-cancelable cancel events to multiple startup dialogs.
   dialog.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -104,8 +110,6 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
     render(dialog.lang);
     try {
       if (action === skip) {
-        // Keep key events inside the modal while all three buttons are disabled.
-        dialog.focus();
         await options.onSkip();
         dismiss();
         return;

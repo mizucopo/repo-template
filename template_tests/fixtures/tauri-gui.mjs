@@ -18,16 +18,20 @@ async function checkStartupEscape(browser, example) {
         onDownload: async () => null,
         onSkip: () => new Promise(() => {}),
       });
+      if (location.search === "?blur") document.activeElement.blur();
       if (location.search === "?skipping") document.querySelector(".app-update-skip").click();
       location.hash = "ready";
     });
   });
-  for (const query of ["", "?skipping"]) {
+  for (const query of ["", "?blur", "?skipping"]) {
     await page.goto(example + query);
     await page.waitForURL(example + query + "#ready");
+    const skipping = query === "?skipping";
+    if (skipping) await page.keyboard.press("Tab");
     await page.keyboard.press("Escape");
+    if (skipping) await page.keyboard.press("Escape");
     assert.equal(await page.locator(".gui-settings[open]").count(), 1);
-    assert.equal(await page.locator("#app-update-dialog[open]").count(), query ? 1 : 0);
+    assert.equal(await page.locator("#app-update-dialog[open]").count(), skipping ? 1 : 0);
   }
   await page.close();
 }
