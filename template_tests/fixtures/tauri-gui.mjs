@@ -315,8 +315,13 @@ try {
       .locator("button, svg, input, output")
       .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
   const initial = await boxes();
-  assert.ok(initial[0].width >= 42 && initial[0].height >= 42);
-  assert.ok(initial[2].width > 100);
+  const [button, icon, track] = initial;
+  assert.ok(button.width >= 42 && button.height >= 42);
+  assert.equal(icon.width, 16);
+  assert.equal(icon.height, 16);
+  assert.equal(icon.left - button.left, button.right - icon.right);
+  assert.equal(icon.top - button.top, button.bottom - icon.bottom);
+  assert.ok(track.width > 100);
   const value = volume.locator("output");
   assert.ok(await value.evaluate((node) => node.scrollWidth <= node.clientWidth));
   async function check(percent, muted) {
@@ -324,12 +329,17 @@ try {
     assert.equal(await value.textContent(), percent + "%");
     assert.equal(await mute.getAttribute("aria-pressed"), String(muted));
     assert.equal(await mute.locator(".gui-slash").isVisible(), muted);
+    const background = await mute.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.equal(background, "rgba(0, 0, 0, 0)");
     assert.deepEqual(await boxes(), initial);
   }
 
   await check(100, false);
-  await mute.click();
+  await mute.hover();
+  await check(100, false);
+  await mute.click({ position: { x: 2, y: button.height / 2 } });
   await check(0, true);
+  await page.mouse.move(0, 0);
   await mute.press("Space");
   await check(100, false);
   await page.keyboard.press("Tab");
@@ -338,6 +348,8 @@ try {
   await page.keyboard.press("ArrowRight");
   await check(1, false);
   await page.keyboard.press("Shift+Tab");
+  assert.ok(await mute.evaluate((el) => el.matches(":focus-visible")));
+  assert.equal(await mute.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
   await page.keyboard.press("Enter");
   await check(0, true);
   await page.keyboard.press("Space");
