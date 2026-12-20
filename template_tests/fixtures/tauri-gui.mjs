@@ -2,6 +2,36 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
+async function checkStartupEscape(browser, example) {
+  const page = await browser.newPage();
+  // Evaluating JS through Playwright before Esc can grant user activation and
+  // hide the browser's grouped cancellation of dialogs opened at startup.
+  await page.addInitScript(() => {
+    window.addEventListener("load", async () => {
+      const { createUpdateDialog } = await import("/src/lib/update-dialog.ts");
+      document.querySelector("button[aria-label='設定']").click();
+      createUpdateDialog({
+        currentVersion: "1.2.3",
+        version: "1.2.4",
+        isBusy: () => false,
+        onDismiss() {},
+        onDownload: async () => null,
+        onSkip: () => new Promise(() => {}),
+      });
+      if (location.search === "?skipping") document.querySelector(".app-update-skip").click();
+      location.hash = "ready";
+    });
+  });
+  for (const query of ["", "?skipping"]) {
+    await page.goto(example + query);
+    await page.waitForURL(example + query + "#ready");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".gui-settings[open]").count(), 1);
+    assert.equal(await page.locator("#app-update-dialog[open]").count(), query ? 1 : 0);
+  }
+  await page.close();
+}
+
 async function checkDialogs(page) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = page.locator("#state");
@@ -113,6 +143,7 @@ try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
   const page = await browser.newPage();
   const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
+  await checkStartupEscape(browser, example);
   const volume = page.locator(".gui-volume");
   const mute = volume.getByRole("button", { name: "プレビューのミュート" });
   const slider = volume.getByRole("slider", { name: "プレビュー音量" });

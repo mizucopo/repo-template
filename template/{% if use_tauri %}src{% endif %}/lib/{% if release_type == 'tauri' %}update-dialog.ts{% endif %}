@@ -83,6 +83,13 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
     if (dialog.open && state !== "skipping") dismiss();
   }
 
+  // Native Escape can send non-cancelable cancel events to multiple startup dialogs.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (!event.isComposing && event.keyCode !== 229 && !event.repeat) defer();
+  });
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     defer();
@@ -97,6 +104,8 @@ export function createUpdateDialog(options: UpdateDialog): () => void {
     render(dialog.lang);
     try {
       if (action === skip) {
+        // Keep key events inside the modal while all three buttons are disabled.
+        dialog.focus();
         await options.onSkip();
         dismiss();
         return;
