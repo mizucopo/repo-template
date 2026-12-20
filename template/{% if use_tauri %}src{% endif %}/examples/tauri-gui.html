@@ -12,8 +12,14 @@
 
       .file {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--gui-space);
+      }
+
+      .file .gui-volume {
+        width: min(100%, 192px);
+        margin-inline-start: auto;
       }
 
       .wave {

@@ -1,4 +1,4 @@
-import { createApiKeyField, mountGui } from "../lib/tauri-gui.js";
+import { createApiKeyField, createPreviewVolume, mountGui } from "../lib/tauri-gui.js";
 
 const options = new URLSearchParams(location.search);
 const settings = document.querySelector<HTMLElement>("#settings")!;
@@ -9,6 +9,11 @@ const stop = document.querySelector<HTMLButtonElement>("#stop")!;
 const state = document.querySelector<HTMLElement>("#state")!;
 const progress = document.querySelector("progress")!;
 const percent = document.querySelector<HTMLElement>("#percent")!;
+
+if (options.has("preview")) {
+  const volume = createPreviewVolume(new Audio());
+  document.querySelector(".file")!.append(volume.element);
+}
 
 const key = createApiKeyField({
   id: "demo-key",

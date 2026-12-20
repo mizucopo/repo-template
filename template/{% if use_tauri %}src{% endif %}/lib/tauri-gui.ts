@@ -22,6 +22,9 @@ const icons = {
   settings: `<path d="M10 2h4l.6 2.4 2 .9 2.2-1.2 2.8 3-1.2 2.2.7 2L23 12v2l-2.3.7-.9 2 1 2-2.9 2.5-2-1.1-1.8.7L13.5 23h-3l-.6-2.2-1.8-.7-2 1.1-2.9-2.5 1-2-.9-2L1 14v-2l1.9-.7.7-2-1.2-2.2 2.8-3 2.2 1.2 2-.9Z"/>
     <circle cx="12" cy="12.5" r="3.6"/>`,
   plug: '<path d="M8 2v6m8-6v6M4 8h16M6 8v4a6 6 0 0 0 12 0V8m-6 10v4"/>',
+  speaker: `<path d="M11 3 5 8H2v8h3l6 5Z"/>
+    <path class="gui-waves" d="M15 8a5 5 0 0 1 0 8M18 5a9 9 0 0 1 0 14"/>
+    <path class="gui-slash" d="M3 21 21 3"/>`,
   help: `<circle cx="12" cy="12" r="12" stroke="none" fill="currentColor"/>
     <path d="M12 6v7m0 4v.25" stroke="var(--gui-on-color)" stroke-width="2.5"/>`,
 };
@@ -60,6 +63,63 @@ function withTooltip(action: HTMLButtonElement, message: string) {
 
 export function createHelp(message: string, label = "補足") {
   return withTooltip(iconButton("help", label), message);
+}
+
+/** Bind only the supplied preview. Muting leaves its exact volume intact. */
+export function createPreviewVolume(media: HTMLMediaElement, t: Translate = japanese) {
+  const element = node("div", "gui-volume");
+  const mute = iconButton("speaker", t("プレビューのミュート"));
+  const slider = node("input", "gui-volume-slider");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "100";
+  slider.step = "1";
+  slider.setAttribute("aria-label", t("プレビュー音量"));
+  const value = node("output", "gui-volume-value");
+  value.setAttribute("aria-hidden", "true");
+  element.append(mute, slider, value);
+
+  function render() {
+    mute.setAttribute("aria-pressed", String(media.muted));
+    mute.title = media.muted ? t("ミュートを解除") : t("ミュート");
+    slider.valueAsNumber = media.muted ? 0 : Math.round(media.volume * 100);
+    value.value = slider.value + "%";
+    slider.setAttribute("aria-valuetext", value.value);
+  }
+
+  // Keep native activation and range adjustments out of playback shortcuts.
+  mute.addEventListener("keydown", (event) => {
+    if (event.key === " " || event.key === "Enter") event.stopPropagation();
+  });
+  slider.addEventListener("keydown", (event) => {
+    if (
+      event.key.startsWith("Arrow") ||
+      ["Home", "End", "PageUp", "PageDown"].includes(event.key)
+    ) {
+      event.stopPropagation();
+    }
+  });
+  mute.addEventListener("click", () => {
+    media.muted = !media.muted;
+    render();
+  });
+  slider.addEventListener("input", () => {
+    media.volume = slider.valueAsNumber / 100;
+    media.muted = false;
+    render();
+  });
+  media.addEventListener("volumechange", render);
+  render();
+
+  function setDisabled(disabled: boolean) {
+    mute.disabled = disabled;
+    slider.disabled = disabled;
+  }
+  function dispose() {
+    media.removeEventListener("volumechange", render);
+    element.remove();
+  }
+  return { element, setDisabled, dispose };
 }
 
 type KeyOptions = {
