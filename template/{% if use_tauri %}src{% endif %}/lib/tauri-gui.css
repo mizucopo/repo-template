@@ -174,15 +174,23 @@ dialog.gui-settings {
   gap: 0.55rem;
 }
 
-dialog.gui-confirm {
+dialog.gui-confirm,
+dialog.gui-notice {
   width: 384px;
   padding: calc(1.5 * var(--gui-space));
 }
 
+.gui-message {
+  margin: var(--gui-space) 0 0;
+}
+
 .gui-actions {
-  flex-wrap: wrap;
-  justify-content: end;
+  justify-content: space-between;
   margin-top: calc(2 * var(--gui-space));
+}
+
+.gui-notice .gui-actions {
+  justify-content: center;
 }
 
 button.gui-button,

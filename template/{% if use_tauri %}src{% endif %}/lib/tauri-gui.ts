@@ -198,6 +198,18 @@ export function createApiKeyField({ id, label, help, test, translate: t = japane
   return { element, input, setValue };
 }
 
+type DialogContent = {
+  title: string;
+  message?: string;
+};
+
+type ConfirmOptions = DialogContent & {
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+};
+
 type GuiOptions = {
   main: HTMLElement;
   header: HTMLElement;
@@ -229,31 +241,75 @@ export function mountGui({ main, header, settings, version, translate: t = japan
     main.append(badge);
   }
 
-  const confirmation = node("dialog", "gui-dialog gui-confirm");
-  const question = t("処理を中止しますか？");
-  confirmation.setAttribute("aria-label", question);
-  const actions = node("div", "gui-actions");
-  const resume = button(t("続ける"));
-  resume.autofocus = true;
-  const stop = button(t("中止する"), "gui-danger");
-  actions.append(resume, stop);
-  confirmation.append(node("h2", "gui-heading", question), actions);
-  document.body.append(confirmation);
+  const dialogs = new Set<HTMLDialogElement>();
+  let messageId = 0;
+  function showDialog(
+    { title, message }: DialogContent,
+    dismissLabel: string,
+    execute?: HTMLButtonElement,
+  ) {
+    const dialog = node("dialog", execute ? "gui-dialog gui-confirm" : "gui-dialog gui-notice");
+    dialog.setAttribute("aria-label", title);
+    dialog.append(node("h2", "gui-heading", title));
+    if (message) {
+      const description = node("p", "gui-message", message);
+      description.id = "gui-message-" + ++messageId;
+      dialog.setAttribute("aria-describedby", description.id);
+      dialog.append(description);
+    }
+    const actions = node("footer", "gui-actions");
+    const dismiss = button(dismissLabel);
+    dismiss.autofocus = true;
+    dismiss.addEventListener("click", () => dialog.close());
+    actions.append(dismiss);
+    if (execute) actions.append(execute);
+    dialog.append(actions);
+    dialog.addEventListener("close", () => {
+      dialogs.delete(dialog);
+      dialog.remove();
+    });
+    dialogs.add(dialog);
+    document.body.append(dialog);
+    dialog.showModal();
+    return dialog;
+  }
+
+  function confirm(options: ConfirmOptions) {
+    const execute = button(options.confirmLabel, options.danger ? "gui-danger" : "gui-primary");
+    const dialog = showDialog(options, options.cancelLabel ?? t("キャンセル"), execute);
+    execute.addEventListener("click", () => {
+      if (!dialog.open) return;
+      dialog.close();
+      options.onConfirm();
+    });
+    return dialog;
+  }
+
+  function notify(content: DialogContent) {
+    return showDialog(content, t("OK"));
+  }
 
   let stopAction: (() => void) | undefined;
+  let stopDialog: HTMLDialogElement | undefined;
   function setStopAction(action: (() => void) | undefined) {
-    if (confirmation.open) confirmation.close();
+    stopDialog?.close();
+    stopDialog = undefined;
     stopAction = action;
   }
   function confirmStop() {
-    if (stopAction && !document.querySelector("dialog[open]")) confirmation.showModal();
+    if (!stopAction || document.querySelector("dialog[open]")) return;
+    stopDialog = confirm({
+      title: t("処理を中止しますか？"),
+      cancelLabel: t("続ける"),
+      confirmLabel: t("中止する"),
+      danger: true,
+      onConfirm() {
+        const action = stopAction;
+        setStopAction(undefined);
+        action?.();
+      },
+    });
   }
-  resume.addEventListener("click", () => confirmation.close());
-  stop.addEventListener("click", () => {
-    const action = stopAction;
-    setStopAction(undefined);
-    action?.();
-  });
 
   // Native cancellation can restore focus to the workspace before the key is released.
   let escapeHeld = false;
@@ -289,10 +345,14 @@ export function mountGui({ main, header, settings, version, translate: t = japan
     window.removeEventListener("keydown", handleEscape, true);
     window.removeEventListener("keyup", handleEscape, true);
     window.removeEventListener("blur", releaseEscape);
-    confirmation.remove();
+    for (const dialog of dialogs) {
+      dialog.close();
+      dialog.remove();
+    }
+    dialogs.clear();
     settingsButton?.remove();
     settingsDialog?.remove();
     badge.remove();
   }
-  return { settingsButton, settingsDialog, setStopAction, confirmStop, dispose };
+  return { settingsButton, settingsDialog, confirm, notify, setStopAction, confirmStop, dispose };
 }

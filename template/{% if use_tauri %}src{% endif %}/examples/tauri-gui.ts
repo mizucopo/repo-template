@@ -62,6 +62,13 @@ const gui = mountGui({
   ...(options.has("no-settings") ? {} : { settings }),
 });
 
+settings.querySelector("#about")!.addEventListener("click", () => {
+  gui.notify({
+    title: "音声変換の見本",
+    message: "変換と疎通テストは模擬動作です。ファイル処理や外部通信は行いません。",
+  });
+});
+
 function showProgress() {
   percent.textContent = showPercent.checked ? progress.value + "%" : "";
 }

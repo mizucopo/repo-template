@@ -131,18 +131,17 @@ class NodeCommonizationTest(unittest.TestCase):
         styles = (project / "dist/assets").glob("*.css")
         self.assertTrue(any("#app-update-dialog" in path.read_text() for path in styles))
 
-    def test_preview_volume_keyboard_and_layout_in_chrome(self):
+    def test_tauri_gui_keyboard_and_layout_in_chrome(self):
         chrome = (shutil.which("google-chrome")
                   or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         if not Path(chrome).is_file():
             self.skipTest("Google Chrome is required for native key and layout checks")
-        project, _ = self.render("preview", TAURI)
+        project, _ = self.render("gui", TAURI)
         # Use the runner's Chrome. Keep browser tooling out of generated dependencies.
         self.npm(project, "install", "--no-save", "--no-audit", "--no-fund", "--ignore-scripts",
                  "playwright-core@1.63.0")
-        shutil.copyfile(ROOT / "template_tests/fixtures/preview-volume.mjs",
-                        project / "preview-volume.mjs")
-        subprocess.run(["node", "preview-volume.mjs", chrome], cwd=project, check=True, timeout=60)
+        shutil.copyfile(ROOT / "template_tests/fixtures/tauri-gui.mjs", project / "tauri-gui.mjs")
+        subprocess.run(["node", "tauri-gui.mjs", chrome], cwd=project, check=True, timeout=60)
 
     def test_chrome_check_validates_only_content_scripts_after_postbuild(self):
         project, package = self.render("extension", CHROME)

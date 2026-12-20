@@ -170,6 +170,65 @@ it("leaves speaker and slider keys to the native controls before playback shortc
   volume.dispose();
 });
 
+it("only performs the named action on explicit confirmation", () => {
+  const onConfirm = vi.fn();
+  function open() {
+    gui.confirm({
+      title: "上書きしますか？",
+      message: "<demo>.mp3",
+      confirmLabel: "上書きする",
+      onConfirm,
+    });
+    return document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  }
+
+  const dialog = open();
+  expect(dialog.getAttribute("aria-label")).toBe("上書きしますか？");
+  const description = document.getElementById(dialog.getAttribute("aria-describedby")!);
+  expect(description?.textContent).toBe("<demo>.mp3");
+  const buttons = [...dialog.querySelectorAll("button")];
+  expect(buttons.map((button) => button.textContent)).toEqual(["キャンセル", "上書きする"]);
+  expect(buttons[0]!.autofocus).toBe(true);
+  expect(buttons[1]!.classList.contains("gui-primary")).toBe(true);
+  buttons[0]!.click();
+  expect(dialog.open).toBe(false);
+  const cancelled = open();
+  escape();
+  expect(cancelled.open).toBe(false);
+  buttons[1]!.click();
+  expect(onConfirm).not.toHaveBeenCalled();
+
+  const accepted = open();
+  const execute = accepted.querySelector<HTMLButtonElement>("button.gui-primary")!;
+  execute.click();
+  execute.click();
+  expect(onConfirm).toHaveBeenCalledOnce();
+  expect(accepted.open).toBe(false);
+});
+
+it("dismisses only the notice above a confirmation and cancels pending actions on disposal", () => {
+  const onConfirm = vi.fn();
+  gui.confirm({ title: "削除しますか？", confirmLabel: "削除する", danger: true, onConfirm });
+  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  const execute = dialog.querySelector<HTMLButtonElement>("button.gui-danger")!;
+  for (const dismiss of ["OK", "Escape"]) {
+    gui.notify({ title: "お知らせ" });
+    const notice = document.querySelector<HTMLDialogElement>("dialog.gui-notice[open]")!;
+    const buttons = notice.querySelectorAll("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.textContent).toBe("OK");
+    expect(buttons[0]!.autofocus).toBe(true);
+    if (dismiss === "OK") buttons[0]!.click();
+    else escape();
+    expect(notice.open).toBe(false);
+    expect(dialog.open).toBe(true);
+  }
+  gui.dispose();
+  expect(document.querySelector("dialog")).toBeNull();
+  execute.click();
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
 it("routes Esc to only the top modal, then settings, then a cancellable job", () => {
   const background = vi.fn();
   main.addEventListener("keydown", background);
@@ -193,20 +252,25 @@ it("routes Esc to only the top modal, then settings, then a cancellable job", ()
   escape();
   expect(confirmation.open).toBe(false);
   gui.confirmStop();
-  const [resume, cancel] = confirmation.querySelectorAll("button");
-  expect(resume!.textContent).toBe("続ける");
-  resume!.click();
-  expect(confirmation.open).toBe(false);
+  const resume = document.querySelector<HTMLButtonElement>("dialog[open] button")!;
+  expect(resume.textContent).toBe("続ける");
+  resume.click();
+  expect(document.querySelector("dialog[open]")).toBeNull();
   expect(stop).not.toHaveBeenCalled();
   expect(background).not.toHaveBeenCalled();
   escape();
-  cancel!.click();
+  document.querySelector<HTMLButtonElement>("dialog[open] .gui-danger")!.click();
   expect(stop).toHaveBeenCalledOnce();
-  expect(confirmation.open).toBe(false);
+  expect(document.querySelector("dialog[open]")).toBeNull();
   gui.setStopAction(stop);
   escape();
+  const pending = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  gui.notify({ title: "処理が完了しました" });
   gui.setStopAction(undefined);
-  expect(confirmation.open).toBe(false);
+  expect(pending.open).toBe(false);
+  expect(document.querySelector("dialog[open]")?.textContent).toContain("処理が完了しました");
+  escape();
+  expect(background).not.toHaveBeenCalled();
   escape();
   expect(background).toHaveBeenCalledTimes(2);
   main.removeEventListener("keydown", background);
