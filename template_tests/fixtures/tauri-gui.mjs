@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+
+async function checkDialogs(page) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const state = page.locator("#state");
+  const confirm = page.getByRole("dialog", { name: "処理を中止しますか？" });
+  const notice = page.getByRole("dialog", { name: "音声変換の見本" });
+  const focused = (target) => target.evaluate((element) => element === document.activeElement);
+  const colors = (target) =>
+    target.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.backgroundColor, style.color, style.borderColor];
+    });
+
+  await button("変換を開始").click();
+  await button("中止").click();
+  await page.mouse.move(0, 0);
+  assert.deepEqual(await confirm.getByRole("button").allTextContents(), ["続ける", "中止する"]);
+  assert.ok(await focused(button("続ける")));
+  const footer = await confirm.locator("footer").boundingBox();
+  const left = await button("続ける").boundingBox();
+  const right = await button("中止する").boundingBox();
+  assert.equal(left.x, footer.x);
+  assert.equal(right.x + right.width, footer.x + footer.width);
+  assert.equal(left.y, right.y);
+  const neutral = await colors(button("続ける"));
+  assert.notEqual((await colors(button("中止する")))[0], neutral[0]);
+  await button("続ける").click();
+  assert.equal(await state.textContent(), "変換中");
+  await page.keyboard.press("Escape");
+  await confirm.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await confirm.isVisible(), false);
+  assert.equal(await state.textContent(), "変換中");
+
+  await button("設定").click();
+  for (const dismiss of ["OK", "Escape"]) {
+    await button("見本について").click();
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await notice.getByRole("button").allTextContents(), ["OK"]);
+    const ok = button("OK");
+    assert.ok(await focused(ok));
+    assert.deepEqual(await colors(ok), neutral);
+    const area = await notice.boundingBox();
+    const box = await ok.boundingBox();
+    assert.ok(Math.abs(box.x + box.width / 2 - area.x - area.width / 2) < 1);
+    if (dismiss === "OK") await ok.click();
+    else await page.keyboard.press("Escape");
+    assert.equal(await notice.isVisible(), false);
+    assert.ok(await focused(button("見本について")));
+    assert.equal(await state.textContent(), "変換中");
+  }
+  await page.keyboard.press("Escape");
+  await button("中止").click();
+  await button("中止する").click();
+  assert.equal(await state.textContent(), "変換を中止しました");
+}
+
+const server = await createServer({
+  configFile: false,
+  server: { host: "127.0.0.1", port: 0, hmr: false },
+});
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({ executablePath: process.argv[2] });
+  const page = await browser.newPage();
+  const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
+  const volume = page.locator(".gui-volume");
+  const mute = volume.getByRole("button", { name: "プレビューのミュート" });
+  const slider = volume.getByRole("slider", { name: "プレビュー音量" });
+  await page.goto(example);
+  await page.getByRole("button", { name: "設定", exact: true }).waitFor();
+  assert.equal(await volume.count(), 0);
+  // Browsers can group dialogs opened without intervening user activation.
+  await page.evaluate(() => {
+    document.querySelector("#start").click();
+    document.querySelector("#stop").click();
+    document.querySelector("#about").click();
+    document.querySelector("#about").click();
+  });
+  const titles = page.locator("dialog[open] h2");
+  const stack = ["処理を中止しますか？", "音声変換の見本", "音声変換の見本"];
+  assert.deepEqual(await titles.allTextContents(), stack);
+  while (stack.length) {
+    await page.keyboard.press("Escape");
+    stack.pop();
+    assert.deepEqual(await titles.allTextContents(), stack);
+  }
+  assert.equal(await page.locator("#state").textContent(), "変換中");
+  await page.reload();
+  await checkDialogs(page);
+  await page.setViewportSize({ width: 320, height: 600 });
+  await checkDialogs(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(example + "?preview");
+  await slider.waitFor();
+
+  // jsdom cannot measure real boxes or perform native keyboard activation.
+  const boxes = () =>
+    volume
+      .locator("button, svg, input, output")
+      .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+  const initial = await boxes();
+  assert.ok(initial[0].width >= 42 && initial[0].height >= 42);
+  assert.ok(initial[2].width > 100);
+  const value = volume.locator("output");
+  assert.ok(await value.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  async function check(percent, muted) {
+    assert.equal(await slider.inputValue(), String(percent));
+    assert.equal(await value.textContent(), percent + "%");
+    assert.equal(await mute.getAttribute("aria-pressed"), String(muted));
+    assert.equal(await mute.locator(".gui-slash").isVisible(), muted);
+    assert.deepEqual(await boxes(), initial);
+  }
+
+  await check(100, false);
+  await mute.click();
+  await check(0, true);
+  await mute.press("Space");
+  await check(100, false);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Home");
+  await check(0, false);
+  await page.keyboard.press("ArrowRight");
+  await check(1, false);
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await check(0, true);
+  await page.keyboard.press("Space");
+  await check(1, false);
+} finally {
+  await browser?.close();
+  await server.close();
+}

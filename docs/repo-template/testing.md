@@ -16,9 +16,12 @@ python3 -m template_tests.run_template_tests --pr-shard 1
 python3 -m template_tests.run_template_tests --jobs 3
 ```
 
-### Tauri のプレビュー音量
+### Tauri の確認・通知ダイアログとプレビュー音量
 
-生成先の音量部品を Vitest で検査し、音量の復帰と再生・シーク用ショートカットとの干渉を確認します。Google Chrome がある環境では、[操作見本のブラウザテスト](../../template_tests/fixtures/preview-volume.mjs) でクリックとキー入力を行い、ミュート前後と 0%・100% で各要素の位置と寸法を比較します。Chrome がない環境ではブラウザテストだけをスキップします。Playwright はテスト用の一時プロジェクトにのみインストールします。
+生成先の共通部品を Vitest で検査します。Google Chrome がある環境では、[操作見本のブラウザテスト](../../template_tests/fixtures/tauri-gui.mjs) でもクリックとキー入力を行います。Chrome がない環境ではブラウザテストだけをスキップします。Playwright はテスト用の一時プロジェクトにのみインストールします。
+
+- 確認と通知は通常幅と幅 320px でボタンの位置・色・初期フォーカスを比較します。中止の明示的な実行だけが変換を止め、通知を「OK」や Esc で閉じても背後の設定が開いたままになることを確認します。
+- プレビュー音量は音量の復帰と再生・シーク用ショートカットとの干渉を確認し、ミュート前後と 0%・100% で各要素の位置と寸法を比較します。
 
 ```sh
 python3 -m unittest template_tests.test_node_commonization
