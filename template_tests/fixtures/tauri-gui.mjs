@@ -36,6 +36,35 @@ async function checkStartupEscape(browser, example) {
   await page.close();
 }
 
+async function checkYesNo(browser, example) {
+  for (const [language, locale, title, no, yes] of [
+    ["ja", "en-US", "変換を開始しますか？", "いいえ", "はい"],
+    ["en", "ja-JP", "Start conversion?", "No", "Yes"],
+  ]) {
+    // The browser locale deliberately differs from the example's display language.
+    const page = await browser.newPage({ locale });
+    await page.goto(example + "?confirm=" + language);
+    const start = page.getByRole("button", { name: "変換を開始" });
+    const dialog = page.getByRole("dialog", { name: title });
+    const buttons = dialog.getByRole("button");
+    const state = page.locator("#state");
+    await start.click();
+    await dialog.waitFor();
+    assert.deepEqual(await buttons.allTextContents(), [no, yes]);
+    assert.ok(await buttons.first().evaluate((button) => button === document.activeElement));
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.isVisible(), false);
+    assert.equal(await state.textContent(), "待機中");
+    await start.click();
+    await buttons.first().click();
+    assert.equal(await state.textContent(), "待機中");
+    await start.click();
+    await buttons.last().click();
+    assert.equal(await state.textContent(), "変換中");
+    await page.close();
+  }
+}
+
 async function checkDialogs(page) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = page.locator("#state");
@@ -148,6 +177,7 @@ try {
   const page = await browser.newPage();
   const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
   await checkStartupEscape(browser, example);
+  await checkYesNo(browser, example);
   const volume = page.locator(".gui-volume");
   const mute = volume.getByRole("button", { name: "プレビューのミュート" });
   const slider = volume.getByRole("slider", { name: "プレビュー音量" });
