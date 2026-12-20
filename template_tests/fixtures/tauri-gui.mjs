@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
+async function checkStarter(browser, url) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    // A project may change its heading independently of the generated entry point.
+    window.addEventListener("DOMContentLoaded", () => document.querySelector(".intro")?.remove());
+    window.isTauri = true;
+    window.checks = 0;
+    window.__TAURI_INTERNALS__ = {
+      async invoke(command) {
+        if (command === "plugin:app|version") {
+          if (location.search) throw new Error("Version unavailable");
+          return "1.2.3";
+        }
+        if (command === "check_update") window.checks++;
+        return null;
+      },
+    };
+  });
+  for (const query of ["", "?no-version"]) {
+    await page.goto(url + query);
+    assert.equal(await page.evaluate(() => window.checks), 1);
+    if (!query) {
+      await page.getByRole("button", { name: /新しいバージョンを確認/ }).click();
+      await page.getByRole("dialog", { name: "最新版を使用しています" }).waitFor();
+      assert.equal(await page.evaluate(() => window.checks), 2);
+    }
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkStartupEscape(browser, example) {
   const page = await browser.newPage();
   // Evaluating JS through Playwright before Esc can grant user activation and
@@ -62,6 +95,71 @@ async function checkYesNo(browser, example) {
     await buttons.last().click();
     assert.equal(await state.textContent(), "変換中");
     await page.close();
+  }
+}
+
+async function checkManualUpdates(page, example) {
+  const settings = page.locator(".gui-settings[open]");
+  const version = page.getByRole("button", { name: /新しいバージョンを確認.*v1\.2\.3/ });
+  const tip = page.locator(".gui-version .gui-tip");
+  const notice = page.locator(".gui-notice[open]");
+  const update = page.locator("#app-update-dialog[open]");
+  for (const layout of ["long-settings", "no-settings"]) {
+    const hasSettings = layout === "long-settings";
+    for (const result of ["current", "error", "available"]) {
+      await page.goto(example + "?" + layout + "&update=" + result);
+      if (hasSettings) await page.getByRole("button", { name: "設定", exact: true }).click();
+      const parent = hasSettings ? ".gui-settings-body" : "main";
+      assert.equal(await page.locator(".gui-version").count(), 1);
+      assert.equal(await page.locator(parent + " > .gui-version:last-child").count(), 1);
+      if (hasSettings) {
+        assert.ok(await settings.evaluate((el) => el.scrollHeight > el.clientHeight));
+      }
+      await version.hover();
+      assert.equal(await version.textContent(), "v1.2.3");
+      assert.equal(await tip.textContent(), "新しいバージョンを確認");
+      const box = await version.boundingBox();
+      const hint = await tip.boundingBox();
+      const bounds = await (hasSettings ? settings : page.locator("main")).boundingBox();
+      assert.ok(hint && hint.y + hint.height <= box.y && hint.x >= bounds.x);
+      const right = bounds.x + bounds.width - box.x - box.width;
+      const bottom = bounds.y + bounds.height - box.y - box.height;
+      assert.ok(right >= 0 && right < 40 && bottom >= 0 && bottom < 40);
+      await version.focus();
+      await page.mouse.move(0, 0);
+      assert.equal(await tip.isVisible(), false);
+      assert.deepEqual(await version.boundingBox(), box);
+
+      if (result === "current") await version.click();
+      else await version.press(result === "error" ? "Enter" : "Space");
+      if (result === "available") {
+        await update.waitFor();
+        assert.deepEqual(await update.locator("dd").allTextContents(), ["1.2.3", "1.3.0"]);
+        assert.deepEqual(await update.getByRole("button").allTextContents(), [
+          "あとで",
+          "このバージョンはスキップ",
+          "ダウンロード",
+        ]);
+        assert.equal(await update.locator("button:focus").textContent(), "あとで");
+        await page.keyboard.press("Escape");
+      } else {
+        const current = result === "current";
+        assert.equal(
+          await notice.locator("h2").textContent(),
+          current ? "最新版を使用しています" : "バージョンを確認できませんでした",
+        );
+        if (current) {
+          assert.equal(await notice.locator("p").textContent(), "現在のバージョン：v1.2.3");
+          await notice.getByRole("button", { name: "OK" }).click();
+        } else {
+          await page.keyboard.press("Escape");
+        }
+      }
+      assert.equal(await notice.count(), 0);
+      assert.equal(await update.count(), 0);
+      assert.equal(await settings.count(), hasSettings ? 1 : 0);
+      assert.ok(await version.evaluate((el) => el === document.activeElement));
+    }
   }
 }
 
@@ -176,6 +274,7 @@ try {
   browser = await chromium.launch({ executablePath: process.argv[2] });
   const page = await browser.newPage();
   const example = server.resolvedUrls.local[0] + "src/examples/tauri-gui.html";
+  await checkStarter(browser, server.resolvedUrls.local[0]);
   await checkStartupEscape(browser, example);
   await checkYesNo(browser, example);
   const volume = page.locator(".gui-volume");
@@ -204,7 +303,9 @@ try {
   await checkDialogs(page);
   await page.setViewportSize({ width: 320, height: 600 });
   await checkDialogs(page);
+  await checkManualUpdates(page, example);
   await page.setViewportSize({ width: 1280, height: 720 });
+  await checkManualUpdates(page, example);
   await page.goto(example + "?preview");
   await slider.waitFor();
 

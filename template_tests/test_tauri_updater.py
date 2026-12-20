@@ -79,6 +79,8 @@ class TauriZipDownloadTest(unittest.TestCase):
 
     def test_unpublished_app_does_not_check_for_downloads(self):
         project = self.render("release_type=none")
+        for path in ("src/main.ts", "src/examples/tauri-gui.ts"):
+            self.assertNotIn("startUpdater", (project / path).read_text())
         for path in ("src/lib/updater.ts", "src/lib/update-dialog.ts", "src-tauri/src/update_commands.rs",
                      "tests/updater.test.ts", "docs/tauri-updater.md"):
             self.assertFalse((project / path).exists(), path)
