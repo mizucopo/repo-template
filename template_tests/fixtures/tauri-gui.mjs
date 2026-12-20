@@ -65,6 +65,71 @@ async function checkYesNo(browser, example) {
   }
 }
 
+async function checkManualUpdates(page, example) {
+  const settings = page.locator(".gui-settings[open]");
+  const version = page.getByRole("button", { name: /新しいバージョンを確認.*v1\.2\.3/ });
+  const tip = page.locator(".gui-version .gui-tip");
+  const notice = page.locator(".gui-notice[open]");
+  const update = page.locator("#app-update-dialog[open]");
+  for (const layout of ["long-settings", "no-settings"]) {
+    const hasSettings = layout === "long-settings";
+    for (const result of ["current", "error", "available"]) {
+      await page.goto(example + "?" + layout + "&update=" + result);
+      if (hasSettings) await page.getByRole("button", { name: "設定", exact: true }).click();
+      const parent = hasSettings ? ".gui-settings-body" : "main";
+      assert.equal(await page.locator(".gui-version").count(), 1);
+      assert.equal(await page.locator(parent + " > .gui-version:last-child").count(), 1);
+      if (hasSettings) {
+        assert.ok(await settings.evaluate((el) => el.scrollHeight > el.clientHeight));
+      }
+      await version.hover();
+      assert.equal(await version.textContent(), "v1.2.3");
+      assert.equal(await tip.textContent(), "新しいバージョンを確認");
+      const box = await version.boundingBox();
+      const hint = await tip.boundingBox();
+      const bounds = await (hasSettings ? settings : page.locator("main")).boundingBox();
+      assert.ok(hint && hint.y + hint.height <= box.y && hint.x >= bounds.x);
+      const right = bounds.x + bounds.width - box.x - box.width;
+      const bottom = bounds.y + bounds.height - box.y - box.height;
+      assert.ok(right >= 0 && right < 40 && bottom >= 0 && bottom < 40);
+      await version.focus();
+      await page.mouse.move(0, 0);
+      assert.equal(await tip.isVisible(), false);
+      assert.deepEqual(await version.boundingBox(), box);
+
+      if (result === "current") await version.click();
+      else await version.press(result === "error" ? "Enter" : "Space");
+      if (result === "available") {
+        await update.waitFor();
+        assert.deepEqual(await update.locator("dd").allTextContents(), ["1.2.3", "1.3.0"]);
+        assert.deepEqual(await update.getByRole("button").allTextContents(), [
+          "あとで",
+          "このバージョンはスキップ",
+          "ダウンロード",
+        ]);
+        assert.equal(await update.locator("button:focus").textContent(), "あとで");
+        await page.keyboard.press("Escape");
+      } else {
+        const current = result === "current";
+        assert.equal(
+          await notice.locator("h2").textContent(),
+          current ? "最新版を使用しています" : "バージョンを確認できませんでした",
+        );
+        if (current) {
+          assert.equal(await notice.locator("p").textContent(), "現在のバージョン：v1.2.3");
+          await notice.getByRole("button", { name: "OK" }).click();
+        } else {
+          await page.keyboard.press("Escape");
+        }
+      }
+      assert.equal(await notice.count(), 0);
+      assert.equal(await update.count(), 0);
+      assert.equal(await settings.count(), hasSettings ? 1 : 0);
+      assert.ok(await version.evaluate((el) => el === document.activeElement));
+    }
+  }
+}
+
 async function checkDialogs(page) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = page.locator("#state");
@@ -204,7 +269,9 @@ try {
   await checkDialogs(page);
   await page.setViewportSize({ width: 320, height: 600 });
   await checkDialogs(page);
+  await checkManualUpdates(page, example);
   await page.setViewportSize({ width: 1280, height: 720 });
+  await checkManualUpdates(page, example);
   await page.goto(example + "?preview");
   await slider.waitFor();
 
