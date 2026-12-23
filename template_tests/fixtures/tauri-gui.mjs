@@ -163,6 +163,30 @@ async function checkManualUpdates(page, example) {
   }
 }
 
+async function checkDeferredNotice(page, example) {
+  await page.goto(example + "?no-settings&confirm=ja");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const titles = page.locator("dialog[open] h2");
+  for (const choice of ["いいえ", "はい"]) {
+    // Open the confirmation before the mocked IPC response reaches the updater.
+    await page.evaluate(() => {
+      document.querySelector(".gui-version button").click();
+      document.querySelector("#start").click();
+    });
+    assert.deepEqual(await titles.allTextContents(), ["変換を開始しますか？"]);
+    assert.ok(await button("いいえ").evaluate((el) => el === document.activeElement));
+    await button(choice).click();
+    if (choice === "はい") {
+      await button("中止").click();
+      assert.deepEqual(await titles.allTextContents(), ["処理を中止しますか？"]);
+      await button("中止する").click();
+    }
+    await button("OK").waitFor();
+    assert.deepEqual(await titles.allTextContents(), ["最新版を使用しています"]);
+    await button("OK").click();
+  }
+}
+
 async function checkDialogs(page) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = page.locator("#state");
@@ -306,6 +330,7 @@ try {
   await checkManualUpdates(page, example);
   await page.setViewportSize({ width: 1280, height: 720 });
   await checkManualUpdates(page, example);
+  await checkDeferredNotice(page, example);
   await page.goto(example + "?preview");
   await slider.waitFor();
 
