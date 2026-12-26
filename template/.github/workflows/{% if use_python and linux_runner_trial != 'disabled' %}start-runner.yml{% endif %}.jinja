@@ -1,0 +1,114 @@
+{% from "includes/action_pins.yml.jinja" import action -%}
+{% from "includes/python_quality_steps.yml.jinja" import quality_steps -%}
+name: Linux Runner Trial
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: linux-runner-trial
+  cancel-in-progress: false
+
+jobs:
+  start:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected == true &&
+      github.event.repository.default_branch == 'main' &&
+      github.event.repository.visibility == 'private' &&
+      github.event.repository.private == true &&
+      github.repository_id != '' && github.repository_id == vars.LINUX_RUNNER_TRIAL_REPOSITORY_ID &&
+      github.repository == vars.LINUX_RUNNER_TRIAL_REPOSITORY
+    runs-on: ubuntu-latest
+    environment: runner-start
+    permissions:
+      id-token: write
+    timeout-minutes: 5
+{% raw %}    outputs:
+      label: ${{ steps.start.outputs.label }}
+      attempt: ${{ steps.start.outputs.attempt }}
+    steps:
+      - name: Validate the trial destination before connecting
+        shell: bash
+        env:
+          CLIENT_ID: ${{ vars.TS_CLIENT_ID }}
+          AUDIENCE: ${{ vars.TS_AUDIENCE }}
+          TAG: ${{ vars.TS_TAG }}
+          HOST: ${{ vars.RUNNER_TAILSCALE_IP }}
+          START_USER: ${{ vars.RUNNER_START_USER }}
+          LABEL: ${{ vars.RUNNER_LABEL }}
+          HAS_KEYS: ${{ secrets.RUNNER_HOST_PUBLIC_KEY != '' && secrets.RUNNER_START_KEY != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$RUNNER_ENVIRONMENT" == github-hosted ]] || exit 1
+          [[ -n "$CLIENT_ID" && -n "$AUDIENCE" && "$TAG" =~ ^tag:[a-z][a-z0-9-]*$ ]] || exit 1
+          octet='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+          [[ "$HOST" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.$octet\.$octet$ ]] || exit 1
+          [[ "$HAS_KEYS" == true && "$START_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || exit 1
+          [[ "$START_USER" != root ]] || exit 1
+          [[ "$LABEL" =~ ^[a-z][a-z0-9_-]{0,62}$ ]] || exit 1
+          case "$LABEL" in
+            self-hosted|linux|x64|arm|arm64|ubuntu*|windows*|macos*) exit 1 ;;
+          esac
+
+{% endraw %}      - uses: {{ action('tailscale/github-action') }}
+{% raw %}        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: ${{ vars.TS_TAG }}
+          args: --accept-dns=false --accept-routes=false
+          use-cache: 'false'
+          log-mode: quiet
+
+      - name: Start one runner and wait for it to be online and idle
+        id: start
+        shell: bash
+        env:
+          HOST: ${{ vars.RUNNER_TAILSCALE_IP }}
+          START_USER: ${{ vars.RUNNER_START_USER }}
+          LABEL: ${{ vars.RUNNER_LABEL }}
+          HOST_KEY: ${{ secrets.RUNNER_HOST_PUBLIC_KEY }}
+          START_KEY: ${{ secrets.RUNNER_START_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}$ ]] || exit 1
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$START_KEY" > "$dir/key"
+          printf 'runner-start %s\n' "$HOST_KEY" > "$dir/known_hosts"
+          unset START_KEY HOST_KEY
+          # The forced command returns zero only for this new, online, idle registration.
+          ssh -nT -F /dev/null -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o IdentityAgent=none -o PreferredAuthentications=publickey \
+            -o ConnectTimeout=15 -o ClearAllForwardings=yes -o HostKeyAlias=runner-start \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$dir/known_hosts" "$START_USER@$HOST" start
+          printf 'label=%s\nattempt=%s\n' "$LABEL" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  trial:
+    needs: start
+    if: >-
+      needs.start.result == 'success' && needs.start.outputs.label != '' &&
+      needs.start.outputs.attempt == github.run_attempt
+    runs-on: ${{ needs.start.outputs.label }}
+{% endraw %}{% if linux_runner_trial == 'python' %}    permissions:
+      contents: read
+    timeout-minutes: 30
+{% else %}    timeout-minutes: 5
+{% endif %}    steps:
+      - name: Check the isolated Linux runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" -ne 0
+          test ! -S /var/run/docker.sock
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+{% if linux_runner_trial == 'python' %}
+{{ quality_steps() }}
+{% endif -%}
