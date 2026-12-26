@@ -527,6 +527,8 @@ class ReleaseTemplateTest(unittest.TestCase):
                 root = self.render(*answers)
                 guide = root / "CONTRIBUTING.md"
                 self.assertTrue(guide.is_file())
+                self.assertIn("](docs/agents/commits.md)", guide.read_text())
+                self.assertTrue((root / "docs/agents/commits.md").is_file())
                 publication = any(a.startswith("release_type=") and a != "release_type=none" for a in answers)
                 readers = [root / "AGENTS.md", root / ".github/pull_request_template.md"]
                 if any(a.startswith("homebrew_tap_repository=") for a in answers):
