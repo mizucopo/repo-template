@@ -16,10 +16,15 @@
     'docker/setup-buildx-action': 'f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1',
     'docker/setup-qemu-action': '99012661954931238ded8c8b007157a8430204e1 # v4.4.0',
 } %}
+{# Only trial participants need the additional Dependabot exclusion. #}
+{% set trial_action_pins = {
+    'tailscale/github-action': '064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0',
+} %}
+{% set actions_with_trial = dict(action_pins, **trial_action_pins) %}
 {# Used only by repo-template CI. Keep these out of generated Dependabot exclusions. #}
 {% set template_only_action_pins = {
     'github/codeql-action': '24c54180a607b1449ed407dd24f251e4e9147c8d # v4',
 } %}
 {% macro action(reference) -%}
-    {{ reference }}@{{ action_pins[reference.split('/')[:2] | join('/')] }}
+    {{ reference }}@{{ actions_with_trial[reference.split('/')[:2] | join('/')] }}
 {%- endmacro %}

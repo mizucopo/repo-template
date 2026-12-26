@@ -1,0 +1,38 @@
+# Linux Runner の手動試験
+
+[Linux Runner Trial](../.github/workflows/start-runner.yml) は、保護された既定ブランチ `main` から手動で実行します。試験中も [PR Quality Checks](../.github/workflows/pr-quality-checks.yml) は GitHub-hosted で動きます。試験を必須チェックに加えず、公開・配布・デプロイには使いません。
+
+## 試験を許可する前に
+
+- 非公開で、ワークフローを変更・実行できる人とコードを信頼できるリポジトリに限定します。専用ラベルはアクセス制御になりません。ほかのワークフローや信頼できない PR が登録中の Runner を使える場合は試験を行いません。[GitHub の Self-hosted Runner の注意点](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
+- レビュー済みの `main` を保護し、専用 [Environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) `runner-start` を事前に作成します。デプロイ元は **Selected branches and tags** でブランチ `main` だけを許可し、タグは許可しません。保護ルールが実際に機能することを確認します。
+- [Tailscale の OIDC 連携](https://github.com/tailscale/github-action#usage) は対象リポジトリのこの Environment の発行元・subject・audience に限定します。専用タグの一時ノードに必要な Auth Keys の書き込みだけを許可します。実効的な通信許可を起動先の Tailnet IPv4 の TCP 22 だけに絞り、通常の OpenSSH に接続します。
+- ホスト側では専用の非特権ユーザーと鍵に強制コマンド `start` だけを許可し、端末・転送を禁止します。対象の名前・ID・Private・未アーカイブを再確認し、排他制御の下でそのリポジトリ専用の使い捨て Runner を1件だけ JIT 登録します。**今回の登録 ID が Online かつ未使用と確認できたときだけ SSH を終了コード 0 で完了**させます。重複、照合失敗、時間切れは失敗にします。登録用トークンと JIT 設定は Actions に渡しません。
+- 毎回新しい非 root の Linux 環境を用意します。ホストの Docker ソケット、作業領域、認証情報、キャッシュや既存データを共有せず、ホスト・LAN・NAS・Tailnet への通信を遮断します。DNS・IPv4・IPv6 で実測し、必要な外部通信とリソース上限、終了時の自動破棄を確認します。
+- 疎通には Bash と `id`、品質検査にはさらに各固定 Action に対応する Runner、Git、展開ツール、書き込み可能なツールディレクトリ、`.python-version` の Python と uv を取得・実行できる環境、`uv.lock` とプロジェクト固有の依存が必要です。秘密情報を必要とする検査は対象外です。
+
+## 利用側で設定する値
+
+接続情報を Copier の回答やワークフローに直書きしません。下表の Environment の値はすべて `runner-start` に限定します。設定が済んでから最後にリポジトリ変数を登録します。
+
+| 保存先 | 名前 | 内容 |
+| --- | --- | --- |
+| Environment 変数 | `TS_CLIENT_ID`、`TS_AUDIENCE`、`TS_TAG` | OIDC クライアント ID、対象 audience、`tag:` で始まる専用タグ1個 |
+| Environment 変数 | `RUNNER_TAILSCALE_IP`、`RUNNER_START_USER` | `100.64.0.0/10` の接続先 IPv4 と起動専用の SSH ユーザー |
+| Environment 変数 | `RUNNER_LABEL` | 対象の JIT 登録にだけ付く固有ラベル。小文字英字で始まる英小文字・数字・ハイフン・下線の最大63文字。OS 名や標準ラベルは不可 |
+| Environment Secret | `RUNNER_HOST_PUBLIC_KEY` | 信頼済みの別経路で確認したホスト公開鍵。1行の `ssh-ed25519` と鍵本体のみ |
+| Environment Secret | `RUNNER_START_KEY` | 起動専用の非対話用 OpenSSH 秘密鍵 |
+| リポジトリ変数 | `LINUX_RUNNER_TRIAL_REPOSITORY`、`LINUX_RUNNER_TRIAL_REPOSITORY_ID` | 対象の `owner/repository` と数値 ID。両方の一致で試験を許可 |
+
+## 1回の起動で1ジョブを試す
+
+1. `linux_runner_trial=smoke` を反映した `main` で **Actions → Linux Runner Trial → Run workflow** を実行します。起動ジョブ `start` だけが GitHub-hosted で OIDC と一時接続を使います。起動が失敗・スキップされた場合は `trial` が開始されないことを確認します。
+2. SSH 切断後に `trial` が完走し、起動鍵・OIDC・プライベート通信経路がなく、終了後に登録・コンテナ・専用ネットワーク・作業データが残らないことを確認します。誤ったホスト鍵、同時起動、キャンセル、時間切れも試します。ジョブ内の簡易チェックだけでは隔離を証明できません。
+3. 上記に合格後、作業ブランチで `copier update --trust --defaults --vcs-ref=:current: -d linux_runner_trial=python` を実行し、通常のレビューとマージを経て別の手動実行を開始します。後続は `contents: read` のみで、チェックアウト、Python と uv の準備、`uv sync --locked`、`uv run task check` を行います。
+4. 同じ SHA の GitHub-hosted 版と複数回比較します。終了コード、テスト結果、キャッシュ、初期化、起動分を含む料金と待ち時間、負荷、既存サービスへの影響を記録します。互換性・隔離・安定性と利点を確認するまで通常の CI は切り替えません。
+
+## 停止・復旧
+
+1. `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を外し、待機中・実行中の試験をキャンセルします。通常の検査は引き続き **PR Quality Checks** から実行できます。
+2. 起動は最長5分、後続は疎通5分・品質検査30分です。待機中、SSH 断、キャンセル時もホストが動き続けることがあります。ホスト側の独立した期限で破棄し、残留時は専用の起動口を止め、該当登録 ID と実行環境だけを削除します。Tailnet の一時ノードも確認します。
+3. 原因解消と隔離の再確認後に設定を戻し、**Run workflow** または **Re-run all jobs** で起動からやり直します。後続のみの再実行には前の起動結果を流用しません。待機が残ったらキャンセルしてください。試験を終了する場合は専用鍵と OIDC の許可も無効化し、共通ワークフローの削除はテンプレートでの廃止時に行います。

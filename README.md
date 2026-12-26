@@ -56,6 +56,7 @@ Copier は `template/` 以下だけを生成先に展開します。共通部品
 
 - 初回導入と回答の変更は [利用ガイド](docs/repo-template/usage.md)
 - 回答の意味、既定値、組み合わせの条件は [Copier 設定リファレンス](docs/repo-template/copier-options.md)
+- 非公開リポジトリで通常の Python CI を保ったまま試すには [Linux Runner の手動試験](docs/repo-template/copier-options.md#linux-runner-の手動試験)
 - Tauri の設定画面、API キーの疎通、確認・通知ダイアログ、プレビュー音量の見本と組み込み方は [Tauri GUI ガイド](template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-gui.md%7B%25%20endif%20%25%7D)
 - バージョン管理、配布先、公開条件は [リリースガイド](docs/repo-template/releases.md)
 - 共通設定の検査と構成の移行は [共通ポリシーの導入手順](docs/repo-template-policy-trust.md)

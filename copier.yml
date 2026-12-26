@@ -47,6 +47,13 @@ python_version:
   when: "{{ use_python }}"
   help: "Python バージョン"
 
+linux_runner_trial:
+  type: str
+  choices: [disabled, smoke, python]
+  default: disabled
+  when: "{{ use_python }}"
+  help: "非公開リポジトリの手動 Runner 試験。初回は smoke、疎通・隔離確認後のみ python"
+
 use_rust:
   type: bool
   default: false
