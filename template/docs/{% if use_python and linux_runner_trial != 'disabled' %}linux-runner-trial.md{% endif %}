@@ -1,38 +1,50 @@
 # Linux Runner の手動試験
 
-[Linux Runner Trial](../.github/workflows/start-runner.yml) は、保護された既定ブランチ `main` から手動で実行します。試験中も [PR Quality Checks](../.github/workflows/pr-quality-checks.yml) は GitHub-hosted で動きます。試験を必須チェックに加えず、公開・配布・デプロイには使いません。
+GitHub Free の非公開リポジトリで、既定ブランチ `main` から [Linux Runner Trial](../.github/workflows/start-runner.yml) を手動実行します。通常の [PR Quality Checks](../.github/workflows/pr-quality-checks.yml) は GitHub-hosted のまま維持します。試験を必須チェックに加えず、公開・配布・デプロイには使いません。
 
-## 試験を許可する前に
+## 既存の試験から移行する場合
 
-- 非公開で、ワークフローを変更・実行できる人とコードを信頼できるリポジトリに限定します。専用ラベルはアクセス制御になりません。ほかのワークフローや信頼できない PR が登録中の Runner を使える場合は試験を行いません。[GitHub の Self-hosted Runner の注意点](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)
-- レビュー済みの `main` を保護し、専用 [Environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) `runner-start` を事前に作成します。デプロイ元は **Selected branches and tags** でブランチ `main` だけを許可し、タグは許可しません。保護ルールが実際に機能することを確認します。
-- [Tailscale の OIDC 連携](https://github.com/tailscale/github-action#usage) は対象リポジトリのこの Environment の発行元・subject・audience に限定します。専用タグの一時ノードに必要な Auth Keys の書き込みだけを許可します。実効的な通信許可を起動先の Tailnet IPv4 の TCP 22 だけに絞り、通常の OpenSSH に接続します。
-- ホスト側では専用の非特権ユーザーと鍵に強制コマンド `start` だけを許可し、端末・転送を禁止します。対象の名前・ID・Private・未アーカイブを再確認し、排他制御の下でそのリポジトリ専用の使い捨て Runner を1件だけ JIT 登録します。**今回の登録 ID が Online かつ未使用と確認できたときだけ SSH を終了コード 0 で完了**させます。重複、照合失敗、時間切れは失敗にします。登録用トークンと JIT 設定は Actions に渡しません。
-- 毎回新しい非 root の Linux 環境を用意します。ホストの Docker ソケット、作業領域、認証情報、キャッシュや既存データを共有せず、ホスト・LAN・NAS・Tailnet への通信を遮断します。DNS・IPv4・IPv6 で実測し、必要な外部通信とリソース上限、終了時の自動破棄を確認します。
-- 疎通には Bash と `id`、品質検査にはさらに各固定 Action に対応する Runner、Git、展開ツール、書き込み可能なツールディレクトリ、`.python-version` の Python と uv を取得・実行できる環境、`uv.lock` とプロジェクト固有の依存が必要です。秘密情報を必要とする検査は対象外です。
+1. 先にリポジトリ変数 `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を外し、旧試験を停止します。待機中・実行中の試験をキャンセルし、Runner と一時ノードの破棄を確認します。旧起動口と旧 OIDC の許可を無効化します。
+2. 更新用ブランチで `copier update --trust --defaults --vcs-ref HEAD -d linux_runner_trial=smoke` を実行します。旧版で `python` を選んでいた場合も疎通から確認します。変更内容をレビューしてマージします。
+3. 旧 Environment `runner-start` の設定のうち、下表の非秘密情報だけを確認して再設定します。`RUNNER_LABEL`、`RUNNER_START_USER`、`RUNNER_HOST_PUBLIC_KEY`、`RUNNER_START_KEY` は不要です。SSH 秘密鍵を Repository Secrets に移しません。依存先を確認し、旧鍵・SSH 許可・専用 Environment は管理者の承認を得て撤去します。
 
-## 利用側で設定する値
+## 起動を許可する条件
 
-接続情報を Copier の回答やワークフローに直書きしません。下表の Environment の値はすべて `runner-start` に限定します。設定が済んでから最後にリポジトリ変数を登録します。
+ブランチ保護や Environment がなくても、ワークフローを変更できる人が自分で起動を許可できないようにします。リポジトリ変数は誤起動防止用です。**Tailscale と起動先の両方で、実行元から独立した管理経路で承認**してください。どちらかで条件を検証できなければ試験を中止します。
 
-| 保存先 | 名前 | 内容 |
-| --- | --- | --- |
-| Environment 変数 | `TS_CLIENT_ID`、`TS_AUDIENCE`、`TS_TAG` | OIDC クライアント ID、対象 audience、`tag:` で始まる専用タグ1個 |
-| Environment 変数 | `RUNNER_TAILSCALE_IP`、`RUNNER_START_USER` | `100.64.0.0/10` の接続先 IPv4 と起動専用の SSH ユーザー |
-| Environment 変数 | `RUNNER_LABEL` | 対象の JIT 登録にだけ付く固有ラベル。小文字英字で始まる英小文字・数字・ハイフン・下線の最大63文字。OS 名や標準ラベルは不可 |
-| Environment Secret | `RUNNER_HOST_PUBLIC_KEY` | 信頼済みの別経路で確認したホスト公開鍵。1行の `ssh-ed25519` と鍵本体のみ |
-| Environment Secret | `RUNNER_START_KEY` | 起動専用の非対話用 OpenSSH 秘密鍵 |
-| リポジトリ変数 | `LINUX_RUNNER_TRIAL_REPOSITORY`、`LINUX_RUNNER_TRIAL_REPOSITORY_ID` | 対象の `owner/repository` と数値 ID。両方の一致で試験を許可 |
+- [GitHub OIDC のクレーム](https://docs.github.com/en/actions/reference/security/oidc) を [Tailscale の信頼設定](https://tailscale.com/docs/features/workload-identity-federation) と起動先でそれぞれ照合します。発行元は `https://token.actions.githubusercontent.com`、`aud` は用途別に下表の値、`sub` は対象の実際の subject に完全一致させます。ID を含む形式の違いに注意し、ワイルドカードは使いません。トークンをログや外部デコーダーに出しません。
+- `repository` と `repository_id` は対象の名前と数値 ID、`repository_visibility=private`、`ref=refs/heads/main`、`event_name=workflow_dispatch`、`workflow_ref=OWNER/REPO/.github/workflows/start-runner.yml@refs/heads/main`、`runner_environment=github-hosted` に限定します。`OWNER/REPO` は実際の名前に置き換えます。
+- `workflow_sha` と `sha` はレビューした **マージ後の main の完全なコミット SHA** に固定します。ファイルの blob ID は使いません。main が進んだら旧承認を両側で失効させ、差分・実行権限・排他を再確認してから新しい SHA を両側で承認します。
+- Tailscale は専用タグの一時ノード用 Auth Keys の書き込みに絞り、実効的な通信許可を起動先の Tailnet IPv4 と起動専用 TCP ポートだけに限定します。起動先は Tailnet 内でのみ受け付け、送信元の専用タグも確認します。
+- [Self-hosted Runner の注意点](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)を確認してください。専用ラベルと `concurrency` だけでは他のジョブの取得を防げません。登録から破棄まで、別の実行・待機ジョブ・信頼できない PR が Runner を使えないことを運用と権限の両面で確認します。排他を保証できない環境では実行しません。
 
-## 1回の起動で1ジョブを試す
+## 利用側の設定
 
-1. `linux_runner_trial=smoke` を反映した `main` で **Actions → Linux Runner Trial → Run workflow** を実行します。起動ジョブ `start` だけが GitHub-hosted で OIDC と一時接続を使います。起動が失敗・スキップされた場合は `trial` が開始されないことを確認します。
-2. SSH 切断後に `trial` が完走し、起動鍵・OIDC・プライベート通信経路がなく、終了後に登録・コンテナ・専用ネットワーク・作業データが残らないことを確認します。誤ったホスト鍵、同時起動、キャンセル、時間切れも試します。ジョブ内の簡易チェックだけでは隔離を証明できません。
-3. 上記に合格後、作業ブランチで `copier update --trust --defaults --vcs-ref=:current: -d linux_runner_trial=python` を実行し、通常のレビューとマージを経て別の手動実行を開始します。後続は `contents: read` のみで、チェックアウト、Python と uv の準備、`uv sync --locked`、`uv run task check` を行います。
+次の値をリポジトリの **Settings → Secrets and variables → Actions → Variables** に設定します。接続情報や識別子は Copier の回答やワークフローに書き込みません。起動先の設定を終えてから最後に試験対象の名前と ID を登録します。
+
+| リポジトリ変数 | 値 |
+| --- | --- |
+| `TS_CLIENT_ID`、`TS_AUDIENCE`、`TS_TAG` | Tailscale OIDC クライアント ID、Tailscale が発行した audience、`tag:` で始まる専用タグ1個 |
+| `RUNNER_TAILSCALE_IP`、`RUNNER_TAILSCALE_NODE_ID` | 信頼済みの管理経路で起動先の `tailscale ip -4` で確認した IPv4（`100.64.0.0/10`）と `tailscale status --json` の `Self.ID` |
+| `RUNNER_START_PORT`、`RUNNER_START_AUDIENCE` | 起動専用 TCP ポート（1〜65535）と起動先が検証する専用の `urn:` 形式の audience。`TS_AUDIENCE` との共用は禁止 |
+| `LINUX_RUNNER_TRIAL_REPOSITORY`、`LINUX_RUNNER_TRIAL_REPOSITORY_ID` | 対象の `owner/repository` と数値 ID。両方の一致で試験を有効化 |
+
+## 起動先との取り決め
+
+1. GitHub-hosted の `start` だけが `id-token: write` で Tailscale に一時参加します。Bash、`tailscale whois`、`ip -j route get` で設定・StableID・IPv4・`tailscale0` 経路を確認してから、起動専用の OIDC トークンを取得します。`nc -N` で改行なしのトークンだけを標準入力から送り、送信側を閉じて応答を待ちます。
+2. 起動先は署名・有効期間と上記クレームを検証し、GitHub API で対象の非公開・未アーカイブ状態、既定ブランチと最新 SHA を再確認します。`run_id`、`run_attempt`、`check_run_id` を実行中の単一の `start` と照合します。時計を同期し、短時間で失効する1回限りの承認を消費します。再送・競合・照合失敗時は起動しません。
+3. 対象専用の使い捨て Runner を1件だけ JIT 登録します。**今回の登録 ID が Online かつ未使用**のときだけ、その登録用に新規発行した `trial-` と小文字16進数32桁からなるラベルだけを返して接続を閉じます。改行やログは含めません。失敗時はラベルを返さず破棄します。登録用トークンと JIT 設定は Actions に渡しません。
+4. 毎回新しい非 root の Linux 環境で後続の `trial` だけを実行します。ホストの Docker ソケット、作業領域、認証情報、キャッシュや既存データを共有せず、ホスト・LAN・NAS・Tailnet への通信を遮断します。必要な外部通信とリソース上限を設定し、ジョブと独立した期限で登録・環境を破棄します。
+
+## 試験と判定
+
+1. `linux_runner_trial=smoke` を反映した main を両側で承認し、起動先で1回分の許可を出して **Actions → Linux Runner Trial → Run workflow** から `main` を選びます。疎通には Bash と `id` が必要です。後続には起動権限・OIDC・プライベート通信経路がないことを確認します。DNS・IPv4・IPv6 で隔離を実測し、終了後に登録・コンテナ・専用ネットワーク・作業データが残らないことを確認します。
+2. 未承認 SHA、別ワークフロー、不正な subject・audience、失効、再送を両側で個別に拒否できるか確認します。誤った接続先、競合、キャンセル、時間切れも試し、起動失敗・スキップ時や後続のみの再実行時に `trial` が動かないことを確かめます。
+3. 合格後、作業ブランチで `copier update --trust --defaults --vcs-ref=:current: -d linux_runner_trial=python` を実行します。レビューとマージ後、新しい SHA を両側で再承認し、別の手動実行で試します。後続は `contents: read` のみでチェックアウト、Python と uv の準備、`uv sync --locked`、`uv run task check` を行います。固定 Action に対応する Runner、Git、展開ツール、書き込み可能なツールディレクトリ、`.python-version` の Python と uv を取得・実行できる環境、`uv.lock` とプロジェクト固有の依存が必要です。秘密情報を必要とする検査は対象外です。
 4. 同じ SHA の GitHub-hosted 版と複数回比較します。終了コード、テスト結果、キャッシュ、初期化、起動分を含む料金と待ち時間、負荷、既存サービスへの影響を記録します。互換性・隔離・安定性と利点を確認するまで通常の CI は切り替えません。
 
 ## 停止・復旧
 
-1. `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を外し、待機中・実行中の試験をキャンセルします。通常の検査は引き続き **PR Quality Checks** から実行できます。
-2. 起動は最長5分、後続は疎通5分・品質検査30分です。待機中、SSH 断、キャンセル時もホストが動き続けることがあります。ホスト側の独立した期限で破棄し、残留時は専用の起動口を止め、該当登録 ID と実行環境だけを削除します。Tailnet の一時ノードも確認します。
-3. 原因解消と隔離の再確認後に設定を戻し、**Run workflow** または **Re-run all jobs** で起動からやり直します。後続のみの再実行には前の起動結果を流用しません。待機が残ったらキャンセルしてください。試験を終了する場合は専用鍵と OIDC の許可も無効化し、共通ワークフローの削除はテンプレートでの廃止時に行います。
+1. 起動先の承認と Tailscale の許可を失効させ、`LINUX_RUNNER_TRIAL_REPOSITORY_ID` を外し、待機中・実行中の試験をキャンセルします。通常の検査は引き続き **PR Quality Checks** から実行できます。
+2. 起動は最長5分、後続は疎通5分・品質検査30分です。切断・キャンセル後も起動先が動き続ける場合があります。自動破棄を確認し、残留時は専用の起動口を止め、該当登録 ID と実行環境だけを削除します。Tailnet の一時ノードも確認します。
+3. 原因解消と隔離の再確認後、最新 SHA を再承認し、**Run workflow** または **Re-run all jobs** で起動からやり直します。後続だけの再実行には前の起動結果を流用しません。共通ワークフローの削除はテンプレートでの廃止時に行います。

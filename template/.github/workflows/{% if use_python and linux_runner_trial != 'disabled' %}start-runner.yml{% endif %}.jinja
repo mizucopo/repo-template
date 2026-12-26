@@ -15,18 +15,24 @@ jobs:
   start:
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && github.ref_protected == true &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/start-runner.yml@refs/heads/main', github.repository) &&
+      github.workflow_sha != '' && github.workflow_sha == github.sha &&
       github.event.repository.default_branch == 'main' &&
       github.event.repository.visibility == 'private' &&
       github.event.repository.private == true &&
       github.repository_id != '' && github.repository_id == vars.LINUX_RUNNER_TRIAL_REPOSITORY_ID &&
       github.repository == vars.LINUX_RUNNER_TRIAL_REPOSITORY
     runs-on: ubuntu-latest
-    environment: runner-start
     permissions:
       id-token: write
     timeout-minutes: 5
-{% raw %}    outputs:
+{% raw %}    env:
+      TARGET_ID: ${{ vars.RUNNER_TAILSCALE_NODE_ID }}
+      TARGET_IP: ${{ vars.RUNNER_TAILSCALE_IP }}
+      TARGET_PORT: ${{ vars.RUNNER_START_PORT }}
+      START_AUDIENCE: ${{ vars.RUNNER_START_AUDIENCE }}
+    outputs:
       label: ${{ steps.start.outputs.label }}
       attempt: ${{ steps.start.outputs.attempt }}
     steps:
@@ -36,22 +42,17 @@ jobs:
           CLIENT_ID: ${{ vars.TS_CLIENT_ID }}
           AUDIENCE: ${{ vars.TS_AUDIENCE }}
           TAG: ${{ vars.TS_TAG }}
-          HOST: ${{ vars.RUNNER_TAILSCALE_IP }}
-          START_USER: ${{ vars.RUNNER_START_USER }}
-          LABEL: ${{ vars.RUNNER_LABEL }}
-          HAS_KEYS: ${{ secrets.RUNNER_HOST_PUBLIC_KEY != '' && secrets.RUNNER_START_KEY != '' }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$RUNNER_ENVIRONMENT" == github-hosted ]] || exit 1
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/start-runner.yml@refs/heads/main" ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
           [[ -n "$CLIENT_ID" && -n "$AUDIENCE" && "$TAG" =~ ^tag:[a-z][a-z0-9-]*$ ]] || exit 1
+          [[ "$START_AUDIENCE" =~ ^urn:[A-Za-z0-9._:-]+$ && "$START_AUDIENCE" != "$AUDIENCE" ]] || exit 1
           octet='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
-          [[ "$HOST" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.$octet\.$octet$ ]] || exit 1
-          [[ "$HAS_KEYS" == true && "$START_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || exit 1
-          [[ "$START_USER" != root ]] || exit 1
-          [[ "$LABEL" =~ ^[a-z][a-z0-9_-]{0,62}$ ]] || exit 1
-          case "$LABEL" in
-            self-hosted|linux|x64|arm|arm64|ubuntu*|windows*|macos*) exit 1 ;;
-          esac
+          [[ "$TARGET_IP" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.$octet\.$octet$ ]] || exit 1
+          [[ "$TARGET_ID" =~ ^[A-Za-z0-9_-]+$ ]] || exit 1
+          [[ "$TARGET_PORT" =~ ^[1-9][0-9]{0,4}$ && "$TARGET_PORT" -le 65535 ]] || exit 1
 
 {% endraw %}      - uses: {{ action('tailscale/github-action') }}
 {% raw %}        with:
@@ -62,33 +63,38 @@ jobs:
           use-cache: 'false'
           log-mode: quiet
 
-      - name: Start one runner and wait for it to be online and idle
+{% endraw %}      - name: Verify the Tailnet peer and request one runner
         id: start
-        shell: bash
-        env:
-          HOST: ${{ vars.RUNNER_TAILSCALE_IP }}
-          START_USER: ${{ vars.RUNNER_START_USER }}
-          LABEL: ${{ vars.RUNNER_LABEL }}
-          HOST_KEY: ${{ secrets.RUNNER_HOST_PUBLIC_KEY }}
-          START_KEY: ${{ secrets.RUNNER_START_KEY }}
-        run: |
-          set -euo pipefail
-          [[ "$HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/]{68}$ ]] || exit 1
-          umask 077
-          dir=$(mktemp -d)
-          trap 'rm -rf "$dir"' EXIT
-          printf '%s\n' "$START_KEY" > "$dir/key"
-          printf 'runner-start %s\n' "$HOST_KEY" > "$dir/known_hosts"
-          unset START_KEY HOST_KEY
-          # The forced command returns zero only for this new, online, idle registration.
-          ssh -nT -F /dev/null -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
-            -o IdentityAgent=none -o PreferredAuthentications=publickey \
-            -o ConnectTimeout=15 -o ClearAllForwardings=yes -o HostKeyAlias=runner-start \
-            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-            -o UserKnownHostsFile="$dir/known_hosts" "$START_USER@$HOST" start
-          printf 'label=%s\nattempt=%s\n' "$LABEL" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        uses: {{ action('actions/github-script') }}
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process')
+            const { TARGET_IP: ip, TARGET_ID: peer, TARGET_PORT: port, START_AUDIENCE: audience } = process.env
+            const options = { encoding: 'utf8', timeout: 10000 }
+            const { Node } = JSON.parse(execFileSync('tailscale', ['whois', '--json', ip], options))
+            const routes = JSON.parse(execFileSync('ip', ['-j', 'route', 'get', ip], options))
+            if (Node?.StableID !== peer || !Array.isArray(Node.Addresses) || !Node.Addresses.includes(ip + '/32') ||
+                !Array.isArray(routes) || routes.length !== 1 || routes[0].dev !== 'tailscale0') {
+              throw Error('Untrusted Tailnet destination')
+            }
 
-  trial:
+            // The receiver verifies a separate OIDC token and returns only the new, idle runner's label.
+            const token = await core.getIDToken(audience)
+            let label
+            try {
+              label = execFileSync('nc', ['-N', '-w', '195', ip, port], {
+                input: token, timeout: 200000, maxBuffer: 512, encoding: 'utf8',
+                stdio: ['pipe', 'pipe', 'ignore']
+              })
+            } catch {
+              // A child process error can contain an untrusted partial response.
+              throw Error('Runner request failed')
+            }
+            if (!/^trial-[0-9a-f]{32}$/.test(label)) throw Error('Runner not ready')
+            core.setOutput('label', label)
+            core.setOutput('attempt', process.env.GITHUB_RUN_ATTEMPT)
+
+{% raw %}  trial:
     needs: start
     if: >-
       needs.start.result == 'success' && needs.start.outputs.label != '' &&
