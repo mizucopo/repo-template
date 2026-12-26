@@ -47,4 +47,5 @@ GitHub Free の非公開リポジトリで、既定ブランチ `main` から [L
 
 1. 起動先の承認と Tailscale の許可を失効させ、`LINUX_RUNNER_TRIAL_REPOSITORY_ID` を外し、待機中・実行中の試験をキャンセルします。通常の検査は引き続き **PR Quality Checks** から実行できます。
 2. 起動は最長5分、後続は疎通5分・品質検査30分です。切断・キャンセル後も起動先が動き続ける場合があります。自動破棄を確認し、残留時は専用の起動口を止め、該当登録 ID と実行環境だけを削除します。Tailnet の一時ノードも確認します。
-3. 原因解消と隔離の再確認後、最新 SHA を再承認し、**Run workflow** または **Re-run all jobs** で起動からやり直します。後続だけの再実行には前の起動結果を流用しません。共通ワークフローの削除はテンプレートでの廃止時に行います。
+3. 原因解消と隔離の再確認後、最新の main の SHA を両側で再承認し、起動先で1回分の許可を出します。対象の名前と数値 ID を再確認し、最後に `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を戻します。
+4. **Run workflow** で最新の main から起動します。[再実行は元の SHA を使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、**Re-run all jobs** は元の SHA が承認済みの最新 SHA と一致する場合だけ使えます。後続だけの再実行には前の起動結果を流用しません。共通ワークフローの削除はテンプレートでの廃止時に行います。
