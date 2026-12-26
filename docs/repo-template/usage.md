@@ -78,7 +78,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 生成先の `AGENTS.md` から、作業に関係する構成のセットアップと検証手順を参照します。プロジェクト固有の起動コマンドや注意点は、初期状態では空の `.codex/project.md` に追記します。指示が重なる場合は、プロジェクト固有の指示、`.codex/languages/` の言語別ガイド、`AGENTS.md` の共通ルールの順に優先します。
 
-PR 作成時は `CONTRIBUTING.md` で公開方針を、`docs/agents/codex-review.md` で Codex レビューの依頼手順を確認します。
+コミット前に `AGENTS.md` または `CONTRIBUTING.md` から [コミットの手順](../../template/docs/agents/commits.md)（生成先の `docs/agents/commits.md`）を確認します。PR 作成時は `CONTRIBUTING.md` で公開方針を、`docs/agents/codex-review.md` で Codex レビューの依頼手順を確認します。
 
 ## 使用ツールと実行コマンド
 

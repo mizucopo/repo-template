@@ -1784,6 +1784,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
             ),
         }
         task_docs = {
+            "docs/agents/commits.md": ("git diff --cached", "git show"),
             "docs/agents/codex-review.md": ("@codex review", "head", "base", "5 分"),
             "docs/agents/issue-tracker.md": (
                 "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
