@@ -1785,6 +1785,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
         }
         task_docs = {
             "docs/agents/commits.md": ("git diff --cached", "git show"),
+            "docs/agents/create-pr.md": ("index", "head", "base", "CONTRIBUTING.md"),
             "docs/agents/codex-review.md": ("@codex review", "head", "base", "5 分"),
             "docs/agents/issue-tracker.md": (
                 "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
@@ -1835,8 +1836,12 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 ):
                     self.assertIn(rule, agents_guidance)
                 for relative_path, required_content in task_docs.items():
-                    content = (destination / relative_path).read_text()
+                    document = destination / relative_path
+                    content = document.read_text()
                     self.assertEqual(content, (TEMPLATE / relative_path).read_text())
+                    for link in re.findall(r"\]\(([^)]+)\)", content):
+                        if not link.startswith("https://"):
+                            self.assertTrue((document.parent / link.split("#")[0]).is_file(), link)
                     for expected in required_content:
                         self.assertIn(expected, content)
 
