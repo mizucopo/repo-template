@@ -120,6 +120,13 @@ Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。
 
 生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
+Windows CI で固定版 FFmpeg を使う製品は、Copier 更新後に生成先のガイドに従い、`before` の Windows 分岐から `.github/scripts/install-native-ffmpeg.py` を呼び出せます。追加の回答は不要です。Linux 用の `rust_quality_tools` とは独立しています。
+
+| 移行例 | `--encoders` に指定する値 | 維持する処理 |
+| --- | --- | --- |
+| video-trim-merger | `libx264 libx264rgb libx265 aac alac` | 公開用フックによる事前準備、Linux・macOS の固定版と環境変数、`after` の追加テスト |
+| video-overlap-merger | `libx264 aac` | 同じステップでの PATH 設定、他 OS のツール準備、公開用フックからの呼び出し |
+
 ### セキュリティ検査と共通ポリシー
 
 使用する言語に応じて Security Checks を生成し、main 向け PR・main への push・手動実行・定期実行で検査します。
