@@ -12,7 +12,9 @@ base 側のプロジェクト指示、ブランチ保護・ルールセット、
 
 - **head 単独の検査**では、最新の head SHA での成功を確認します。base だけが進んでも、定義や入力が変わらず base に依存しない検査は再利用できます。
 - **マージ候補の検査**では、検査した SHA が現在のマージ候補と一致し、第 1 親が最新の base、第 2 親が最新の head であることを確認します。片方でも進めば旧候補の成功は使えません。
-- **Repository Template Policy** は同一リポジトリから既定ブランチへの PR で必須です。最新の base SHA で動いた `Repository Template Policy PR` または手動の `Repository Template Policy` の実行概要を開き、対象 PR 番号と最新の head SHA に対する `Passed` を確認します。この検査はマージ候補の両方の親を照合します。別の PR の成功や `Not checked` は使えません。
+- **Repository Template Policy** は、既定ブランチに導入済みなら同一リポジトリからそのブランチへの PR で必須です。初回導入や移行で新しい検査が head にしかない間は、取得した base で適用される旧検査を含む既存の必須条件を確認します。
+
+現行の Policy はマージ候補の両方の親を照合します。最新の base SHA で動いた `Repository Template Policy PR` または手動の `Repository Template Policy` の実行概要を開き、対象 PR 番号と最新の head SHA に対する `Passed` を確認します。別の PR の成功や `Not checked` は使えません。
 
 必須の検査がすべて成功するまでレビュー依頼も完了判断も保留します。実行待ち・実行中なら最新の試行を追います。未実行、スキップ、失敗、キャンセルは成功に含めません。必須の Policy の行がない場合や、最新のマージ候補を取得・照合できない場合も、過去の成功で補わず、確認できなかった対象と理由を伝えて停止します。
 
