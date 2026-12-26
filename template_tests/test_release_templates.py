@@ -527,10 +527,16 @@ class ReleaseTemplateTest(unittest.TestCase):
                 root = self.render(*answers)
                 guide = root / "CONTRIBUTING.md"
                 self.assertTrue(guide.is_file())
-                self.assertIn("](docs/agents/commits.md)", guide.read_text())
-                self.assertTrue((root / "docs/agents/commits.md").is_file())
+                for name in ("commits", "create-pr", "codex-review"):
+                    path = f"docs/agents/{name}.md"
+                    self.assertIn(f"]({path})", guide.read_text())
+                    self.assertTrue((root / path).is_file())
                 publication = any(a.startswith("release_type=") and a != "release_type=none" for a in answers)
-                readers = [root / "AGENTS.md", root / ".github/pull_request_template.md"]
+                readers = [
+                    root / "AGENTS.md",
+                    root / "docs/agents/create-pr.md",
+                    root / ".github/pull_request_template.md",
+                ]
                 if any(a.startswith("homebrew_tap_repository=") for a in answers):
                     readers.append(root / "docs/homebrew-tap-notification.md")
                 if publication:
