@@ -146,9 +146,9 @@ echo create >> "$TEST_CALLS"
             (["use_docker=true", "release_type=docker"], 3),
             (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 3),
             (["use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"], 3),
-            (["use_rust=true", "release_type=standard"], 5),
-            (["use_rust=true", "use_tauri=true"], 5),
-            (["use_tauri=true", "release_type=tauri"], 6),
+            (["use_rust=true", "release_type=standard"], 6),
+            (["use_rust=true", "use_tauri=true"], 6),
+            (["use_tauri=true", "release_type=tauri"], 7),
         )
         for answers, file_count in cases:
             with self.subTest(answers=answers):

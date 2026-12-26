@@ -64,6 +64,8 @@ repo-template 本体の PR では、`template-quality-checks` が Ubuntu の回�
 
 Tauri の配布テストは各 OS で採番済みのテスト用アプリをビルドし、製品 ZIP を展開して WebView の起動とライセンスの同梱を確認します。Linux x64 では ZIP 内の AppImage を起動します。テスト用アプリは GitHub Releases に公開しません。
 
+Windows x64・ARM64 では生成した任意利用のヘルパーで固定版 FFmpeg を取得し、ffmpeg と ffprobe の起動、必須エンコーダー、次のステップの PATH、配布 ZIP にツールや取得した ZIP が含まれないことを確認します。ローカルでは `python3 -m unittest template_tests.test_native_ffmpeg` で、ネットワークを使わずに生成・移行と異常時の後処理を検証できます。
+
 更新画面のテストでは、ローカルサーバーが同じ安定版の4環境分のアセット情報を返します。テスト用アプリでは OS の「名前を付けて保存」ダイアログの応答を模擬し、実行環境に合う製品 ZIP 名が候補として渡されることを確認します。
 
 1. 最初は保存をキャンセルし、ZIP 本体の取得が始まらず、更新画面から再試行できることを確認します。

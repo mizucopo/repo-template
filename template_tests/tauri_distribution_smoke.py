@@ -334,6 +334,8 @@ def build(root, target, runner_os, bash_path, scratch):
             assert zipped.read(license_path) == LICENSE.encode()
         else:
             assert zipped.read("fixture-license.txt") == LICENSE.encode()
+            names = {Path(name).name.lower() for name in zipped.namelist()}
+            assert names.isdisjoint({"ffmpeg.exe", "ffprobe.exe", "download.zip"}), names
     print(f"{target}: native ZIP, license, WebView startup, Save As cancellation and retry verified")
 
 
