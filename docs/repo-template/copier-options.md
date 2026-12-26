@@ -98,7 +98,7 @@ Tauri では Cargo の直接依存とテスト登録から認証情報の保管�
 
 ### Linux Runner の手動試験
 
-Python の通常の品質検査は常に `ubuntu-latest` で実行します。`use_python=true` で表示される `linux_runner_trial` は、非公開リポジトリで別の手動ワークフローを試すための回答です。
+Python の通常の品質検査は常に `ubuntu-latest` で実行します。`use_python=true` で表示される `linux_runner_trial` は、GitHub Free の非公開リポジトリでも使える手動試験の設定です。Tailscale 参加用と Runner 起動用に別々の GitHub OIDC トークンを使い、両側で事前承認した main のコミット SHA だけを許可します。
 
 | 回答 | 生成内容 |
 | --- | --- |
@@ -108,7 +108,9 @@ Python の通常の品質検査は常に `ubuntu-latest` で実行します。`u
 
 初回は `copier update --trust --defaults --vcs-ref HEAD -d linux_runner_trial=smoke` で取り込みます。試験用 Action の更新も Copier で管理します。接続先、ラベル、鍵、リポジトリの識別子は回答に含めません。利用側の設定と停止方法は[試験手順](../../template/docs/%7B%25%20if%20use_python%20and%20linux_runner_trial%20%21%3D%20%27disabled%27%20%25%7Dlinux-runner-trial.md%7B%25%20endif%20%25%7D)を参照してください。
 
-試験を止めるときはリポジトリ変数 `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を削除します。導入済みの共通ワークフローを回答だけで削除すると[共通ポリシー](../repo-template-policy-trust.md)に違反します。試験用ファイルの撤去はテンプレート側で廃止した版へ更新するときに行います。
+旧 SSH 方式からの更新時は、先に試験を停止し、旧起動口と旧認証を無効化してから `smoke` で再開します。ブランチ保護や専用 Environment は不要です。SSH 秘密鍵は移行しません。
+
+停止時は Tailscale と起動先の承認を失効させ、リポジトリ変数 `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を削除します。導入済みの共通ワークフローを回答だけで削除すると[共通ポリシー](../repo-template-policy-trust.md)に違反します。試験用ファイルの撤去はテンプレート側で廃止した版へ更新するときに行います。
 
 ### ネイティブ PR 検証
 

@@ -52,7 +52,7 @@ linux_runner_trial:
   choices: [disabled, smoke, python]
   default: disabled
   when: "{{ use_python }}"
-  help: "非公開リポジトリの手動 Runner 試験。初回は smoke、疎通・隔離確認後のみ python"
+  help: "非公開リポジトリの Tailscale OIDC 手動試験。初回は smoke、疎通・隔離確認後のみ python"
 
 use_rust:
   type: bool

@@ -16,8 +16,9 @@
     'docker/setup-buildx-action': 'f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1',
     'docker/setup-qemu-action': '99012661954931238ded8c8b007157a8430204e1 # v4.4.0',
 } %}
-{# Only trial participants need the additional Dependabot exclusion. #}
+{# Only trial participants need the additional Dependabot exclusions. #}
 {% set trial_action_pins = {
+    'actions/github-script': 'ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0',
     'tailscale/github-action': '064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0',
 } %}
 {% set actions_with_trial = dict(action_pins, **trial_action_pins) %}
