@@ -43,10 +43,9 @@ class PythonProjectOptionsTest(unittest.TestCase):
             },
         )
         self.assertIn("pytest-cov>=7.1.0", manifest["dependency-groups"]["dev"])
-        self.assertEqual(
-            manifest["tool"]["ruff"]["lint"]["per-file-ignores"],
-            {"tests/**/*.py": ["D", "ARG", "SIM117"]},
-        )
+        lint = manifest["tool"]["ruff"]["lint"]
+        self.assertNotIn("pydocstyle", lint)
+        self.assertEqual(lint["per-file-ignores"], {"tests/**/*.py": ["ARG", "SIM117"]})
 
     def test_shared_application_layout_and_dependencies(self):
         manifest = self.render()

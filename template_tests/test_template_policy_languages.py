@@ -187,7 +187,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         ).replace(
             '"slow: Slow tests"', '"custom"',
         ).replace(
-            '["D", "ARG", "SIM117"]', '["D", "ALL"]',
+            '["ARG", "SIM117"]', '["ALL"]',
         ).replace(
             'package = true', 'package = false',
         ).replace(
