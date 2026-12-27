@@ -16,22 +16,23 @@ base 側のプロジェクト指示、ブランチ保護・ルールセット、
 
 必須の検査がすべて成功するまでレビュー依頼も完了判断も保留します。実行待ち・実行中なら最新の試行を追います。未実行、スキップ、失敗、キャンセルは成功に含めません。
 
-### Repository Template Policy をログで確認する
+### Repository Template Policy の判定
 
-ブラウザは起動せず、GitHub Actions の実行情報とジョブログを API などで取得します。チェックの概要欄が空でも、次の手順で判定できます。
+取得した base のルートで、リポジトリと PR 番号を指定します。GitHub API の読み取りには `GH_TOKEN` または認証済みの GitHub CLI を使えます。
 
-1. 自動の `Repository Template Policy PR`（`pull_request_target`）と手動の `Repository Template Policy`（`workflow_dispatch`）から、対象 PR に対する最新の試行を特定します。既定ブランチの最新の base SHA で実行されたことを確認します。
-2. その試行の `repo-template-policy` ジョブの `Check policy on committed files` ステップで、次の形式の最終判定行を PR ごとに読みます。
+```sh
+python3 -I .github/scripts/verify-template-policy.py OWNER/REPO 123
+```
 
-   ```text
-   repo-template-policy pr=<番号> head=<head SHA> base=<base SHA> merge=<マージ候補 SHA> result=Passed
-   ```
+終了コード 0（`Passed`）だけが成功です。自動・手動を通じて最新の試行と検査ジョブが成功し、対象 PR の判定行が 1 件で、最新の head・base・マージ候補の SHA と両親が一致することを照合します。
 
-3. 対象 PR の判定行が 1 件だけあることを確認します。その行の `head`・`base` を両ブランチの最新 SHA と、`merge` を現在の `refs/pull/<番号>/merge` の SHA と照合します。すべてが完全に一致し、候補の第 1 親が base、第 2 親が head で、同じ行に `result=Passed` がある場合だけ成功です。
+API から直接照合する場合も、`Repository Template Policy PR` または手動の `Repository Template Policy` の `repo-template-policy` ジョブログで同じ条件を確認します。
 
-`Passed` はチェッカーの成功後に両ブランチの SHA を再照合して確定します。一括実行の結論だけ、別の PR や古い差分の `Passed`、チェッカー単体の成功メッセージは根拠になりません。`Policy violation` は違反、`Not checked` は未検査です。導入・更新中で base が旧版の場合も、適用中の定義とログで対象と最終結果を照合します。
+```text
+repo-template-policy pr=<番号> head=<head SHA> base=<base SHA> merge=<マージ候補 SHA> result=Passed
+```
 
-ログや判定行の欠落、マージ候補の取得失敗などで対象や結果を特定できない場合は、過去の成功で補わず、ブラウザも起動しません。対象 PR、確認できた実行、足りない情報と理由を報告し、レビュー依頼と完了判断を保留します。
+`Policy violation`、`Not checked`、他の PR や古い差分の成功は使えません。移行中で base が旧版の場合も、適用中の定義とログで対象と最終結果を照合します。特定できなければ対象 PR、確認できた実行、不足情報と理由を報告し、レビュー依頼と完了判断を保留します。
 
 ## レビューの対象と結果を照合する
 

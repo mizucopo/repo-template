@@ -1,0 +1,176 @@
+"""Verify the latest Repository Template Policy result for an open PR."""
+
+import argparse
+import shutil
+import subprocess  # nosec B404
+
+{% set github_read_standalone = true %}{% include 'includes/github_api.py.jinja' %}
+
+
+class LogRedirect(request.HTTPRedirectHandler):
+    """Actions redirects job logs to a temporary download URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = parse.urlsplit(newurl)
+        require(
+            target.scheme == "https" and target.hostname and not target.username
+            and not target.password,
+            "Invalid Actions log redirect",
+        )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class PolicyAPI(GitHubAPI):
+    def cli(self, path, log):
+        gh = shutil.which("gh")
+        require(gh, "Set GH_TOKEN or authenticate GitHub CLI to read policy results")
+        args = [gh, "api", "--hostname", "github.com", f"/repos/{self.repository}{path}"]
+        # Newer gh versions require explicit opt-in for ANSI in raw job logs.
+        # Only capture the response for parsing, never echo it to a terminal.
+        for options in ([], ["--allow-escape-sequences"]):
+            try:
+                result = subprocess.run(  # nosec B603
+                    args + options, timeout=GITHUB_REQUEST_TIMEOUT, capture_output=True,
+                )
+            except (OSError, subprocess.SubprocessError):
+                break
+            if not result.returncode:
+                data = result.stdout.decode("utf-8-sig")
+                return data if log else json.loads(data)
+            if not log or b"--allow-escape-sequences" not in result.stderr:
+                break
+        raise PreparationError(f"Cannot read {path} with GitHub CLI")
+
+    def read(self, path, *, log=False):
+        if not os.environ.get("GH_TOKEN"):
+            return self.cli(path, log)
+        if not log:
+            return self.repo(path)
+        req = request.Request(f"{self.root}/repos/{self.repository}{path}")
+        # The signed download URL must never receive the repository credential.
+        req.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+        try:
+            with request.build_opener(LogRedirect()).open(req, timeout=GITHUB_REQUEST_TIMEOUT) as response:
+                return response.read().decode("utf-8-sig")
+        except (OSError, HTTPException, ValueError):
+            raise PreparationError(f"Cannot read {path}") from None
+
+
+def current_target(api, number):
+    pr = api.read(f"/pulls/{number}")
+    base, head = pr["base"], pr["head"]
+    require(
+        pr["state"] == "open" and pr["number"] == number
+        and base["repo"]["full_name"] == head["repo"]["full_name"] == api.repository
+        and base["ref"] == base["repo"]["default_branch"],
+        "Expected an open same-repository PR targeting the default branch",
+    )
+
+    def ref(name):
+        sha = api.read("/git/ref/" + parse.quote(name))["object"]["sha"]
+        require(re.fullmatch("[a-f0-9]{40}", sha), f"Invalid SHA for {name}")
+        return sha
+
+    base_sha = ref("heads/" + base["ref"])
+    head_sha = ref("heads/" + head["ref"])
+    require(head_sha == head["sha"], "PR head changed")
+    merge = ref(f"pull/{number}/merge")
+    commit = api.read(f"/git/commits/{merge}")
+    require(
+        commit["sha"] == merge
+        and [parent["sha"] for parent in commit["parents"]] == [base_sha, head_sha],
+        f"Merge candidate {merge} does not match base {base_sha} and head {head_sha}",
+    )
+    return base["ref"], head["ref"], base_sha, head_sha, merge
+
+
+def workflow_runs(api, workflow, event, branch, sha):
+    query = parse.urlencode({"event": event, "head_sha": sha, "branch": branch})
+    path = f"/actions/workflows/{workflow}/runs?{query}&per_page=100"
+    first = api.read(path)
+    runs = first["workflow_runs"]
+    count = first["total_count"]
+    require(count < 1000, "Policy run search reached the GitHub results limit")
+    for page in range(2, (count + 99) // 100 + 1):
+        runs.extend(api.read(f"{path}&page={page}")["workflow_runs"])
+    require(len(runs) == len({run["id"] for run in runs}) == count, "Incomplete policy run list")
+    for run in runs:
+        require(
+            run["path"] == f".github/workflows/{workflow}" and run["event"] == event
+            and run["head_sha"] == sha and run["head_branch"] == branch,
+            "Unexpected policy workflow or ref",
+        )
+    return runs
+
+
+def latest_attempt(api, number, target):
+    base, head, base_sha, head_sha, _ = target
+    # pull_request_target is indexed by the PR head, dispatch by the base.
+    automatic = workflow_runs(api, "repo-template-policy-target.yml", "pull_request_target", head, head_sha)
+    runs = [run for run in automatic if run["display_title"] == f"Repository Template Policy PR #{number}"]
+    runs.extend(workflow_runs(api, "repo-template-policy.yml", "workflow_dispatch", base, base_sha))
+    require(runs, "No matching policy run")
+
+    def started(run):
+        return run["run_started_at"] or run["created_at"]
+
+    runs.sort(key=started, reverse=True)
+    latest = runs[0]
+    require(len(runs) == 1 or started(latest) != started(runs[1]),
+            "Ambiguous latest policy run")
+    identity = latest["id"], latest["run_attempt"], latest["event"]
+    require(latest["status"] == "completed" and latest["conclusion"] in ("success", "failure"),
+            f"Run {identity[0]}/{identity[1]} is {latest['conclusion'] or latest['status']}")
+    return (*identity, latest["conclusion"])
+
+
+def verify(api, number):
+    target = current_target(api, number)
+    _, _, base, head, merge = target
+    attempt = latest_attempt(api, number, target)
+    run, retry, event, conclusion = attempt
+    print(f"PR #{number} run={run}/{retry} head={head} base={base} merge={merge}")
+    name = "repo-template-policy"
+    if event == "pull_request_target":
+        name = "check-pr / " + name
+    page = api.read(f"/actions/runs/{run}/attempts/{retry}/jobs?per_page=100")
+    jobs = [job for job in page["jobs"] if job["name"] == name]
+    require(len(page["jobs"]) == page["total_count"] and len(jobs) == 1,
+            f"Missing or ambiguous {name} job")
+    job = jobs[0]
+    require(job["run_id"] == run and job["run_attempt"] == retry and job["status"] == "completed"
+            and job["conclusion"] in ("success", "failure"), f"Invalid {name} job or attempt")
+    log = api.read(f"/actions/jobs/{job['id']}/logs", log=True)
+    rows = re.findall(
+        rf"^\d+-\S+Z repo-template-policy pr={number} (.*)$", log, re.MULTILINE
+    )
+    require(len(rows) == 1, f"Expected one policy result, found {len(rows)}")
+    expected = f"head={head} base={base} merge={merge} result=Passed"
+    if rows[0].rstrip("\r") != expected:
+        for verdict in ("Not checked", "Policy violation"):
+            if rows[0].rstrip("\r").endswith(f" result={verdict}"):
+                raise PreparationError(verdict)
+        raise PreparationError("Policy result does not match the current head, base or merge")
+    require(job["conclusion"] == conclusion == "success", "Policy job or run failed")
+    require(latest_attempt(api, number, target) == attempt, "Policy attempt changed")
+    require(current_target(api, number) == target, "PR refs or merge changed")
+    print(f"PR #{number} Passed")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repository", metavar="OWNER/REPO")
+    parser.add_argument("number", type=int, metavar="PR")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) or args.number < 1:
+        parser.error("Expected OWNER/REPO and a positive PR number")
+    try:
+        verify(PolicyAPI(args.repository), args.number)
+    except (PreparationError, KeyError, TypeError, ValueError, OSError) as exc:
+        print(f"PR #{args.number}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

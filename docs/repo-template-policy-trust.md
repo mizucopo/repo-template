@@ -14,9 +14,11 @@
 
 検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。マージ候補の第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。両ブランチの SHA が変わっていなければ、候補の取得・照合に失敗したときに 1 秒、2 秒と待ち、合計 3 回まで試します。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
 
-## ブラウザを起動せずに結果を確認する
+## PR ごとに検査結果を照合する
 
-自動の **Repository Template Policy PR** と手動の **Repository Template Policy** は、実行概要に加えて、`repo-template-policy` ジョブのログにも PR ごとに判定を 1 行ずつ出力します。[生成先のレビュー手順](../template/docs/agents/codex-review.md#repository-template-policy-をログで確認する)に沿って、最新の試行から対象 PR の行を取得します。マージ候補の両親を照合できなかった場合は `merge=-` です。
+[生成先のレビュー手順](../template/docs/agents/codex-review.md#repository-template-policy-の判定)に沿って、取得した既定ブランチの `.github/scripts/verify-template-policy.py` にリポジトリと PR 番号を渡します。Python 3 の標準ライブラリで動作し、`GH_TOKEN` または認証済みの GitHub CLI で Actions、Contents、Pull requests を読み取ります。
+
+自動の **Repository Template Policy PR** と手動の **Repository Template Policy** のうち最新の試行を調べ、`repo-template-policy` ジョブログの判定行を対象 PR の最新の差分と照合します。候補の両親を照合できなかった場合は `merge=-` です。取得中に試行や差分が変わった場合も終了コードは非ゼロになります。
 
 | 表示 | 確認すること |
 | --- | --- |
@@ -37,7 +39,7 @@
 
 ## マージ条件
 
-対象 PR の最新の差分に対する `Passed` を上記のログで確認します。結果を特定できない場合は不足している情報を報告し、レビュー依頼と完了判断を保留します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
+対象 PR の照合が成功（終了コード 0）したことを確認します。結果を特定できない場合は不足している情報を報告し、レビュー依頼と完了判断を保留します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
 
 ## 独立したレビューを必須にする構成例
 
