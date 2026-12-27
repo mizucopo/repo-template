@@ -24,7 +24,7 @@ base 側のプロジェクト指示、ブランチ保護・ルールセット、
 python3 -I .github/scripts/verify-template-policy.py OWNER/REPO 123
 ```
 
-終了コード 0（`Passed`）だけが成功です。自動・手動を通じて最新の試行と検査ジョブが成功し、対象 PR の判定行が 1 件で、最新の head・base・マージ候補の SHA と両親が一致することを照合します。
+終了コード 0（`Passed`）だけが成功です。自動・手動を通じて最新の試行と検査ジョブが成功し、対象 PR の判定行が 1 件で、最新の head・base・マージ候補の SHA と両親が一致することを照合します。`Passed (batch failed)` は対象 PR の検査が通っても一括実行が失敗したため、終了コードは非ゼロです。
 
 API から直接照合する場合も、`Repository Template Policy PR` または手動の `Repository Template Policy` の `repo-template-policy` ジョブログで同じ条件を確認します。
 

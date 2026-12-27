@@ -135,6 +135,20 @@ class PolicyResultTest(unittest.TestCase):
                 self.log = log
                 self.verify()
 
+    def test_failed_batch_preserves_the_verified_pr_result(self):
+        self.runs[MANUAL] = [{**run(13, MANUAL, started=2), "conclusion": "failure"}]
+        self.job.update(name="repo-template-policy", run_id=13, conclusion="failure")
+        self.log = row(18, merge="-", result="Not checked") + row()
+        self.assertIn("Passed (batch failed)", self.verify())
+        self.log = row(18) + row(merge="-", result="Not checked")
+        self.assertIn("Not checked", self.verify())
+        self.log = row(18) + row(result="Policy violation")
+        self.assertIn("Policy violation", self.verify())
+        for stale in (row(base=OTHER, result="Policy violation"), row(merge=OTHER, result="Not checked"),
+                      row(head=OTHER, merge="-", result="Not checked"), row(merge="-", result="Passed")):
+            self.log = stale
+            self.assertIn("does not match", self.verify())
+
     def test_no_fallback_to_an_earlier_success(self):
         for change in ({"status": "queued"}, {"conclusion": "cancelled"}, {"conclusion": "failure"}):
             with self.subTest(change=change):

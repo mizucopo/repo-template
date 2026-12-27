@@ -145,15 +145,19 @@ def verify(api, number):
         rf"^\d+-\S+Z repo-template-policy pr={number} (.*)$", log, re.MULTILINE
     )
     require(len(rows) == 1, f"Expected one policy result, found {len(rows)}")
-    expected = f"head={head} base={base} merge={merge} result=Passed"
-    if rows[0].rstrip("\r") != expected:
-        for verdict in ("Not checked", "Policy violation"):
-            if rows[0].rstrip("\r").endswith(f" result={verdict}"):
-                raise PreparationError(verdict)
-        raise PreparationError("Policy result does not match the current head, base or merge")
-    require(job["conclusion"] == conclusion == "success", "Policy job or run failed")
+    refs, _, verdict = rows[0].rstrip("\r").partition(" result=")
+    expected = f"head={head} base={base} merge="
+    require(
+        refs == expected + merge or (verdict == "Not checked" and refs == expected + "-"),
+        "Policy result does not match the current head, base or merge",
+    )
+    require(verdict in ("Passed", "Not checked", "Policy violation"), "Unknown policy result")
     require(latest_attempt(api, number, target) == attempt, "Policy attempt changed")
     require(current_target(api, number) == target, "PR refs or merge changed")
+    require(verdict == "Passed", verdict)
+    if event == "workflow_dispatch" and job["conclusion"] == conclusion == "failure":
+        raise PreparationError("Passed (batch failed)")
+    require(job["conclusion"] == conclusion == "success", "Policy job or run failed")
     print(f"PR #{number} Passed")
 
 
