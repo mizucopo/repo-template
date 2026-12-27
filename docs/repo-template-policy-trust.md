@@ -8,20 +8,22 @@
 
 ## 同一リポジトリ内の PR を検査する
 
-`repo-template-policy-target.yml` は、同じリポジトリから既定ブランチに向けた PR の作成・再オープン・更新・ドラフト解除・編集で `pull_request_target` により起動します。既定ブランチの `repo-template-policy.yml` を呼び出し、イベントが示す PR 番号とヘッド SHA の検査を始めます。PR 内で検査ワークフローの定義が変更・削除されても、起動には既定ブランチの定義を使います。
+`repo-template-policy-target.yml` は、同じリポジトリから既定ブランチに向けた PR の作成・再オープン・更新・ドラフト解除・編集で [`pull_request_target`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target) により起動します。既定ブランチの `repo-template-policy.yml` を呼び出し、イベントが示す PR 番号とヘッド SHA の検査を始めます。PR 内で検査ワークフローの定義が変更・削除されても、起動には既定ブランチの定義を使います。
 
-まとめて検査するには Actions の **Repository Template Policy** で既定ブランチを選び、**Run workflow** を実行します。同じリポジトリから既定ブランチに向けたオープン中の PR を GitHub API で列挙し、同じチェッカーで検査します。
+まとめて検査するには、既定ブランチで **Repository Template Policy** を手動実行（`workflow_dispatch`）します。同じリポジトリから既定ブランチに向けたオープン中の PR を GitHub API で列挙し、同じチェッカーで検査します。
 
 検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。マージ候補の第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。両ブランチの SHA が変わっていなければ、候補の取得・照合に失敗したときに 1 秒、2 秒と待ち、合計 3 回まで試します。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
 
-自動実行は **Repository Template Policy PR**、手動実行は **Repository Template Policy** の実行概要に、各 PR の番号、ヘッド SHA、検査結果を表示します。[GitHub の `pull_request_target` の仕様](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
+## ブラウザを起動せずに結果を確認する
+
+自動の **Repository Template Policy PR** と手動の **Repository Template Policy** は、実行概要に加えて、`repo-template-policy` ジョブのログにも PR ごとに判定を 1 行ずつ出力します。[生成先のレビュー手順](../template/docs/agents/codex-review.md#repository-template-policy-をログで確認する)に沿って、最新の試行から対象 PR の行を取得します。マージ候補の両親を照合できなかった場合は `merge=-` です。
 
 | 表示 | 確認すること |
 | --- | --- |
-| `Passed` | 検査後も両方の SHA が一致しました。対象のヘッドが最新か確認します。 |
+| `Passed` | 検査後も両方の SHA が一致しました。PR 番号、最新の head・base・マージ候補の SHA とその両親を照合します。 |
 | `Not checked` | マージ候補が古い、途中で SHA が変わった、取得や検査に失敗したなどの理由を確認し、最新の既定ブランチから再実行します。 |
 | `Policy violation` | ログにある管理対象の変更を確認し、必要な共通変更を上流で行ってから Copier で取り込みます。 |
-| `startup_failure` でジョブが 0 件 | 検査開始前の失敗です。実行画面の注記と、実際に起動したワークフローのパス・イベントに適用される Actions ポリシーを確認します。 |
+| `startup_failure` でジョブが 0 件 | 検査開始前の失敗です。実行の注記と、実際に起動したワークフローのパス・イベントに適用される Actions ポリシーを確認します。 |
 
 一括検査では未検査や違反があっても残りの PR を検査し、最後にジョブを失敗させます。
 
@@ -35,7 +37,7 @@
 
 ## マージ条件
 
-検査結果は Actions の実行概要で対象 PR のヘッド SHA と照合します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
+対象 PR の最新の差分に対する `Passed` を上記のログで確認します。結果を特定できない場合は不足している情報を報告し、レビュー依頼と完了判断を保留します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
 
 ## 独立したレビューを必須にする構成例
 
