@@ -1912,42 +1912,6 @@ except m.PreparationError as exc:
             env={**os.environ, 'GITHUB_OUTPUT': str(destination / 'github-output.txt')},
             capture_output=True, text=True)
 
-    def run_release_version_reader(self, destination: Path, workflow_name: str) -> subprocess.CompletedProcess[str]:
-        return self.run_preparation_version_reader(destination)
-
-    @staticmethod
-    def write_version_source(
-        destination: Path,
-        source: str,
-        version: str,
-    ) -> None:
-        if source == "plain":
-            (destination / "version").write_text(f"{version}\n")
-            return
-
-        if source in {"python", "rust"}:
-            filename = "pyproject.toml" if source == "python" else "Cargo.toml"
-            path = destination / filename
-            lines = path.read_text().splitlines()
-            for index, line in enumerate(lines):
-                if line.startswith("version = "):
-                    lines[index] = f"version = {json.dumps(version)}"
-                    path.write_text("\n".join(lines) + "\n")
-                    return
-            raise AssertionError(f"version source was not found in {filename}")
-
-        package_path = destination / "package.json"
-        package = json.loads(package_path.read_text())
-        package["version"] = version
-        package_path.write_text(json.dumps(package, indent=2) + "\n")
-
-        if source == "chrome":
-            manifest_path = destination / "src/manifest.json"
-            manifest = json.loads(manifest_path.read_text())
-            manifest["version"] = version
-            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-
-
     @staticmethod
     def workflow_step_script(
         destination: Path,
@@ -2978,7 +2942,7 @@ except m.PreparationError as exc:
                     f"project_version={version}",
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
-                read_version = self.run_release_version_reader(project, "tauri-build.yml")
+                read_version = self.run_preparation_version_reader(project)
                 self.assertEqual(read_version.returncode, 0, read_version.stdout)
                 self.assertEqual(
                     (project / "github-output.txt").read_text(), f"version={version}\n"
@@ -3042,18 +3006,16 @@ except m.PreparationError as exc:
             "use_tauri=true", "release_type=tauri",
         )
         self.assertEqual(result.returncode, 0, result.stdout)
-        for workflow_name in ("tauri-build.yml",):
-            valid = self.run_release_version_reader(project, workflow_name)
-            self.assertEqual(valid.returncode, 0, valid.stdout)
+        valid = self.run_preparation_version_reader(project)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
 
         package_path = project / "package.json"
         package = json.loads(package_path.read_text())
         package["version"] = "1.2.3"
         package_path.write_text(json.dumps(package) + "\n")
-        for workflow_name in ("tauri-build.yml",):
-            mismatch = self.run_release_version_reader(project, workflow_name)
-            self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout)
-            self.assertIn("version sources disagree", mismatch.stderr)
+        mismatch = self.run_preparation_version_reader(project)
+        self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout)
+        self.assertIn("version sources disagree", mismatch.stderr)
 
         config_path = project / "src-tauri/tauri.conf.json"
         config = json.loads(config_path.read_text())
@@ -3063,17 +3025,16 @@ except m.PreparationError as exc:
         cargo_path.write_text(
             cargo_path.read_text().replace('version = "0.1.0"', 'version = "1.2.3"')
         )
-        for workflow_name in ("tauri-build.yml",):
-            valid = self.run_release_version_reader(project, workflow_name)
-            self.assertEqual(valid.returncode, 0, valid.stdout)
-            self.assertEqual((project / "github-output.txt").read_text(), "version=1.2.3\n")
+        valid = self.run_preparation_version_reader(project)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        self.assertEqual((project / "github-output.txt").read_text(), "version=1.2.3\n")
 
         package["version"] = "1.2"
         package_path.write_text(json.dumps(package) + "\n")
         config['version'] = '1.2'
         config_path.write_text(json.dumps(config) + '\n')
         cargo_path.write_text(cargo_path.read_text().replace('version = "1.2.3"', 'version = "1.2"'))
-        invalid = self.run_release_version_reader(project, "tauri-build.yml")
+        invalid = self.run_preparation_version_reader(project)
         self.assertNotEqual(invalid.returncode, 0, invalid.stdout)
         self.assertIn("Invalid SemVer", invalid.stderr)
 
@@ -4298,11 +4259,10 @@ rust_quality_ffmpeg:
                 updates = yaml.safe_load((root / ".github/dependabot.yml").read_text())["updates"]
                 actions = next(item for item in updates if item["package-ecosystem"] == "github-actions")
                 self.assertEqual(actions["groups"], {"github-actions": {"patterns": ["*"]}})
-                ignored = actions.get("ignore", [])
-                self.assertEqual(
-                    {rule["dependency-name"] for rule in ignored},
-                    set(action_pins()),
-                )
+                ignored = {rule["dependency-name"] for rule in actions.get("ignore", [])}
+                self.assertEqual(ignored, set(action_pins()))
+                for name in ("actions/cache", "actions/setup-go", "github/codeql-action"):
+                    self.assertNotIn(name, ignored)
 
     def test_dependabot_conventions_survive_recopy(self) -> None:
         result, project = self.copy_template("use_docker=true", "use_python=true")

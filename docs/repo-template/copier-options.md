@@ -36,7 +36,7 @@ Python のテスト設定は全プロジェクト共通です。
 - pytest は `tests/` 以下の `test_*.py` から `test_*` 関数と `Test*` クラスの `test_*` メソッドを収集し、結果を詳細表示します。
 - `unit`、`integration`、`slow` を登録し、未登録のマーカーはエラーにします。
 - `src` 全体のカバレッジ下限は 80% です。結果を端末と `htmlcov/index.html` に出力します。
-- Ruff は `tests/**/*.py` に限り `D`、`ARG`、`SIM117` を除外します。
+- Ruff は `tests/**/*.py` に限り `ARG` と `SIM117` を除外します。
 
 インストールと品質チェックの手順は生成先の `.codex/languages/python.md` を参照してください。
 
@@ -147,7 +147,7 @@ Bandit・cargo-audit の実行手順は生成先の `docs/security-checks.md` �
 
 共通ポリシーは全構成で有効です。[共通 Action 一覧](../../includes/action_pins.yml.jinja) の `action_pins` にある依存のバージョン更新は repo-template で行い、Copier で配布します。Dependabot の除外は依存名単位なので、独自ワークフローで同名の Action を使う場合も対象です。独自の参照は Copier 更新時に併せて確認してください。
 
-Python、Rust CLI、Chrome 拡張、Tauri、Docker、通常 Release のいずれかを使うと、Dependabot が GitHub Actions の更新を週次で確認します。
+Python、Rust CLI、Chrome 拡張、Tauri、Docker、通常 Release のいずれかを使うと、Dependabot が GitHub Actions の更新を週次で確認します。テンプレート本体の CI だけで使う Action（`template_only_action_pins`）は、生成先の除外リストに含めません。
 
 Docker と Docker Compose の更新設定は [Docker](#docker) にあります。
 
