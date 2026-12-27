@@ -227,8 +227,17 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 {"number": number, "head": sha} for number, sha in prs
             ]))
 
+        def assert_results(run, *expected):
+            lines = [line for line in run.stdout.splitlines() if line.startswith("repo-template-policy ")]
+            self.assertEqual([
+                f"repo-template-policy pr={number} head={sha} base={base} merge={candidate} result={verdict}"
+                for number, sha, candidate, verdict in expected
+            ], lines)
+
+        passed = (17, head, merge, "Passed")
         result = check((17, head))
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        assert_results(result, passed)
         self.assertEqual(base, git(self.trusted, "rev-parse", "HEAD"))
         self.assertFalse((self.trusted / "product-note.txt").exists())
         self.assertFalse((self.root / "candidate").exists())
@@ -240,16 +249,25 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         renamed_head = record(source, "Rename managed trigger")
         trigger.unlink()
         removed_head = record(source, "Remove managed trigger")
+        rejected_merges = {}
         for number, changed_head in ((19, renamed_head), (20, removed_head)):
             git(source, "switch", "-c", f"unapproved-merge-{number}", base)
             git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "merge", "--no-ff", changed_head, "-m", "Simulate unapproved GitHub merge ref")
             git(source, "update-ref", f"refs/pull/{number}/merge", "HEAD")
             git(source, "update-ref", f"refs/pull/{number}/head", changed_head)
+            rejected_merges[number] = git(source, "rev-parse", "HEAD")
         self.assertFalse((source / PR_TARGET).exists())
         # The base workflow examines the merge candidate even when its copy of the trigger is gone.
         rejected = check((19, renamed_head), (20, removed_head), (18, head), (17, head))
         self.assertNotEqual(0, rejected.returncode)
+        assert_results(
+            rejected,
+            (19, renamed_head, rejected_merges[19], "Policy violation"),
+            (20, removed_head, rejected_merges[20], "Policy violation"),
+            (18, head, "-", "Not checked"),
+            passed,
+        )
         self.assertEqual(2, rejected.stderr.count("unapproved local changes"))
         self.assertEqual(2, rejected.stderr.count(PR_TARGET))
         self.assertIn("no unapproved managed changes", rejected.stdout)
@@ -264,11 +282,13 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
 
         wrong_source = check((17, base))
         self.assertNotEqual(0, wrong_source.returncode)
+        assert_results(wrong_source, (17, base, "-", "Not checked"))
         self.assertIn("PR #17 not checked. Base or head changed", wrong_source.stdout)
         invalid_base = step_result(steps[0], POLICY_BASE_SHA="")
         self.assertNotEqual(0, invalid_base.returncode)
         missing_ref = check((21, head))
         self.assertNotEqual(0, missing_ref.returncode)
+        assert_results(missing_ref, (21, head, "-", "Not checked"))
         self.assertIn("PR #21 not checked. Merge candidate unavailable", missing_ref.stdout)
 
         # Change the remote between fetches without relying on real-time races.
@@ -287,8 +307,10 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
                 git(source, "update-ref", ref, original)
                 if ref.endswith("/merge"):
                     self.assertEqual(0, retry.returncode, retry.stdout + retry.stderr)
+                    assert_results(retry, (18, head, merge, "Passed"))
                 else:
                     self.assertNotEqual(0, retry.returncode)
+                    assert_results(retry, (18, head, "-", "Not checked"))
                     self.assertIn("PR #18 not checked. Base or head changed", retry.stdout)
                     self.assertNotIn("no unapproved managed changes", retry.stdout)
 
@@ -301,12 +323,14 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         checker.chmod(0o755)
         failed = check((17, head))
         self.assertNotEqual(0, failed.returncode)
+        assert_results(failed, (17, head, merge, "Not checked"))
         self.assertIn("PR #17 not checked. The policy checker could not complete", failed.stdout)
 
         # The check itself may finish after the PR has advanced.
         checker.write_text(f"#!/bin/sh\ngit -C pull-source update-ref refs/pull/17/head {renamed_head}\n")
         changed = check((17, head))
         self.assertNotEqual(0, changed.returncode)
+        assert_results(changed, (17, head, merge, "Not checked"))
         self.assertIn("PR #17 not checked. Base or head changed during the check", changed.stdout)
 
         (self.trusted / CHECKER).unlink()

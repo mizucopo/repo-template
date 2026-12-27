@@ -142,13 +142,13 @@ echo create >> "$TEST_CALLS"
 
     def test_real_bandit_accepts_reviewed_release_scripts_but_rejects_findings(self):
         cases = (
-            (["release_type=standard"], 3),
-            (["use_docker=true", "release_type=docker"], 3),
-            (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 3),
-            (["use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"], 3),
-            (["use_rust=true", "release_type=standard"], 6),
-            (["use_rust=true", "use_tauri=true"], 6),
-            (["use_tauri=true", "release_type=tauri"], 7),
+            (["release_type=standard"], 4),
+            (["use_docker=true", "release_type=docker"], 4),
+            (["use_docker=true", "release_type=docker", "use_aws_ecr=true"], 4),
+            (["use_docker=true", "release_type=docker", "docker_version_scheme=upstream-revision"], 4),
+            (["use_rust=true", "release_type=standard"], 7),
+            (["use_rust=true", "use_tauri=true"], 7),
+            (["use_tauri=true", "release_type=tauri"], 8),
         )
         for answers, file_count in cases:
             with self.subTest(answers=answers):
@@ -188,7 +188,8 @@ echo create >> "$TEST_CALLS"
             cwd=root, check=False, capture_output=True, text=True,
         )
         self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)
-        self.assertIn("2 Python files scanned", scan.stdout)
+        self.assertTrue((root / ".github/scripts/verify-template-policy.py").is_file())
+        self.assertIn("3 Python files scanned", scan.stdout)
 
     def test_release_api_rejects_non_https_or_credential_urls_before_request(self):
         root = self.render("release_type=standard")
