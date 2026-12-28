@@ -1904,7 +1904,11 @@ esac
             self.assertNotRegex(path.read_text(), r"同時(?:に)?\s*1\s*件|one issue per repo", path)
 
         tracker = (guides / "issue-tracker.md").read_text()
-        examples = dict(re.findall(r"^\| (独立|依存|競合|不明) \| (.+) \|$", tracker, re.MULTILINE))
+        examples = {}
+        for line in tracker.splitlines():
+            if line.startswith("|") and line.count("|") == 4:
+                case, example, decision = (cell.strip() for cell in line.split("|")[1:-1])
+                examples[case] = (example, decision)
         for case, reason, decision in (
             ("独立", "手動マージ待ち", "並列"),
             ("依存", "別ファイル", "直列"),
@@ -1912,7 +1916,7 @@ esac
             ("不明", "外部サービス", "直列（確認まで保留）"),
         ):
             with self.subTest(case=case):
-                example, actual = examples[case].split(" | ")
+                example, actual = examples[case]
                 self.assertIn(reason, example)
                 self.assertEqual(actual, decision)
 
