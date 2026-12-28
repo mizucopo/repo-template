@@ -1756,6 +1756,60 @@ rust_release_verify_existing_script: tests/release_smoke.py
             "put common rules in AGENTS.md and language rules in language guidance.",
         )
 
+    def assert_development_skills(self, destination: Path) -> None:
+        root = destination.resolve()
+        directory = root / ".agents/skills"
+        names = {
+            "mz-commit", "mz-create-pr", "mz-apply-copier-template",
+            "mzz-apply-copier-pr", "mzz-finish-pr",
+        }
+        self.assertEqual({path.name for path in directory.iterdir()}, names)
+        for source in (TEMPLATE / ".agents/skills").rglob("*"):
+            if source.is_file():
+                relative = source.relative_to(TEMPLATE)
+                self.assertEqual((root / relative).read_bytes(), source.read_bytes(), relative)
+        for name in names:
+            entry = directory / name / "SKILL.md"
+            prefix, frontmatter, body = entry.read_text().split("---\n", 2)
+            self.assertEqual(prefix, "")
+            metadata = yaml.safe_load(frontmatter)
+            self.assertEqual(metadata["name"], name)
+            self.assertTrue(metadata["description"].strip())
+            self.assertTrue(body.strip())
+            ui = yaml.safe_load((entry.parent / "agents/openai.yaml").read_text())["interface"]
+            self.assertTrue(ui["display_name"].strip())
+            self.assertTrue(ui["short_description"].strip())
+            self.assertEqual(ui["default_prompt"].split()[0], f"${name}")
+
+        guide = root / "docs/agents/skills.md"
+        links = {}
+        for path in (guide, *directory.rglob("*.md")):
+            links[path] = set()
+            for link in re.findall(r"\]\(([^)]+)\)", path.read_text()):
+                if link.startswith("https://"):
+                    self.assertTrue(link.startswith("https://github.com/mizucopo/repo-template/"))
+                    continue
+                target, _, fragment = link.partition("#")
+                resolved = (path.parent / target).resolve() if target else path
+                self.assertTrue(resolved.is_relative_to(root) and resolved.is_file(), (path, link))
+                links[path].add(resolved)
+                if fragment:
+                    headings = re.findall(r"^#+ (.+)$", resolved.read_text(), re.MULTILINE)
+                    self.assertIn(fragment, {h.lower().replace(" ", "-") for h in headings}, link)
+
+        entries = {directory / name / "SKILL.md" for name in names}
+        self.assertTrue(entries <= links[guide])
+        common = {directory / name / "SKILL.md" for name in ("mz-commit", "mz-create-pr")}
+        for name in ("mzz-apply-copier-pr", "mzz-finish-pr"):
+            self.assertTrue(common <= links[directory / name / "SKILL.md"])
+        self.assertIn(directory / "mz-apply-copier-template/SKILL.md",
+                      links[directory / "mzz-apply-copier-pr/SKILL.md"])
+        linked = set().union(*links.values())
+        self.assertTrue(set(directory.rglob("references/*.md")) <= linked)
+        for guide_name in ("commits", "create-pr", "codex-review", "issue-tracker"):
+            self.assertIn(root / f"docs/agents/{guide_name}.md", linked)
+        self.assertIn(root / "CONTRIBUTING.md", linked)
+
     def test_agent_workflow_guidance_and_docs_are_generated(self) -> None:
         configurations = {
             "default": ((), set()),
@@ -1784,6 +1838,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
             ),
         }
         task_docs = {
+            "docs/agents/skills.md": (),
             "docs/agents/commits.md": ("git diff --cached", "git show"),
             "docs/agents/create-pr.md": ("index", "head", "base", "CONTRIBUTING.md"),
             "docs/agents/codex-review.md": ("@codex review", "head", "base", "5 分"),
@@ -1803,6 +1858,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 )
                 self.assertEqual(result.returncode, 0, result.stdout)
 
+                self.assert_development_skills(destination)
                 agents_guidance = (destination / "AGENTS.md").read_text()
                 project_guidance = (destination / ".codex/project.md").read_text()
                 language_paths = sorted((destination / ".codex/languages").glob("*.md"))

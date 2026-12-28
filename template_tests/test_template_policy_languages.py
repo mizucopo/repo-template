@@ -78,6 +78,61 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         for failure in failures:
             self.assertIn(failure, output)
 
+    def test_copier_installs_and_updates_only_the_shared_skill_files(self):
+        skills = Path(".agents/skills")
+        source = self.canonical / "template" / skills
+        saved = self.root / "skills"
+        source.rename(saved)
+        guide = self.canonical / "template/docs/agents/skills.md"
+        guide.rename(self.root / "skills.md")
+        record(self.canonical, "Before shared skills")
+        base, head = self.project("consumer", "use_python=true")
+        local = {
+            ".codex/project.md": "Run product checks.\n",
+            ".agents/skills/product/SKILL.md": "Product skill\n",
+            ".agents/skills/mz-commit/local.md": "Local notes\n",
+        }
+        for path, content in local.items():
+            (head / path).parent.mkdir(parents=True, exist_ok=True)
+            (head / path).write_text(content)
+        record(head, "Keep project guidance and private extensions")
+        saved.rename(source)
+        (self.root / "skills.md").rename(guide)
+        record(self.canonical, "Distribute shared skills")
+
+        for step in ("install", "update"):
+            with self.subTest(step=step):
+                if step == "update":
+                    for path in source.rglob("*"):
+                        if path.is_file():
+                            path.write_bytes(path.read_bytes() + b"\n")
+                    record(self.canonical, "Refresh the entire skill bundle")
+                self.copier("update", "--trust", "--defaults", "--vcs-ref", "HEAD", cwd=head)
+                self.assertFalse(list(head.rglob("*.rej")))
+                self.assertEqual((head / "docs/agents/skills.md").read_bytes(), guide.read_bytes())
+                for path, content in local.items():
+                    self.assertEqual((head / path).read_text(), content)
+                for path in (base / "docs/agents").glob("*.md"):
+                    self.assertEqual((head / path.relative_to(base)).read_bytes(), path.read_bytes())
+                for path in source.rglob("*"):
+                    if path.is_file():
+                        self.assertEqual((head / skills / path.relative_to(source)).read_bytes(),
+                                         path.read_bytes())
+                record(head, step)
+                self.verify(base, head)
+                if step == "install":
+                    base = self.root / "installed"
+                    git(self.root, "clone", "--quiet", str(head), str(base))
+
+        changed = ".agents/skills/mz-commit/SKILL.md"
+        missing = ".agents/skills/mz-create-pr/agents/openai.yaml"
+        stale = ".agents/skills/mzz-finish-pr/references/pr-metadata.md"
+        (head / changed).write_text("Override")
+        (head / missing).unlink()
+        (head / stale).write_bytes((base / stale).read_bytes())
+        record(head, "Mix skill revisions and remove a UI file")
+        self.verify(base, head, changed, missing, stale)
+
     def test_migration_preserves_then_allows_removing_unused_updater_settings(self):
         base, head = self.project("app", *TAURI_DISTRIBUTION)
         config = head / "src-tauri/tauri.conf.json"
