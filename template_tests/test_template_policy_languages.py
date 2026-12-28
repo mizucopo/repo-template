@@ -225,9 +225,9 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                         "HEAD", *arguments, cwd=head)
             self.assertEqual(trial.exists(), mode != "disabled")
             self.assertEqual((head / "docs/linux-runner-trial.md").exists(), mode != "disabled")
-            for action in ("tailscale/github-action", "actions/github-script"):
-                self.assertEqual(action in (head / ".github/dependabot.yml").read_text(),
-                                 mode != "disabled")
+            dependabot = (head / ".github/dependabot.yml").read_text()
+            self.assertNotIn("tailscale/github-action", dependabot)
+            self.assertEqual("actions/github-script" in dependabot, mode != "disabled")
             for workflow in (base / WORKFLOWS).glob("*.yml"):
                 self.assertEqual(workflow.read_bytes(), (head / WORKFLOWS / workflow.name).read_bytes())
             record(head, f"Apply trial setting {mode}")

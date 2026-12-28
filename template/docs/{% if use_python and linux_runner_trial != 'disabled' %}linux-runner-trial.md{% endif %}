@@ -31,6 +31,8 @@ GitHub Free の非公開リポジトリで、既定ブランチ `main` から [L
 
 ## 起動先との取り決め
 
+`start` は固定した公式 Linux amd64 版の SHA-256 を検証し、[Tailscale CLI の OIDC 認証](https://tailscale.com/docs/features/workload-identity-federation) で一時ノードを作成します。最初の `tailscale up` から `--accept-routes=false --accept-dns=false` で他ノードが広告する経路と Tailnet の DNS 設定を受け入れません。状態はメモリ上だけに保持し、起動要求が失敗した場合もログアウトとデーモン停止を試みます。CLI の更新時は配布 URL と SHA-256 を一緒に確認してください。
+
 1. GitHub-hosted の `start` だけが `id-token: write` で Tailscale に一時参加します。Bash、`tailscale whois`、`ip -j route get` で設定・StableID・IPv4・`tailscale0` 経路を確認してから、起動専用の OIDC トークンを取得します。`nc -N` で改行なしのトークンだけを標準入力から送り、送信側を閉じて応答を待ちます。
 2. 起動先は署名・有効期間と上記クレームを検証し、GitHub API で対象の非公開・未アーカイブ状態、既定ブランチと最新 SHA を再確認します。`run_id`、`run_attempt`、`check_run_id` を実行中の単一の `start` と照合します。時計を同期し、短時間で失効する1回限りの承認を消費します。再送・競合・照合失敗時は起動しません。
 3. 対象専用の使い捨て Runner を1件だけ JIT 登録します。**今回の登録 ID が Online かつ未使用**のときだけ、その登録用に新規発行した `trial-` と小文字16進数32桁からなるラベルだけを返して接続を閉じます。改行やログは含めません。失敗時はラベルを返さず破棄します。登録用トークンと JIT 設定は Actions に渡しません。
