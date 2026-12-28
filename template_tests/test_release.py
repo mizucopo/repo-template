@@ -2685,6 +2685,8 @@ class NumberMainTest(NumberingRepository):
         self.assertEqual(command(self.remote, "tag"), "")
 
         pr = self.gh.prs[skipped]
+        pr["labels"] = [{"name": "dependencies"}]
+        self.assertEqual(m.prepare(self.git, self.gh, "2170"), {"publish": "false"})
         for labels, body, error in (
             (["release:none"], "Unknown classification", "exactly one"),
             (["release:major", "release:minor"], "Conflicting classifications", "exactly one"),
@@ -3353,6 +3355,8 @@ class ClassificationTest(unittest.TestCase):
             for labels, expected in [
                 ([], None),
                 (["dependencies"], None),
+                (["dependencies", "implementation:cloud", "blocked", "ready-for-agent"], None),
+                (["dependencies", "rust", "release:patch"], "patch"),
                 (["release:patch"], "patch"),
                 (["dependencies", "release:minor"], "minor"),
                 (["release:major"], "major"),
