@@ -78,6 +78,8 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 生成先の `AGENTS.md` から、作業に関係する構成のセットアップと検証手順を参照します。プロジェクト固有の起動コマンドや注意点は、初期状態では空の `.codex/project.md` に追記します。指示が重なる場合は、プロジェクト固有の指示、`.codex/languages/` の言語別ガイド、`AGENTS.md` の共通ルールの順に優先します。
 
+Issue の着手を保留する場合は、対象リポジトリに [`blocked` ラベル](../../template/docs/agents/triage-labels.md#着手保留)を用意します。[Issue の使い方](../../template/docs/agents/issue-tracker.md)に保留・解除の手順とコメント例があります。
+
 `AGENTS.md` と `CONTRIBUTING.md` から、生成先の `docs/agents/` にある[コミットの手順](../../template/docs/agents/commits.md)、[既存コミットからの PR 作成](../../template/docs/agents/create-pr.md)、[必須 CI と Codex レビューの確認手順](../../template/docs/agents/codex-review.md)を参照できます。公開方針は取得した PR の base 側の `CONTRIBUTING.md` で確認します。
 
 ## 使用ツールと実行コマンド

@@ -1789,9 +1789,10 @@ rust_release_verify_existing_script: tests/release_smoke.py
             "docs/agents/codex-review.md": ("@codex review", "head", "base", "5 分"),
             "docs/agents/issue-tracker.md": (
                 "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
+                "--json state,body,labels,comments", "`blocked`", "ブロック理由", "解除条件", "確認日時",
             ),
             "docs/agents/triage-labels.md": (
-                "needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix",
+                "gh label create blocked", "着手保留・解除条件待ち",
             ),
             "docs/agents/domain.md": ("CONTEXT.md",),
         }
@@ -1832,6 +1833,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
 
                 for rule in (
                     "non-`main`", "quality gates", "subagent", "@codex review",
+                    "`blocked` overrides `ready-for-agent`",
                     "copier update --trust --defaults --vcs-ref HEAD", "copier recopy",
                 ):
                     self.assertIn(rule, agents_guidance)
@@ -1844,6 +1846,13 @@ rust_release_verify_existing_script: tests/release_smoke.py
                             self.assertTrue((document.parent / link.split("#")[0]).is_file(), link)
                     for expected in required_content:
                         self.assertIn(expected, content)
+
+                # A hold can coexist with any of the five classifications.
+                labels = (destination / "docs/agents/triage-labels.md").read_text()
+                self.assertCountEqual(
+                    re.findall(r"^\|\s*`([^`]+)`\s*\|", labels, re.MULTILINE),
+                    ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"),
+                )
 
                 for language, checks in commands.items():
                     # Tauri uses npm for the shell, even if no root Rust crate exists.

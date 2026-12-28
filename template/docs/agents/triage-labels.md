@@ -1,4 +1,6 @@
-# Issue の分類ラベル
+# Issue のラベル
+
+## 分類ラベル
 
 スキルが次の分類を指定したら、同じ名前の GitHub ラベルを付けます。
 
@@ -11,3 +13,13 @@
 | `wontfix`         | 対応しない                           |
 
 別のラベルを使うリポジトリでは、5つの分類を維持して対応表を変更します。
+
+## 着手保留
+
+共通ラベル `blocked`（着手保留・解除条件待ち）は上の5分類と独立して使います。分類ラベルは残し、`blocked` を `ready-for-agent` より優先します。他の着手可能ラベルがあっても、[解除条件の確認と解除手順](issue-tracker.md)以外の作業には着手しません。
+
+Copier は GitHub 上のラベルを作成しません。対象リポジトリに `blocked` がなければ、ラベルの作成権限がある人が `HOST/OWNER/REPO` を実際の作成先に置き換えて実行します。
+
+```sh
+gh label create blocked --repo HOST/OWNER/REPO --description "着手保留・解除条件待ち"
+```
