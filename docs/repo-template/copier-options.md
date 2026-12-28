@@ -143,6 +143,8 @@ Bandit・cargo-audit の実行手順は生成先の `docs/security-checks.md` �
 
 ### Dependabot
 
+各 `package-ecosystem` に `labels: ["dependencies"]` を出力し、既定の言語・エコシステムラベルを置き換えます。未作成の指定ラベルは無視されるので、適用前に [共通ラベルの同期手順](../../template/docs/agents/triage-labels.md)を確認してください。既存の SemVer ラベルは別途付くことがあります。[GitHub の labels 仕様](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#labels)
+
 ルート npm の定期更新では、Tauri の `@tauri-apps/*` の minor・patch 更新だけを `tauri` グループにまとめます。ほかの依存と Tauri の major 更新、Chrome 拡張の npm 更新は個別 PR になります。共通の開発ツールは repo-template で更新し、Copier で配布します。
 
 共通ポリシーは全構成で有効です。[共通 Action 一覧](../../includes/action_pins.yml.jinja) の `action_pins` にある依存のバージョン更新は repo-template で行い、Copier で配布します。Dependabot の除外は依存名単位なので、独自ワークフローで同名の Action を使う場合も対象です。独自の参照は Copier 更新時に併せて確認してください。

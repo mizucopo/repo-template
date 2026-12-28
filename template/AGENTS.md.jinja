@@ -26,7 +26,7 @@ Consult the guides relevant to the task.
 - [Docker checks](docs/docker-build-context.md) cover the root `Dockerfile`, allowed build inputs and smoke tests.
 {%- endif %}
 - Before changing terminology or architecture, read [the domain guide](docs/agents/domain.md).
-- For GitHub Issues, follow [issue management](docs/agents/issue-tracker.md) and use the [triage labels](docs/agents/triage-labels.md) when classifying issues.
+- For GitHub Issues, follow [issue management](docs/agents/issue-tracker.md) and check [Issue and PR label purposes](docs/agents/triage-labels.md). Preserve legacy holds during migration.
 - Check labels before selecting or starting work. `blocked` overrides `ready-for-agent` and any other readiness label. Skip blocked issues in both manual and automated work. Only verify the conditions for unblocking and follow the documented steps to remove the label.
 - Never start automatically on issue creation or `ready-for-agent` alone. Require a single owner-authorized `implementation:cloud` or `implementation:local` label and recheck the issue management rules before starting and before every external write.
 

@@ -14,6 +14,8 @@ Distinguish a proposed release, intentional non-publication under that policy, a
 
 ## Classification metadata
 
+Check [Issue and PR label purposes](../../../../docs/agents/triage-labels.md). Never copy Issue labels to a PR. `dependencies` identifies a dependency update only. It neither authenticates Dependabot nor selects a release. Preserve the same review and CI checks.
+
 - Check write permissions and authorization for this repository, scope and operation. Preserve unrelated labels and approved maintainer overrides with their reasons. Reassess after substantive changes or a base update. Keep a conflicting override pending a maintainer decision.
 - For an authorized classification required by request or policy, ensure only the selected label exists unless creation needs separate approval. Verify absence from a successful listing, create with prescribed or neutral metadata and read it back. Reuse a concurrently created label without editing it. Never change repository settings.
 - When label permissions are missing, follow the base policy's contributor procedure if offered. Include the proposal and reason and report pending maintainer labeling. A required write without an authorized path blocks the workflow.

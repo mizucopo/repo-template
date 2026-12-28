@@ -20,6 +20,13 @@ from template_tests.template_source import REPO_ROOT, TEMPLATE, copy_template_so
 NPM_CACHE = Path(tempfile.gettempdir()) / "repo-template-npm-cache"
 
 
+COMMON_LABELS = {
+    "implementation:cloud": "Issue", "implementation:local": "Issue",
+    "implementation:manual": "Issue", "blocked": "Issue",
+    "release:major": "PR", "release:minor": "PR", "release:patch": "PR", "dependencies": "PR",
+}
+
+
 def action_pins(*, include_template=False, include_trial=False):
     env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
     pins = env.get_template("includes/action_pins.yml.jinja").module
@@ -436,6 +443,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
                 [
                     f'  - package-ecosystem: "{ecosystem}"',
                     f'    directory: "{directory}"',
+                    '    labels: ["dependencies"]',
                     "    schedule:",
                     '      interval: "weekly"',
                 ]
@@ -1810,36 +1818,82 @@ rust_release_verify_existing_script: tests/release_smoke.py
             self.assertIn(root / f"docs/agents/{guide_name}.md", linked)
         self.assertIn(root / "CONTRIBUTING.md", linked)
 
-    def test_implementation_label_sync_preserves_existing_labels(self) -> None:
-        result, destination = self.copy_template()
+    def test_common_label_sync_only_creates_missing_names(self) -> None:
+        result, root = self.copy_template()
         self.assertEqual(result.returncode, 0, result.stdout)
-        guide = (destination / "docs/agents/triage-labels.md").read_text()
+        guide = (root / "docs/agents/triage-labels.md").read_text()
         sync = guide.split("## 下流リポジトリへの同期")[1].split("```sh\n")[1].split("```")[0]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            labels = root / "labels"
-            initial = "blocked\nneeds-info\nImplementation:Cloud\n"
-            labels.write_text(initial)
-            gh = root / "gh"
-            gh.write_text("""#!/bin/sh
+        labels = root / "labels"
+        gh = root / "gh"
+        gh.write_text("""#!/bin/sh
 case "$*" in
     "api --hostname github.com --paginate repos/OWNER/REPO/labels --jq .[].name")
-        cat labels ;;
-    "label create implementation:"*" --repo github.com/OWNER/REPO --description "*)
+        cat labels
+        test ! -f list-failed ;;
+    "label create "*" --repo github.com/OWNER/REPO --description "*)
         test "$#" = 7 && test -n "$7" || exit 1
+        test "$3" != blocked || test ! -f create-failed || exit 1
         echo "$3" >> labels ;;
     *) exit 1 ;;
 esac
 """)
-            gh.chmod(0o755)
-            for _ in range(2):
-                subprocess.run(
-                    ["sh", "-c", sync], cwd=root, check=True,
-                    env={"PATH": f"{root}:{os.defpath}"},
-                )
-                self.assertEqual(
-                    labels.read_text(), initial + "implementation:local\nimplementation:manual\n"
-                )
+        gh.chmod(0o755)
+
+        def run_sync() -> int:
+            return subprocess.run(
+                ["sh", "-c", sync], cwd=root, env={"PATH": f"{root}:{os.defpath}"},
+                check=False,
+            ).returncode
+
+        labels.write_text("")
+        (root / "list-failed").touch()
+        self.assertNotEqual(run_sync(), 0)
+        self.assertEqual(labels.read_text(), "")
+        (root / "list-failed").unlink()
+        (root / "create-failed").touch()
+        self.assertNotEqual(run_sync(), 0)
+        self.assertNotIn("dependencies", labels.read_text())
+        (root / "create-failed").unlink()
+        self.assertEqual(run_sync(), 0)
+        self.assertCountEqual(labels.read_text().splitlines(), COMMON_LABELS)
+
+        initial = ["blocked", "needs-info", "Implementation:Cloud", "release:patch", "rust"]
+        labels.write_text("\n".join(initial) + "\n")
+        for _ in range(2):
+            self.assertEqual(run_sync(), 0)
+            self.assertCountEqual(
+                labels.read_text().splitlines(),
+                initial + ["implementation:local", "implementation:manual",
+                           "release:major", "release:minor", "dependencies"],
+            )
+
+    def test_update_adds_labels_without_changing_dependency_or_ci_rules(self) -> None:
+        template = self.copy_template_repository()
+        source = next((template / "template/.github").glob("*dependabot.yml*"))
+        current = source.read_text()
+        source.write_text(current.replace('    labels: ["dependencies"]\n', ''))
+        definitions = template / "template/docs/agents/labels.tsv"
+        definitions.unlink()
+        self.commit_repository(template, "before common labels")
+        project = self.create_versioned_project(
+            template, "use_rust=true", "use_tauri=true", "use_docker=true", "release_type=tauri",
+        )
+        config = project / ".github/dependabot.yml"
+        previous = yaml.safe_load(config.read_text())
+        workflows = project / ".github/workflows"
+        original = {path: path.read_bytes() for path in workflows.glob("*.yml")}
+        source.write_text(current)
+        shutil.copyfile(TEMPLATE / "docs/agents/labels.tsv", definitions)
+        self.commit_repository(template, "common labels")
+        result = self.update_versioned_project(project)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        updated = yaml.safe_load(config.read_text())
+        for update in updated["updates"]:
+            self.assertEqual(update.pop("labels"), ["dependencies"])
+        self.assertEqual(updated, previous)
+        self.assertEqual({path: path.read_bytes() for path in workflows.glob("*.yml")}, original)
+        self.assertEqual((project / "docs/agents/labels.tsv").read_bytes(), definitions.read_bytes())
+        self.assertFalse(list(project.rglob("*.rej")))
 
     def test_agent_workflow_guidance_and_docs_are_generated(self) -> None:
         configurations = {
@@ -1880,16 +1934,19 @@ esac
                 "外部書き込みの直前", "同時に1件", "競合時は保留", "安全な地点で停止",
                 "未コミットの変更を削除せず", "Local に切り替えません", "オフライン時は待機",
                 "`blocked` だけを外しても、新たな実装許可にはなりません",
-                "履歴や承認が不明なら保留",
+                "操作した人と日時", "履歴や承認が不明なら保留",
                 "`implementation:cloud` が残り、再開の承認なし → 保留",
                 "`implementation:local` が残り、再開の承認なし → 保留",
                 "解除後に所有者が `implementation:local` を再指定 → 再判定",
                 "今回の解除時に `implementation:cloud` で再開する事前承認あり → 再判定",
                 "事前承認があっても旧ラベルと `implementation:manual` が併存 → 手動対応",
                 "非 Draft PR", "必須 CI と公式の外部 Codex レビュー", "マージは所有者が手動",
+                "未解決指摘・競合・未充足の保護条件がなく", "判断待ちと完了以外の進捗は通知しません",
             ),
             "docs/agents/triage-labels.md": (
-                "gh label create blocked", "着手保留・解除条件待ち",
+                "実装方式ラベルなしも手動対応", "正規の発行者とアプリ", "ラベル・タイトル・ブランチ名だけで信用しません",
+                "旧分類の削除や同期も新しい実装許可にはなりません",
+                "未解決の保留", "削除は所有者の別途承認", "ラベル変更履歴", "予定済みタスク",
                 "`blocked` が最優先", "実装方式ラベルが複数なら保留",
                 "`ready-for-agent` 単独では自動着手しません",
                 "旧ラベルや他の実装方式と併存しても手動対応を優先",
@@ -1950,20 +2007,22 @@ esac
                     for expected in required_content:
                         self.assertIn(expected, content)
 
-                # Classification and implementation are separate axes.
-                labels = (destination / "docs/agents/triage-labels.md").read_text()
-                classification, implementation = labels.split("## 実装方式ラベル")
-                self.assertRegex(implementation, r"実装方式ラベルなし\s*\| 手動対応")
-                self.assertRegex(implementation, r"`implementation:manual`\s*\| 自動着手せず手動対応")
-                row = re.compile(r"^\|\s*`([^`]+)`\s*\|", re.MULTILINE)
-                self.assertCountEqual(
-                    row.findall(implementation),
-                    ("implementation:cloud", "implementation:local", "implementation:manual"),
-                )
-                self.assertCountEqual(
-                    row.findall(classification),
-                    ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"),
-                )
+                rows = (destination / "docs/agents/labels.tsv").read_text().splitlines()
+                self.assertEqual(rows[0], "用途\tラベル\t説明")
+                self.assertEqual(len(rows[1:]), len(COMMON_LABELS))
+                purposes = {}
+                for row in rows[1:]:
+                    scope, label, description = row.split("\t")
+                    self.assertTrue(description.strip())
+                    if label == "blocked":
+                        self.assertEqual(description, "着手保留・解除条件待ち")
+                    if label == "implementation:manual":
+                        self.assertEqual(description, "自動着手せず手動対応")
+                    purposes[label] = scope
+                self.assertEqual(purposes, COMMON_LABELS)
+                for path in ("CONTRIBUTING.md", ".github/pull_request_template.md",
+                             ".agents/skills/mz-create-pr/references/release-classification.md"):
+                    self.assertIn("`dependencies`", (destination / path).read_text())
 
                 for language, checks in commands.items():
                     # Tauri uses npm for the shell, even if no root Rust crate exists.

@@ -3,6 +3,7 @@
 {% import "includes/language_toolchain.jinja" as tools -%}
 {% macro dependency_update(ecosystem, directory, upstream_tools=[]) %}  - package-ecosystem: "{{ ecosystem }}"
     directory: "{{ directory }}"
+    labels: ["dependencies"]
     schedule:
       interval: "weekly"{% if ecosystem == "github-actions" %}
     groups:
