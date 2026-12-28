@@ -5,6 +5,7 @@ const AsyncFunction = (async () => {}).constructor
 const launch = new AsyncFunction('require', 'core', 'process', readFileSync(0, 'utf8'))
 
 const env = {
+  RUNNER_TEMP: '/tmp/runner',
   TARGET_IP: '100.64.0.1', TARGET_ID: 'node1', TARGET_PORT: '1234',
   START_AUDIENCE: 'urn:example:trial', GITHUB_RUN_ATTEMPT: '2',
 }
@@ -25,7 +26,7 @@ async function check({ peer = node, routes = route, reply = label, failure, expe
   }
   const execFileSync = (cmd, args, options) => {
     calls.push([cmd, ...args])
-    if (cmd === 'tailscale') return JSON.stringify({ Node: peer })
+    if (cmd === '/tmp/runner/tailscale/tailscale') return JSON.stringify({ Node: peer })
     if (cmd === 'ip') return JSON.stringify(routes)
     if (cmd !== 'nc') throw Error('Unexpected executable')
     assert.equal(options.input, 'test-token')
@@ -43,7 +44,8 @@ async function check({ peer = node, routes = route, reply = label, failure, expe
   else if (failure === 'nc') await assert.rejects(run, e => e.message === 'Runner request failed' && !e.stdout)
   else await assert.rejects(run)
   assert.deepEqual(outputs, expected === 'ready' ? { label, attempt: '2' } : {})
-  const commands = [['tailscale', 'whois', '--json', env.TARGET_IP],
+  const commands = [['/tmp/runner/tailscale/tailscale', '--socket=/tmp/runner/tailscale/tailscaled.sock',
+                     'whois', '--json', env.TARGET_IP],
                     ['ip', '-j', 'route', 'get', env.TARGET_IP]]
   if (expected !== 'peer-rejected') commands.push(['oidc', env.START_AUDIENCE])
   if (expected !== 'peer-rejected' && failure !== 'oidc') {

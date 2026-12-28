@@ -28,6 +28,9 @@ jobs:
       id-token: write
     timeout-minutes: 5
 {% raw %}    env:
+      CLIENT_ID: ${{ vars.TS_CLIENT_ID }}
+      AUDIENCE: ${{ vars.TS_AUDIENCE }}
+      TAG: ${{ vars.TS_TAG }}
       TARGET_ID: ${{ vars.RUNNER_TAILSCALE_NODE_ID }}
       TARGET_IP: ${{ vars.RUNNER_TAILSCALE_IP }}
       TARGET_PORT: ${{ vars.RUNNER_START_PORT }}
@@ -38,30 +41,54 @@ jobs:
     steps:
       - name: Validate the trial destination before connecting
         shell: bash
-        env:
-          CLIENT_ID: ${{ vars.TS_CLIENT_ID }}
-          AUDIENCE: ${{ vars.TS_AUDIENCE }}
-          TAG: ${{ vars.TS_TAG }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$RUNNER_ENVIRONMENT" == github-hosted ]] || exit 1
           [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/start-runner.yml@refs/heads/main" ]] || exit 1
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
-          [[ -n "$CLIENT_ID" && -n "$AUDIENCE" && "$TAG" =~ ^tag:[a-z][a-z0-9-]*$ ]] || exit 1
+          [[ "$CLIENT_ID" =~ ^[A-Za-z0-9_-]+$ && -n "$AUDIENCE" && "$TAG" =~ ^tag:[a-z][a-z0-9-]*$ ]] || exit 1
           [[ "$START_AUDIENCE" =~ ^urn:[A-Za-z0-9._:-]+$ && "$START_AUDIENCE" != "$AUDIENCE" ]] || exit 1
           octet='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
           [[ "$TARGET_IP" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.$octet\.$octet$ ]] || exit 1
           [[ "$TARGET_ID" =~ ^[A-Za-z0-9_-]+$ ]] || exit 1
           [[ "$TARGET_PORT" =~ ^[1-9][0-9]{0,4}$ && "$TARGET_PORT" -le 65535 ]] || exit 1
 
-{% endraw %}      - uses: {{ action('tailscale/github-action') }}
-{% raw %}        with:
-          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
-          audience: ${{ vars.TS_AUDIENCE }}
-          tags: ${{ vars.TS_TAG }}
-          args: --accept-dns=false --accept-routes=false
-          use-cache: 'false'
-          log-mode: quiet
+      - name: Verify and start the temporary Tailscale daemon
+        id: daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/tailscale"
+          cd "$RUNNER_TEMP/tailscale"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 45 \
+            https://pkgs.tailscale.com/stable/tailscale_1.104.4_amd64.tgz -o tailscale.tgz
+          echo '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9  tailscale.tgz' | sha256sum --check --strict
+          tar -xzf tailscale.tgz --strip-components=1
+          sudo systemd-run --unit=trial-tailscaled --service-type=exec --collect \
+            --property=RuntimeMaxSec=300 --property=StandardOutput=null --property=StandardError=null \
+            "$PWD/tailscaled" --state=mem: --socket="$PWD/tailscaled.sock"
+
+      - name: Join the Tailnet with GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]] || exit 1
+          dir="$RUNNER_TEMP/tailscale"
+          for _ in {1..10}; do
+            [[ -S "$dir/tailscaled.sock" ]] && break
+            sleep 1
+          done
+          [[ -S "$dir/tailscaled.sock" ]] || exit 1
+          # The GitHub Action forces route acceptance. Set both preferences on the initial up.
+          if ! sudo --preserve-env=ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            "$dir/tailscale" --socket="$dir/tailscaled.sock" up --timeout=45s \
+            --client-id="$CLIENT_ID?preauthorized=true&ephemeral=true" \
+            --audience="$AUDIENCE" --advertise-tags="$TAG" \
+            --hostname="github-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --accept-routes=false --accept-dns=false >/dev/null 2>&1; then
+            echo 'Tailscale connection failed' >&2
+            exit 1
+          fi
 
 {% endraw %}      - name: Verify the Tailnet peer and request one runner
         id: start
@@ -71,7 +98,10 @@ jobs:
             const { execFileSync } = require('node:child_process')
             const { TARGET_IP: ip, TARGET_ID: peer, TARGET_PORT: port, START_AUDIENCE: audience } = process.env
             const options = { encoding: 'utf8', timeout: 10000 }
-            const { Node } = JSON.parse(execFileSync('tailscale', ['whois', '--json', ip], options))
+            const dir = process.env.RUNNER_TEMP + '/tailscale'
+            const { Node } = JSON.parse(execFileSync(dir + '/tailscale', [
+              '--socket=' + dir + '/tailscaled.sock', 'whois', '--json', ip
+            ], options))
             const routes = JSON.parse(execFileSync('ip', ['-j', 'route', 'get', ip], options))
             if (Node?.StableID !== peer || !Array.isArray(Node.Addresses) || !Node.Addresses.includes(ip + '/32') ||
                 !Array.isArray(routes) || routes.length !== 1 || routes[0].dev !== 'tailscale0') {
@@ -94,7 +124,18 @@ jobs:
             core.setOutput('label', label)
             core.setOutput('attempt', process.env.GITHUB_RUN_ATTEMPT)
 
-{% raw %}  trial:
+{% raw %}      - name: Disconnect the temporary Tailscale node
+        if: always() && steps.daemon.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tailscale"
+          status=0
+          sudo timeout 10 "$dir/tailscale" --socket="$dir/tailscaled.sock" logout >/dev/null 2>&1 || status=$?
+          sudo systemctl stop trial-tailscaled
+          exit "$status"
+
+  trial:
     needs: start
     if: >-
       needs.start.result == 'success' && needs.start.outputs.label != '' &&
