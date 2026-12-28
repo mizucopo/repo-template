@@ -1879,13 +1879,20 @@ esac
                 "既存 Issue に後から", "付与者の権限が確認できない場合は着手しません",
                 "外部書き込みの直前", "同時に1件", "競合時は保留", "安全な地点で停止",
                 "未コミットの変更を削除せず", "Local に切り替えません", "オフライン時は待機",
+                "`blocked` だけを外しても、新たな実装許可にはなりません",
+                "履歴や承認が不明なら保留",
+                "`implementation:cloud` が残り、再開の承認なし → 保留",
+                "`implementation:local` が残り、再開の承認なし → 保留",
+                "解除後に所有者が `implementation:local` を再指定 → 再判定",
+                "今回の解除時に `implementation:cloud` で再開する事前承認あり → 再判定",
+                "事前承認があっても旧ラベルと `implementation:manual` が併存 → 手動対応",
                 "非 Draft PR", "必須 CI と公式の外部 Codex レビュー", "マージは所有者が手動",
             ),
             "docs/agents/triage-labels.md": (
                 "gh label create blocked", "着手保留・解除条件待ち",
                 "`blocked` が最優先", "実装方式ラベルが複数なら保留",
                 "`ready-for-agent` 単独では自動着手しません",
-                "実装方式ラベルなし | 手動対応", "`implementation:manual` | 自動着手せず手動対応",
+                "旧ラベルや他の実装方式と併存しても手動対応を優先",
                 "`needs-info`、`needs-triage`、`ready-for-human`、`wontfix` など、"
                 "未解決・人の判断待ち・対応しない分類が一つでもあれば自動着手しません",
             ),
@@ -1946,6 +1953,8 @@ esac
                 # Classification and implementation are separate axes.
                 labels = (destination / "docs/agents/triage-labels.md").read_text()
                 classification, implementation = labels.split("## 実装方式ラベル")
+                self.assertRegex(implementation, r"実装方式ラベルなし\s*\| 手動対応")
+                self.assertRegex(implementation, r"`implementation:manual`\s*\| 自動着手せず手動対応")
                 row = re.compile(r"^\|\s*`([^`]+)`\s*\|", re.MULTILINE)
                 self.assertCountEqual(
                     row.findall(implementation),

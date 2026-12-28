@@ -28,18 +28,19 @@ gh label create blocked --repo HOST/OWNER/REPO --description "着手保留・解
 
 分類・着手保留とは独立に、所有者が実装方式を指定します。分類時に実装方式を推測して付けたり、既存 Issue を一括で自動対象にしたりしません。
 
-| ラベル | 実装方式 |
-| --- | --- |
-| `implementation:cloud` | 対象リポジトリ専用の Codex Cloud 環境で自動実装 |
-| `implementation:local` | 所有者の PC の隔離された Codex 管理ワークツリーで自動実装 |
-| `implementation:manual` | 自動着手せず手動対応 |
-| 実装方式ラベルなし | 手動対応 |
+| ラベル                  | 実装方式                                                  |
+| ----------------------- | --------------------------------------------------------- |
+| `implementation:cloud`  | 対象リポジトリ専用の Codex Cloud 環境で自動実装           |
+| `implementation:local`  | 所有者の PC の隔離された Codex 管理ワークツリーで自動実装 |
+| `implementation:manual` | 自動着手せず手動対応                                      |
+| 実装方式ラベルなし      | 手動対応                                                  |
 
 [自動着手の判定](issue-tracker.md)では次の順に確認します。
 
 1. `blocked` が最優先です。実装方式にかかわらず、解除手順以外には着手しません。
 2. `needs-info`、`needs-triage`、`ready-for-human`、`wontfix` など、未解決・人の判断待ち・対応しない分類が一つでもあれば自動着手しません。
-3. 実装方式ラベルが複数なら保留します。Issue 起票や `ready-for-agent` 単独では自動着手しません。自動対象の候補は Cloud または Local のどちらか一つだけが指定された場合に限ります。
+3. `implementation:manual` があれば旧ラベルや他の実装方式と併存しても手動対応を優先し、自動着手しません。実装方式ラベルが複数なら保留します。Issue 起票や `ready-for-agent` 単独では自動着手しません。自動対象の候補は Cloud または Local のどちらか一つだけが指定された場合に限ります。
+4. 保留の解除後は、残っている方式だけで再開せず、[解除後の許可](issue-tracker.md)を確認します。
 
 ## 下流リポジトリへの同期
 
