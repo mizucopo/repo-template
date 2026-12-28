@@ -23,3 +23,41 @@ Copier は GitHub 上のラベルを作成しません。対象リポジトリ�
 ```sh
 gh label create blocked --repo HOST/OWNER/REPO --description "着手保留・解除条件待ち"
 ```
+
+## 実装方式ラベル
+
+分類・着手保留とは独立に、所有者が実装方式を指定します。分類時に実装方式を推測して付けたり、既存 Issue を一括で自動対象にしたりしません。
+
+| ラベル | 実装方式 |
+| --- | --- |
+| `implementation:cloud` | 対象リポジトリ専用の Codex Cloud 環境で自動実装 |
+| `implementation:local` | 所有者の PC の隔離された Codex 管理ワークツリーで自動実装 |
+| `implementation:manual` | 自動着手せず手動対応 |
+| 実装方式ラベルなし | 手動対応 |
+
+[自動着手の判定](issue-tracker.md)では次の順に確認します。
+
+1. `blocked` が最優先です。実装方式にかかわらず、解除手順以外には着手しません。
+2. `needs-info`、`needs-triage`、`ready-for-human`、`wontfix` など、未解決・人の判断待ち・対応しない分類が一つでもあれば自動着手しません。
+3. 実装方式ラベルが複数なら保留します。Issue 起票や `ready-for-agent` 単独では自動着手しません。自動対象の候補は Cloud または Local のどちらか一つだけが指定された場合に限ります。
+
+## 下流リポジトリへの同期
+
+Copier が生成するのはガイドです。ラベルの作成権限がある人が対象のホストとリポジトリを確認し、次の例の `host` と `repo` を置き換えて実行します。各コマンドの第2引数が新規ラベルの説明です。
+
+```sh
+set -eu
+host=github.com
+repo=OWNER/REPO
+names=$(gh api --hostname "$host" --paginate "repos/$repo/labels" --jq '.[].name')
+ensure_label() {
+    if ! printf '%s\n' "$names" | grep -Fxiq -- "$1"; then
+        gh label create "$1" --repo "$host/$repo" --description "$2"
+    fi
+}
+ensure_label implementation:cloud 'Codex Cloudで自動実装（マージは手動）'
+ensure_label implementation:local '所有者のPCで自動実装（マージは手動）'
+ensure_label implementation:manual '自動着手せず手動対応'
+```
+
+全ページを取得して不足分だけを作成します。既存ラベルの色・説明や Issue の付与状態は変更しません。失敗時は対象と権限を確認してから先頭から再実行します。再実行後も各名称が1件ずつで、既存の設定が保持されていることを確認します。

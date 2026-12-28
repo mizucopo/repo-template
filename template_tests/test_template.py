@@ -1810,6 +1810,37 @@ rust_release_verify_existing_script: tests/release_smoke.py
             self.assertIn(root / f"docs/agents/{guide_name}.md", linked)
         self.assertIn(root / "CONTRIBUTING.md", linked)
 
+    def test_implementation_label_sync_preserves_existing_labels(self) -> None:
+        result, destination = self.copy_template()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        guide = (destination / "docs/agents/triage-labels.md").read_text()
+        sync = guide.split("## 下流リポジトリへの同期")[1].split("```sh\n")[1].split("```")[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            labels = root / "labels"
+            initial = "blocked\nneeds-info\nImplementation:Cloud\n"
+            labels.write_text(initial)
+            gh = root / "gh"
+            gh.write_text("""#!/bin/sh
+case "$*" in
+    "api --hostname github.com --paginate repos/OWNER/REPO/labels --jq .[].name")
+        cat labels ;;
+    "label create implementation:"*" --repo github.com/OWNER/REPO --description "*)
+        test "$#" = 7 && test -n "$7" || exit 1
+        echo "$3" >> labels ;;
+    *) exit 1 ;;
+esac
+""")
+            gh.chmod(0o755)
+            for _ in range(2):
+                subprocess.run(
+                    ["sh", "-c", sync], cwd=root, check=True,
+                    env={"PATH": f"{root}:{os.defpath}"},
+                )
+                self.assertEqual(
+                    labels.read_text(), initial + "implementation:local\nimplementation:manual\n"
+                )
+
     def test_agent_workflow_guidance_and_docs_are_generated(self) -> None:
         configurations = {
             "default": ((), set()),
@@ -1845,9 +1876,18 @@ rust_release_verify_existing_script: tests/release_smoke.py
             "docs/agents/issue-tracker.md": (
                 "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
                 "--json state,body,labels,comments", "`blocked`", "ブロック理由", "解除条件", "確認日時",
+                "既存 Issue に後から", "付与者の権限が確認できない場合は着手しません",
+                "外部書き込みの直前", "同時に1件", "競合時は保留", "安全な地点で停止",
+                "未コミットの変更を削除せず", "Local に切り替えません", "オフライン時は待機",
+                "非 Draft PR", "必須 CI と公式の外部 Codex レビュー", "マージは所有者が手動",
             ),
             "docs/agents/triage-labels.md": (
                 "gh label create blocked", "着手保留・解除条件待ち",
+                "`blocked` が最優先", "実装方式ラベルが複数なら保留",
+                "`ready-for-agent` 単独では自動着手しません",
+                "実装方式ラベルなし | 手動対応", "`implementation:manual` | 自動着手せず手動対応",
+                "`needs-info`、`needs-triage`、`ready-for-human`、`wontfix` など、"
+                "未解決・人の判断待ち・対応しない分類が一つでもあれば自動着手しません",
             ),
             "docs/agents/domain.md": ("CONTEXT.md",),
         }
@@ -1889,7 +1929,7 @@ rust_release_verify_existing_script: tests/release_smoke.py
 
                 for rule in (
                     "non-`main`", "quality gates", "subagent", "@codex review",
-                    "`blocked` overrides `ready-for-agent`",
+                    "`blocked` overrides `ready-for-agent`", "Require a single owner-authorized",
                     "copier update --trust --defaults --vcs-ref HEAD", "copier recopy",
                 ):
                     self.assertIn(rule, agents_guidance)
@@ -1903,10 +1943,16 @@ rust_release_verify_existing_script: tests/release_smoke.py
                     for expected in required_content:
                         self.assertIn(expected, content)
 
-                # A hold can coexist with any of the five classifications.
+                # Classification and implementation are separate axes.
                 labels = (destination / "docs/agents/triage-labels.md").read_text()
+                classification, implementation = labels.split("## 実装方式ラベル")
+                row = re.compile(r"^\|\s*`([^`]+)`\s*\|", re.MULTILINE)
                 self.assertCountEqual(
-                    re.findall(r"^\|\s*`([^`]+)`\s*\|", labels, re.MULTILINE),
+                    row.findall(implementation),
+                    ("implementation:cloud", "implementation:local", "implementation:manual"),
+                )
+                self.assertCountEqual(
+                    row.findall(classification),
                     ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"),
                 )
 
