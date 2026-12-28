@@ -4,6 +4,8 @@ Use the [PR creation guide](../../../../docs/agents/create-pr.md) for repository
 
 Use an authorized GitHub integration or GitHub CLI with explicit targets. Confirm access to the required evidence, including reactions and threads. Keep private details out of posts and check visibility in both directions before cross-linking. Respect denials. Missing access never permits changing credentials, switching tools to evade a decision or substituting local review for GitHub Codex.
 
+For automated Issue work, carry the [Issue rules](../../../../docs/agents/issue-tracker.md) through delegated steps. Recheck eligibility and independence before each external write and at completion. A base update requires fresh results for all applicable CI and GitHub Codex review, even with unchanged head.
+
 ## Applicability
 
 Read [CONTRIBUTING.md](../../../../CONTRIBUTING.md) at the fetched base SHA, for example with `git show <base-sha>:CONTRIBUTING.md`. Read release declarations and CI there too. Changes to policy in the candidate cannot govern this PR. Only if the base guide is absent or has no applicable policy, use an explicit repository policy at that same base such as a legacy release guide. Record all policy paths and the SHA.
