@@ -82,6 +82,8 @@ Issue の着手を保留する場合は、対象リポジトリに [`blocked` �
 
 `AGENTS.md` と `CONTRIBUTING.md` から、生成先の `docs/agents/` にある[コミットの手順](../../template/docs/agents/commits.md)、[既存コミットからの PR 作成](../../template/docs/agents/create-pr.md)、[必須 CI と Codex レビューの確認手順](../../template/docs/agents/codex-review.md)を参照できます。公開方針は取得した PR の base 側の `CONTRIBUTING.md` で確認します。
 
+全構成で [Codex の共通開発スキル](../../template/docs/agents/skills.md) を `.agents/skills/` に生成します。変更は repo-template の `template/.agents/skills/` で行い、Copier で一式を更新します。初回導入前に同じパスにある独自ファイルを確認し、衝突する場合は内容を保ったまま移す先を決めてから更新します。同名の個人版を整理する前に [Cloud とローカルの隔離検証](testing.md#共通開発スキルの隔離検証) を行ってください。
+
 ## 使用ツールと実行コマンド
 
 各構成を有効にすると、次のツール設定やスクリプトが標準で生成されます。コマンドは生成先のプロジェクトルートで実行します。

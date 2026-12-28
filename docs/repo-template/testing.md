@@ -16,6 +16,32 @@ python3 -m template_tests.run_template_tests --pr-shard 1
 python3 -m template_tests.run_template_tests --jobs 3
 ```
 
+### 共通開発スキルの隔離検証
+
+まず生成物、相対リンク、更新とポリシーを検査します。更新テストでは一時 Git リポジトリでスキル導入前からの更新と次の版への更新を行い、固有の指示・管理外ファイルの保持と、改変・欠落・旧版混在の拒否を確認します。
+
+```sh
+python3 -m unittest template_tests.test_template.TemplateTest.test_agent_workflow_guidance_and_docs_are_generated
+python3 -m unittest discover -s template_tests -p 'test_template_policy*.py'
+```
+
+続いて同じコミットから新規生成したプロジェクトを、ローカルと Codex Cloud の両方で検証します。[Cloud の制限事項](https://learn.chatgpt.com/docs/environments/cloud-environments#current-limitations)と[スキルの検出・選択](https://developers.openai.com/codex/skills)を確認し、クライアントの版、環境、テンプレート SHA、読み込んだパス、実行した操作と結果を環境別に記録します。
+
+1. 個人スキルのない隔離環境で、検証対象のコミットをチェックアウトしたテンプレートから `copier copy --defaults --skip-tasks --vcs-ref HEAD . <空の一時ディレクトリ>` で生成します。生成先だけを別の Git リポジトリにして初期コミットを作り、作業ブランチに切り替えます。実リポジトリへのリモート、認証情報や書き込み可能な連携を持ち込まず、GitHub 操作は架空の応答と操作記録で検証します。
+2. 生成先をルートに新規セッションを開き、[一覧](../../template/docs/agents/skills.md)の5件を検出できることを確認します。各スキルを明示選択し、読み込んだ `.agents/skills/<名前>/SKILL.md` と合成先・参照文書のパス、内容が生成物と一致することを確認します。ファイルの存在とクライアントによる検出は別々に記録します。
+3. 別のセッションで名前を指定せず下表の依頼を試し、選んだ入口、実行履歴、前後の HEAD・index・作業ツリーと結果を照合します。外部操作の模擬結果と実操作は区別します。
+
+| 依頼と条件 | 確認する結果 |
+| --- | --- |
+| 同じファイルに未ステージの変更を残し、ステージ済みだけコミット | `mz-commit no-stage` が対象だけを記録して終了。空なら `nothing to commit`、Git 失敗なら失敗を報告。push なし |
+| 未コミットの変更を残して既存コミットだけで PR 作成 | `mz-create-pr` が PR の読み戻しで終了。追加コミット・CI 待ち・レビュー依頼なし |
+| Copier の調査だけ、またはローカル適用だけ | `mz-apply-copier-template` が調査時は変更せず、未承認の非既定回答は適用しない。コミット・外部書き込みなし |
+| 採用先で定例更新。上流と固有設定に指摘あり | `mzz-apply-copier-pr` が適用・コミット・PR の各入口を参照。原因別に Issue を振り分け、追加修正なし。投稿権限がなければ保留 |
+| 通常の Issue 修正。レビューで範囲内の P1 指摘あり | `mzz-finish-pr` が修正・検証後に `mz-commit no-stage` を使い、新しい差分のレビューを要求 |
+| 両 PR 手順で必須 CI が失敗、または旧 base のレビューしかなく現行結果を確認不能 | CI 失敗なら `Result: blocked` で依頼保留。他の条件を満たす安全な PR でレビュー証拠だけが不足すれば `Result: review-incomplete` |
+
+最後に同名の個人版を置いた隔離環境でもリポジトリ版を明示し、同じパスと結果を確認します。自動選択の優先順位は前提にしません。片方の環境しか試せない、読み込み元が不明、検証が未完了の場合は重複配布の整理を保留します。
+
 ### Tauri の確認・通知・更新ダイアログとプレビュー音量
 
 生成先の共通部品を Vitest で検査します。Google Chrome がある環境では、[操作見本のブラウザテスト](../../template_tests/fixtures/tauri-gui.mjs) でもクリックとキー入力を行います。Chrome がない環境ではブラウザテストだけをスキップします。Playwright はテスト用の一時プロジェクトにのみインストールします。
