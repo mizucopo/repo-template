@@ -120,15 +120,16 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                                          path.read_bytes())
                 record(head, step)
                 self.verify(base, head)
-                base = self.root / step
-                git(self.root, "clone", "--quiet", str(head), str(base))
+                if step == "install":
+                    base = self.root / "installed"
+                    git(self.root, "clone", "--quiet", str(head), str(base))
 
         changed = ".agents/skills/mz-commit/SKILL.md"
         missing = ".agents/skills/mz-create-pr/agents/openai.yaml"
         stale = ".agents/skills/mzz-finish-pr/references/pr-metadata.md"
         (head / changed).write_text("Override")
         (head / missing).unlink()
-        (head / stale).write_bytes((head / stale).read_bytes()[:-1])
+        (head / stale).write_bytes((base / stale).read_bytes())
         record(head, "Mix skill revisions and remove a UI file")
         self.verify(base, head, changed, missing, stale)
 
