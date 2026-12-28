@@ -28,7 +28,8 @@ Consult the guides relevant to the task.
 - Before changing terminology or architecture, read [the domain guide](docs/agents/domain.md).
 - For GitHub Issues, follow [issue management](docs/agents/issue-tracker.md) and check [Issue and PR label purposes](docs/agents/triage-labels.md). Preserve legacy holds during migration.
 - Check labels before selecting or starting work. `blocked` overrides `ready-for-agent` and any other readiness label. Skip blocked issues in both manual and automated work. Only verify the conditions for unblocking and follow the documented steps to remove the label.
-- Never start automatically on issue creation or `ready-for-agent` alone. Require a single owner-authorized `implementation:cloud` or `implementation:local` label and recheck the issue management rules before starting and before every external write.
+- Never start automatically on issue creation or `ready-for-agent` alone. Require a single owner-authorized `implementation:cloud` or `implementation:local` label. Recheck eligibility and independence before implementation, before every external write and at PR completion.
+- Run independent Issues in parallel even in the same repository when work and verification are isolated. Serialize conflicting, dependent or uncertain work. When `main` advances, repeat all checks and external review for each automated Issue PR.
 
 ## Work boundaries
 

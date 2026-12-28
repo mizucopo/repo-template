@@ -7,6 +7,12 @@ description: Finish implementation, Issue fixes or PR review responses through G
 
 Follow the [repository instructions](../../../AGENTS.md), original scope and publication checkpoints. Template source work is implementation. Route consumer updates to [mzz-apply-copier-pr](../mzz-apply-copier-pr/SKILL.md) and PR creation alone to [mz-create-pr](../mz-create-pr/SKILL.md). Read each linked skill from this repository and follow its references, safeguards and result. Stop on unreadable or failed steps. Pass reviewed state as context, never as extra arguments.
 
+## Automated Issue work
+
+Apply the [Issue rules](../../../docs/agents/issue-tracker.md) at selection, immediately before implementation, before every external write and at PR completion. Recheck authorization, holds and duplicate work. Compare planned and actual changes with active work and open PRs, including semantic dependencies, shared settings and exclusive test resources. Run independent Issues in parallel in isolated Cloud workspaces or Local worktrees as authorized, even while an independent PR awaits manual merge. Serialize conflicts, dependencies and uncertain cases.
+
+When `main` advances, reassess independence and the full diff for each automated Issue PR. Verify the new base, head and merge candidate, repeat all applicable CI and official GitHub Codex review, and recheck unresolved findings, conflicts and protection requirements. Leave merging to the owner.
+
 ## Select the PR
 
 Accept only an optional target branch. Reject PR URLs, numbers or extra arguments before delegation. Check status and branch. Block on detached HEAD, main, unfinished Git operations or the target branch itself.

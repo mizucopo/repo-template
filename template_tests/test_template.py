@@ -1895,6 +1895,49 @@ esac
         self.assertEqual((project / "docs/agents/labels.tsv").read_bytes(), definitions.read_bytes())
         self.assertFalse(list(project.rglob("*.rej")))
 
+    def test_automated_issue_scheduling_guidance(self) -> None:
+        result, root = self.copy_template()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        guides = root / "docs/agents"
+        skills = root / ".agents/skills"
+        for path in (root / "AGENTS.md", *guides.glob("*.md"), *skills.rglob("*.md")):
+            self.assertNotRegex(path.read_text(), r"同時(?:に)?\s*1\s*件|one issue per repo", path)
+
+        tracker = (guides / "issue-tracker.md").read_text()
+        examples = dict(re.findall(r"^\| (独立|依存|競合|不明) \| (.+) \|$", tracker, re.MULTILINE))
+        for case, reason, decision in (
+            ("独立", "手動マージ待ち", "並列"),
+            ("依存", "別ファイル", "直列"),
+            ("競合", "Windows 実機", "直列"),
+            ("不明", "外部サービス", "直列（確認まで保留）"),
+        ):
+            with self.subTest(case=case):
+                example, actual = examples[case].split(" | ")
+                self.assertIn(reason, example)
+                self.assertEqual(actual, decision)
+
+        for rule in (
+            "候補選定時、実装直前、各外部書き込みの直前、PR 完了判定時",
+            "同一 Issue のタスク・実装・PR を重複させません", "同時に選んだ候補同士",
+            "変更ファイル、生成物、共有設定", "機能の意味的依存", "別ファイルでも独立とは限りません",
+            "OS、実機、テスト環境、外部サービス", "Cloud と Local の間でも",
+            "同一リポジトリでも並列", "手動作業や既存の自動化を優先", "独立性が不明",
+            "Issue ごとに隔離した作業領域", "Issue ごとに隔離された Codex 管理ワークツリー",
+            "手動マージ待ちを含む各自動実装 PR", "最新の base・head・マージ候補",
+            "全該当 CI と公式の外部 Codex レビューを取り直し", "未解決指摘・競合・保護条件を再確認",
+        ):
+            self.assertIn(rule, tracker)
+        self.assertIn("head 単独の検査を含む全該当 CI を取り直します",
+                      (guides / "codex-review.md").read_text())
+        finish = (skills / "mzz-finish-pr/SKILL.md").read_text()
+        for phrase in ("independent Issues in parallel", "Serialize conflicts, dependencies",
+                       "repeat all applicable CI and official GitHub Codex review"):
+            self.assertIn(phrase, finish)
+        shared = (skills / "mz-create-pr/references/release-classification.md").read_text()
+        for text in (finish, shared):
+            self.assertIn("/docs/agents/issue-tracker.md", text)
+            self.assertIn("external write", text)
+
     def test_agent_workflow_guidance_and_docs_are_generated(self) -> None:
         configurations = {
             "default": ((), set()),
@@ -1931,7 +1974,7 @@ esac
                 "git remote -v", "gh issue create --repo", "gh issue view", "--comments",
                 "--json state,body,labels,comments", "`blocked`", "ブロック理由", "解除条件", "確認日時",
                 "既存 Issue に後から", "付与者の権限が確認できない場合は着手しません",
-                "外部書き込みの直前", "同時に1件", "競合時は保留", "安全な地点で停止",
+                "外部書き込みの直前", "後続は保留", "安全な地点で停止",
                 "未コミットの変更を削除せず", "Local に切り替えません", "オフライン時は待機",
                 "`blocked` だけを外しても、新たな実装許可にはなりません",
                 "操作した人と日時", "履歴や承認が不明なら保留",
@@ -1994,6 +2037,7 @@ esac
                 for rule in (
                     "non-`main`", "quality gates", "subagent", "@codex review",
                     "`blocked` overrides `ready-for-agent`", "Require a single owner-authorized",
+                    "independent Issues in parallel", "Serialize conflicting, dependent or uncertain work",
                     "copier update --trust --defaults --vcs-ref HEAD", "copier recopy",
                 ):
                     self.assertIn(rule, agents_guidance)
