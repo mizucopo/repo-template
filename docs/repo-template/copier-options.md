@@ -2,7 +2,7 @@
 
 [copier.yml](../../copier.yml) が回答、既定値、質問の表示条件、入力検証の正本です。このページではプロジェクト作成・更新時に指定する回答を変数名で引けます。操作手順は [利用ガイド](usage.md) を参照してください。
 
-`true` / `false` は機能を有効・無効にします。`""` は空文字列、`[]` は空のリスト、`{}` は空のマッピングです。表や節で条件を示した質問は、その条件を満たしたときに表示されます。
+表の既定値は新規生成時の値です。`""` は空文字列、`[]` は空のリストです。条件付きの質問は、該当する構成でだけ表示されます。
 
 - [共通](#共通)
 - [Python](#python)
@@ -18,12 +18,10 @@
 | --- | --- | --- |
 | `project_name` | `test-project` | パッケージや配布物の名前の基準。64 文字以内で、小文字の英字から始まる kebab-case を指定します。 |
 | `project_description` | `Test Project` | 生成するパッケージなどの説明文。 |
-| `accept_contributions` | `false` | `true` で `CONTRIBUTING.md` と PR テンプレートに外部からの貢献を歓迎する案内を追加します。`false` では募集に関する記載を省略します。バグ報告や機能要望の Issue の受付や開発手順は変わりません。 |
+| `accept_contributions` | `false` | `CONTRIBUTING.md` と PR テンプレートの案内を切り替えます。未回答の旧版には既定値を記録し、設定済みの回答は維持します。Issue や開発手順は変わりません。 |
 | `author_name` | `みず` | パッケージの作者名、MIT ライセンスの著作権者名、採番コミットの名前に使います。 |
 | `author_email` | `mizu.copo@gmail.com` | Python パッケージの作者と採番コミットのメールアドレスに使います。 |
 | `use_mit_license` | `false` | `true` で MIT の `LICENSE` を生成します。 |
-
-新規生成で既定値を使う場合と、`accept_contributions` の回答がない既存プロジェクトを通常更新する場合は、`.copier-answers.yml` に `accept_contributions: false` が記録されます。後から募集を始めるプロジェクトでは、`copier update --trust --defaults --vcs-ref=:current: -d accept_contributions=true` で切り替えます。以降の通常更新でも `true` が保持されます。
 
 ## Python
 
@@ -74,7 +72,7 @@ Vitest の設定は共通です。既定の環境は Node で、DOM が必要な
 
 ### Chrome 拡張の名前とバージョン
 
-説明は `project_description`、バージョンは `project_version` と共通です。各数値は 0〜65535 とし、`0.0.0` は使えません。公開パッケージはリポジトリ直下に置き、リリースノートは `Chrome Extension distribution package for {version}.` を使います。
+説明は `project_description`、バージョンは `project_version` と共通です。各数値は 0〜65535 とし、`0.0.0` は使えません。`release_type=chrome-extension` では `dist/` の中身を `<リポジトリ名>-<バージョン>.zip` にまとめます。
 
 以下の質問は `use_chrome_extension=true` のときに表示されます。ZIP の公開設定は [バージョン管理と公開](#バージョン管理と公開) にあります。
 
@@ -93,7 +91,7 @@ Tauri の npm と Cargo のパッケージ名には `project_name` を使いま�
 | `tauri_product_name` | `Test Tauri App` | アプリの表示名。`/`、`\`、`:`、`*`、`?`、`"`、`<`、`>`、縦棒は使用できません。 |
 | `tauri_identifier` | `com.example.test` | アプリの識別子。`com.example.app` のように、英数字で始まり英数字・ハイフンを含められる要素をドットで 2 個以上つなぎます。 |
 
-アイコンは初回生成後にプロジェクトで管理し、変更・削除は Copier 更新時にも保持されます。
+アイコンと `src-tauri/tauri.conf.json` は初回生成後にプロジェクトで管理します。アイコンの変更・削除は更新時にも保持されます。[Tauri GUI ガイド](../../template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-gui.md%7B%25%20endif%20%25%7D)に設定画面やダイアログの実装例があります。
 
 Tauri では Cargo の直接依存とテスト登録から認証情報の保管機能を判定します。保管する場合は生成先の `docs/tauri-credentials.md` に従ってテストを登録し、macOS・Linux・Windows の保存処理と偽ストアを接続してください。[Tauri 認証情報の検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
 
@@ -117,18 +115,11 @@ Python の通常の品質検査は常に `ubuntu-latest` で実行します。`u
 
 ### ネイティブ PR 検証
 
-Rust CLI と Tauri ではネイティブ PR 検証を自動で実行します。Tauri では各対象 OS で配布物を作成し、起動を確認します。併用時は Tauri でネイティブ検証を行い、ルートの Rust の品質チェックも実行します。
-
-各ランナーで `scripts/native-pr-hook.sh` があれば、検証の前後に実行します。Tauri は公開の有無にかかわらず [全4環境](#配布ターゲット) で PR を検証します。Linux の品質ジョブも維持し、フックがあれば事前処理を実行します。
+Rust CLI と Tauri は公開の有無にかかわらず[全4環境](#配布ターゲット)で PR を検証します。併用時は Tauri の配布物を検証し、ルートの Rust 品質チェックも行います。`scripts/native-pr-hook.sh` があればネイティブ検証の前後と Linux の品質検査前に実行します。
 
 生成先の `docs/native-pr-checks.md` にフックと配布検証の手順があります。 [ネイティブ PR 検証ガイドのテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
 
-Windows CI で固定版 FFmpeg を使う製品は、Copier 更新後に生成先のガイドに従い、`before` の Windows 分岐から `.github/scripts/install-native-ffmpeg.py` を呼び出せます。追加の回答は不要です。Linux 用の `rust_quality_tools` とは独立しています。
-
-| 移行例 | `--encoders` に指定する値 | 維持する処理 |
-| --- | --- | --- |
-| video-trim-merger | `libx264 libx264rgb libx265 aac alac` | 公開用フックによる事前準備、Linux・macOS の固定版と環境変数、`after` の追加テスト |
-| video-overlap-merger | `libx264 aac` | 同じステップでの PATH 設定、他 OS のツール準備、公開用フックからの呼び出し |
+Windows の固定版 FFmpeg は `before` から `.github/scripts/install-native-ffmpeg.py` を呼び、必要なエンコーダーを `--encoders` で指定します。Linux の `rust_quality_tools` とは独立しています。移行時も PATH 設定、他 OS の準備、公開フックからの呼び出しや追加テストを維持してください。
 
 ### セキュリティ検査と共通ポリシー
 
@@ -148,9 +139,9 @@ Bandit・cargo-audit の実行手順は生成先の `docs/security-checks.md` �
 
 各 `package-ecosystem` に `labels: ["dependencies"]` を出力し、既定の言語・エコシステムラベルを置き換えます。未作成の指定ラベルは無視されるので、適用前に [共通ラベルの同期手順](../../template/docs/agents/triage-labels.md)を確認してください。既存の SemVer ラベルは別途付くことがあります。[GitHub の labels 仕様](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#labels)
 
-ルート npm の定期更新では、Tauri の `@tauri-apps/*` の minor・patch 更新だけを `tauri` グループにまとめます。ほかの依存と Tauri の major 更新、Chrome 拡張の npm 更新は個別 PR になります。共通の開発ツールは repo-template で更新し、Copier で配布します。
+ルート npm の定期更新では、Tauri の `@tauri-apps/*` の minor・patch 更新だけを `tauri` グループにまとめます。ほかの依存と Tauri の major 更新、Chrome 拡張の npm 更新は個別 PR になります。
 
-共通ポリシーは全構成で有効です。[共通 Action 一覧](../../includes/action_pins.yml.jinja) の `action_pins` にある依存のバージョン更新は repo-template で行い、Copier で配布します。Dependabot の除外は依存名単位なので、独自ワークフローで同名の Action を使う場合も対象です。独自の参照は Copier 更新時に併せて確認してください。
+[共通 Action 一覧](../../includes/action_pins.yml.jinja) の `action_pins` と共通開発ツールのバージョン更新は repo-template で行い、Copier で配布します。Dependabot の除外は依存名単位なので、独自ワークフローで同名の Action を使う場合も対象です。独自の参照は Copier 更新時に併せて確認してください。
 
 Python、Rust CLI、Chrome 拡張、Tauri、Docker、通常 Release のいずれかを使うと、Dependabot が GitHub Actions の更新を週次で確認します。テンプレート本体の CI だけで使う Action（`template_only_action_pins`）は、生成先の除外リストに含めません。
 
@@ -158,12 +149,12 @@ Docker と Docker Compose の更新設定は [Docker](#docker) にあります�
 
 ## バージョン管理と公開
 
-公開する場合はプロジェクトに合う公開方式を一つ選びます。Docker の設定は [Docker](#docker) を、採番・公開の手順は [リリースガイド](releases.md) を参照してください。
+公開方式は一つだけ選べます。[リリースガイド](releases.md)で配布物と公開条件を確認してください。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
-| `release_type` | `none` | 公開しない場合は `none`。公開する場合は `standard`、`docker`、`tauri`、`chrome-extension` のいずれかを選びます。公開に必要な言語や Docker も有効にします。 |
-| `project_version` | `0.1.0` | 初期版を `MAJOR.MINOR.PATCH` で指定。言語未選択なら空欄でバージョンなしにできます。Tauri 単独ではプレリリースとビルドメタデータも指定できます。 |
+| `release_type` | `none` | `standard`、`docker`、`tauri`、`chrome-extension` で公開を有効化。Docker、Tauri、Chrome 拡張の公開にはそれぞれの機能を有効にします。Rust CLI と Tauri の併用時は `tauri` または `none` のみです。 |
+| `project_version` | `0.1.0` | 初期版を `MAJOR.MINOR.PATCH` で指定。言語未選択かつ公開なしなら空欄にできます。Tauri 単独ではプレリリースとビルドメタデータも指定できます。 |
 
 ### 配布ターゲット
 
@@ -180,15 +171,13 @@ Rust CLI と Tauri は PR と公開で以下の4環境を使います。Tauri �
 
 `release_type=tauri` を選ぶと、4環境の ZIP を公開するワークフローと共通の更新画面を生成します。更新画面は公開リポジトリ `mizucopo/<project_name>` の最新安定版を参照します。`project_name` は配布先のリポジトリ名に合わせてください。OS とアーキテクチャごとの ZIP 名は [共通のターゲット定義](../../includes/tauri_platforms.jinja) から決まります。
 
-Homebrew 通知は指定した Tap の `update-casks.yml` を呼び出します。配布物は対象 OS で起動確認し、`tests/gui-smoke.sh` があれば追加実行します。公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。
+公開専用の前後処理は `scripts/native-release-hook.sh` に置きます。起動検査と Tap の `update-casks.yml` への通知は[配布手順](releases.md#rusttauri-の配布対象)を参照してください。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
 | `homebrew_tap_repository` | `""` | `release_type=tauri` で通知先を `owner/repository` 形式で指定します。空欄なら無効です。通知には macOS ARM64 配布と GitHub App の設定が必要です。 |
 
-Tauri の採番コミットは `main` に保存します。公開する場合は Actions が `main` と正式タグを同時に push できる設定が必要です。
-
-ダウンロード時には GitHub Releases API が返すサイズと SHA-256 を照合します。新規作成時に Tauri Updater の鍵は不要です。旧方式からの移行では [更新差分を確認する](usage.md#更新差分を確認する) を参照してください。
+[採番コミットと正式タグの push 条件](releases.md#採番から公開まで)を確認してください。ダウンロード時には GitHub Releases API が返すサイズと SHA-256 を照合します。新規作成時に Tauri Updater の鍵は不要です。旧方式からの移行では [更新差分を確認する](usage.md#更新差分を確認する) を参照してください。
 
 Linux AppImage にも同梱できるよう、ライセンスは `bundle.resources` の `licenses/` に配置します。例えばリポジトリの `licenses/NOTICE.txt` を同梱する設定は次のとおりです。
 
@@ -208,17 +197,21 @@ Docker は言語構成と独立して選べます。プロジェクト側で `Do
 | --- | --- | --- |
 | `use_docker` | `false` | `true` で `.dockerignore` を生成し、Docker 品質チェックや公開を選べます。 |
 
-全構成で同じ `.dockerignore` を配布します。プロジェクトの独自ルールは追加せず、アプリのソースを `src/`、公開可能なテストデータを `tests/fixtures/public/` に配置します。必要な入力が増えたら共通の許可範囲と実ビルドテストを上流で更新します。
+`use_docker=true` では全構成に同じ `.dockerignore` を配布します。独自ルールは追加せず、ソースは `src/`、公開可能なテストデータは `tests/fixtures/public/` に置きます。必要な入力が増えたら上流で許可範囲と実ビルドテストを更新します。
 
 ### PR 品質チェック
 
-`use_docker=true` で PR のビルドを有効にします。ルートの `Dockerfile` とコンテキスト `.` を使用し、追加のビルド引数は必要ありません。上流タグで採番する場合は `version` と Dockerfile を一緒に更新するため、Dependabot による Dockerfile 単独の更新を生成しません。
+`use_docker=true` で PR のビルドを有効にします。ルートの `Dockerfile` とコンテキスト `.` を使用し、追加のビルド引数は必要ありません。上流タグで採番する場合は採番元と Dockerfile を一緒に更新するため、Dependabot による Dockerfile 単独の更新を生成しません。
 
-Dockerfile の `test` ステージ、`.github/scripts/docker-quality-hook.sh` は自動検出します。起動検査のスクリプトは PR と公開の両方で `--network none` を使ってください。
+PR は `linux/amd64` と `linux/arm64` を各ネイティブ Ubuntu ランナーで検査し、`docker-quality-checks` で両方の成功を確認します。
 
-PR では `linux/amd64` と `linux/arm64` をそれぞれネイティブの Ubuntu ランナーで検査します。両方の成功を `docker-quality-checks` で確認します。検査対象は固定です。
+| 自動検出するもの | PR | Docker Release |
+| --- | --- | --- |
+| Dockerfile の `test` ステージ、`.github/scripts/docker-quality-hook.sh` | ビルドと前後処理・後片付け | — |
+| `tests/docker_release_checks.sh` | ビルド前 | ビルド前 |
+| `tests/docker_smoke.sh` | ローカルイメージ | 候補イメージ |
 
-PR と Docker Release は `tests/docker_smoke.sh` を自動検出し、検証するイメージ名を第1引数として渡します。従来のコンテナ起動コマンドはこのファイルに移してコミットしてから更新します。既存の品質フックで同じスクリプトを呼んでいれば重複を解消してください。
+起動検査では第1引数のイメージを使い、スクリプト側でネットワークを無効にします。
 
 ```bash
 #!/usr/bin/env bash
@@ -230,13 +223,11 @@ docker run --rm --network none "${1:?image}" app --version
 
 ### Docker Release
 
-`release_type=docker` では main への push と main からの手動実行に対応します。公開前は `tests/docker_release_checks.sh`、イメージの検証は `tests/docker_smoke.sh` を自動検出します。
-
-GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `linux/arm64` をまとめて公開します。
+[Docker の公開フロー](releases.md#docker-の公開)で候補イメージの検証、固定タグと `latest` の扱いを確認してください。
 
 ### 公開先と共通の採番設定
 
-イメージ名は `project_name` と共通です。Docker の新しい GitHub タグはすべて `v` なしで発行します。既存タグは変更しません。ECR のホストはアカウント ID とリージョンから決めます。`upstream-revision` はルートの `revision` を使い、未作成なら `r0` として扱います。採番実績と明示的な後続 revision がない場合、初回は `r0` から未使用のタグを探します。Docker Hub の認証には GitHub Actions のシークレット `DOCKERHUB_TOKEN` を使用します。
+イメージ名は `project_name` です。ECR のホストはアカウント ID とリージョンから決まり、Docker Hub の認証には `DOCKERHUB_TOKEN` を使います。
 
 | 変数名 | 既定値 | 何が変わるか・選び方 |
 | --- | --- | --- |
@@ -246,13 +237,7 @@ GitHub Actions は QEMU と Buildx を使い、PR と同じ `linux/amd64` と `l
 | `docker_registry` | `docker` | Docker Hub の名前空間とログインユーザー名。Docker を使用し、ECR を使わないときに表示します。 |
 | `docker_version_scheme` | `semver` | `release_type=docker` で選びます。`semver` は通常の採番、`upstream-revision` は上流 SemVer と改訂番号、`upstream-revision-python` は Python 版付きの上流タグと改訂番号です。上流タグを使う両方式は Chrome 拡張や Tauri と併用できません。 |
 
-Python バリアント付きの上流タグを保つ標準 Docker Release の例です。公開先と上流版の設定は [リリースガイド](releases.md#採番から公開まで) を参照してください。
-
-```yaml
-use_docker: true
-release_type: docker
-docker_version_scheme: upstream-revision-python
-```
+上流版と改訂番号の規則は[採番と公開](releases.md#docker-の公開)を参照してください。
 
 ### docker-project からの移行
 

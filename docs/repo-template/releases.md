@@ -1,6 +1,6 @@
 # リリースガイド
 
-バージョン管理と公開は別々に選べます。空でない `project_version` は Python・Rust・Chrome 拡張・Tauri で必須です。バージョンを持たない文書や設定のリポジトリでは空欄を指定します。
+[バージョン管理と公開](copier-options.md#バージョン管理と公開)は別々に選べます。公開する場合は、生成先の `CONTRIBUTING.md` で分類基準を、`docs/release.md` で設定と復旧手順を確認してください。
 
 ## 公開方式を選ぶ
 
@@ -17,93 +17,61 @@ Rust CLI と Tauri を併用する構成で公開する場合は `release_type=t
 
 ## 採番から公開まで
 
-### 図1 標準（Docker なし）
+通常の品質チェックとレビューを経て `main` に squash merge します。公開は `main` への push または `main` を指定した手動実行で始まります。前回採番以降の最後のマージ済み PR を、`main` の履歴とマージイベントで特定します。証拠が不十分な場合は停止します。
 
 ```mermaid
 flowchart TD
-    review["PR の変更内容を確認"] --> ci["PR の品質チェック（CI）"]
-    ci -->|成功| merge["main に squash merge"]
-    ci -->|失敗| fix["PR を修正して CI を再実行"]
-    fix --> ci
-    merge --> start["main への push で Release ワークフローが起動"]
-    start --> history["対象 PR と前回の採番記録を確認"]
-    history --> eligible{"対象 PR と release:* ラベルがある？"}
-    eligible -->|いいえ| skip["採番・公開をスキップ"]
-    eligible -->|はい| number["採番し、バージョンファイルと該当するロックファイルを同期"]
-    number --> build["同じ候補 SHA で必要なビルド・検証"]
-    build -->|失敗・中断| stop["正式 Git タグを発行せず停止"]
-    build -->|全件成功| confirm["main と版の競合を再確認"]
-    confirm -->|競合あり| stop
-    confirm -->|競合なし| tag["検証済み SHA に正式 Git タグを発行"]
-    tag --> release["検証済み成果物を添付して GitHub Release を公開"]
-    release --> pages["Releases 一覧と個別の Release ページに掲載"]
+    pr{"新しい対象 PR の分類"} -->|対象なし・ラベルなし| skip["採番・公開をスキップ"]
+    pr -->|未知・複数・理由なし| error["分類エラーで停止"]
+    pr -->|有効| number["現在の main 全体を採番<br/>候補 SHA を固定"]
+    number --> verify{"候補の検証成功かつ<br/>main と版の競合なし？"}
+    verify -->|いいえ| stop["正式タグ発行前に停止"]
+    verify -->|はい| protected{"標準 Python 単独で<br/>main 保護あり？"}
+    protected -->|はい| tag["注釈付きタグのみ push"]
+    protected -->|いいえ| both["main と注釈付きタグを<br/>同時に push"]
+    both -->|成功| publish["検証済みの内容を公開"]
+    tag -->|成功| publish
 ```
 
-SemVer と Chrome 拡張は、最後に squash merge された対象 PR の `release:patch`、`release:minor`、`release:major` のいずれかで採番します。分類ラベルがない場合は採番・公開をスキップします。未定義の `release:*` ラベル、複数の分類ラベル、PR 本文の分類理由の欠落はエラーになります。分類の基準は生成先の `CONTRIBUTING.md` を参照してください。Chrome 拡張と Tauri では、それぞれの公開ワークフローが同じ流れで配布物を検証します。
+- 公開には `release:patch`・`release:minor`・`release:major` の一つと PR 本文の分類理由が必要です。過去の分類には戻らず、未公開の変更は次の公開対象に含めます。
+- `.github/release.json` の宣言に従って採番コミットでバージョンとロックファイルを同期し、同じ run で必要なビルドと検証を行います。標準 Python 単独では `pyproject.toml` と `uv.lock` が必要です。標準の `GITHUB_TOKEN` に候補 ref と図の push に必要な権限を与えます。拒否された場合は保護を回避せず停止します。
+- タグだけを送るのは `release_type=standard` で Python を使い、Rust・Chrome 拡張・Tauri を併用せず、[`GITHUB_REF_PROTECTED`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) が `true` の場合です。PR 必須以外のルールセットも含み、再実行時も記録済みの採番先を使います。Tauri 配布では必ず `main` に反映します。旧方式の採番タグも次回のために保持してください。
 
-架空の Python プロジェクト `example-app` を例にします。前回のバージョンが `1.2.3` で、今回の PR に `release:patch` が付いていれば、採番元の `pyproject.toml` の `[project].version` を `1.2.4` に更新し、`uv.lock` 内の `example-app` のバージョンも `1.2.4` に揃えます。この採番コミットを検証し、成功したら同じ SHA に `1.2.4` タグを付けて GitHub Release に掲載します。
+### Docker の公開
 
-通常は検証後に標準の `GITHUB_TOKEN` で採番コミットと正式タグを同時に push し、採番結果を `main` に反映します。標準 Python Release では、候補作成時に [`GITHUB_REF_PROTECTED`](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) が `true` なら、採番コミットを指すタグだけを push します。PR 必須以外の保護やルールセットも対象です。`false` なら通常どおり `main` にも反映します。再実行では候補に記録した採番先を維持します。
-
-Tauri 配布では `main` に採番コミットを保存し、正式タグと同時に push します。以前のタグによる採番記録は次回の採番に使うため保持してください。GitHub が必要な push を拒否すると公開は停止します。設定・移行・失敗時の再実行は、[生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
-
-### 図2 Docker の単一イメージ公開
+`release_type=docker` では、[Docker の検査](copier-options.md#pr-品質チェック)と公開を次の順で行います。
 
 ```mermaid
 flowchart TD
-    merge["PR の変更内容を確認し、CI 成功後に main へ squash merge"]
-    merge --> start["main への push で Docker の公開ワークフローが起動"]
-    start --> eligible{"対象 PR に分類ラベルがある？"}
-    eligible -->|いいえ| skip["採番・公開をスキップ"]
-    eligible -->|はい| classification{"ラベルと分類理由の検証に成功？"}
-    classification -->|いいえ| invalid["分類エラーで停止"]
-    classification -->|はい| number["設定で宣言したバージョンファイルを読み、採番・同期"]
-    number --> build["同じ候補 SHA でイメージをビルド・検証"]
-    build -->|失敗・中断| stop["正式 Git タグと配布用イメージタグを発行せず停止"]
-    build -->|全件成功| confirm["main と版の競合を再確認"]
-    confirm -->|競合あり| stop
-    confirm -->|競合なし| tag["検証済み SHA に正式 Git タグを発行"]
-    tag --> image["検証済みダイジェストを配布用の固定タグで公開"]
-    image --> release["GitHub Release を公開し、イメージの取得方法を掲載"]
+    sha["採番した候補 SHA"] --> build["QEMU と Buildx で<br/>AMD64・ARM64 をビルド"]
+    build --> digest["両環境と digest を照合<br/>候補を取得・必要なら起動"]
+    digest -->|検証成功・競合なし| tag["main と正式 Git タグを確定"]
+    tag --> image["検証済みダイジェストに<br/>配布用の固定タグを付与"]
+    image --> release["イメージと配布案内を照合<br/>GitHub Release を公開"]
+    release -->|最新の完成済み安定版| latest["GitHub Latest と<br/>設定済みの latest を更新"]
 ```
 
-Docker Release は main への push と main からの手動実行に対応します。分類と採番の条件を満たす場合、ルートの `Dockerfile` から `linux/amd64` と `linux/arm64` をビルドし、同じタグで公開します。
+GitHub の Tags で採番コミットを、Releases の個別ページで成果物と固定タグ付きの `docker pull` コマンドを確認します。GitHub の **Latest** は Release の表示、Docker の `:latest` は可変タグです。稼働環境へのデプロイは別工程です。
 
-- n8n-extended と prefect-worker のような upstream-revision 構成でも、最新の対象 PR に分類ラベルがあれば、`version` の上流版を維持して `revision` を自動採番します。[n8n-extended の公開設定](https://github.com/mizucopo/n8n-extended/blob/main/.github/release.json)・[prefect-worker の公開設定](https://github.com/mizucopo/prefect-worker/blob/main/.github/release.json)
-- 独自の SemVer を使う [samba-client](https://github.com/mizucopo/samba-client/blob/main/.github/release.json) は、図1と同様に対象 PR の分類ラベルに従い、採番結果を `version` に書き込みます。
+新しい Docker の Git タグには `v` を付けず、既存タグは維持します。`docker_version_scheme` が `semver` なら分類に従って採番し、上流版を使う両方式では上流版を保って `revision` を進めます。採番履歴も明示した後続番号もない場合は `r0`（上流タグそのもの）から未使用の番号を探します。
 
-Docker の `:latest` は、設定で有効にした場合に安定版のイメージを指すよう更新する可変タグです。GitHub の Releases 一覧の **Latest** は GitHub Release に付く表示です。稼働環境へのデプロイが必要な場合は別工程です。
-
-Docker の自動採番の upstream-revision で、上流タグが `3.9.6-python3.14` のように Python バリアントを含む場合は `docker_version_scheme: upstream-revision-python` を指定します。公開タグにはバリアントを含めます。安定版かどうかはバリアントの前の SemVer で判定し、同じ SemVer 内で Python のバージョンが上がった場合も revision を初期化します。`3.9.6-rc.1-python3.14` はプレリリースとして扱います。
-
-新規プロジェクトでこの形式を使う場合は、最初のコミット前に `version` に完全な上流タグを書きます。既存プロジェクトで有効にする場合は、採番の基準になる履歴上の上流タグも同じ形式であることを確認します。
-
-### 公開結果を確認する
-
-| 確認先 | 確認できるもの |
-| --- | --- |
-| [prefect-worker の Tags 一覧](https://github.com/mizucopo/prefect-worker/tags) | Git タグと、タグが指す採番済みコミット |
-| [prefect-worker の Releases 一覧](https://github.com/mizucopo/prefect-worker/releases) | 公開済みの GitHub Release の一覧 |
-| [prefect-worker の個別 Release ページ](https://github.com/mizucopo/prefect-worker/releases/tag/3.9.6-python3.14-r1) | その版のリリースノートとイメージの取得方法。ZIP などを配布する構成では、その版の配布物も個別ページに掲載されます。 |
-
-例の Git タグは `3.9.6-python3.14-r1` です。同じ文字列を固定タグに使った Python 3.14 バリアントの単一イメージは、次のコマンドで取得できます。
-
-```sh
-docker pull mizucopo/prefect-worker:3.9.6-python3.14-r1
-```
+`upstream-revision-python` では `3.9.6-python3.14` のように Python 版を含む完全な上流タグを使います。安定版の判定は前半の SemVer に従い、`3.9.6-rc.1-python3.14` はプレリリースです。Python 版だけが上がっても改訂番号を初期化します。新規なら初回コミット前に[採番元](../../includes/release_config_paths.yml.jinja)（言語未選択なら `version`）に完全なタグを記入し、移行時は採番の基準になる履歴も同形式か確認します。
 
 ## 失敗した公開を再試行する
 
-- 正式タグ発行前に失敗した場合は、元の Actions run の失敗ジョブを再実行します。同じ候補 SHA と版を使います。確定前に `main` の更新や版の競合が見つかった場合は停止します。後続の main push で起動した run、または対象 workflow が許す場合は main の手動実行で、新しい候補を作成・検証します。
-- 正式タグ発行後にアップロードや公開が失敗した場合は、元の run の失敗ジョブを再実行します。同じタグ、SHA、検証済み成果物を使い、不足した公開工程を続けます。Git タグ、GitHub Release、Docker の `:latest` はそれぞれ別の工程です。
+元の Actions run の[失敗ジョブを再実行](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)します。実行履歴、成果物、必要なダイジェストが残っていることが前提です。
 
-操作は [GitHub Actions の再実行手順](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) と [生成先の `docs/release.md`](#生成先で読む文書) を参照してください。
+- **正式タグ発行前**は同じ候補 SHA と版を検証します。`main` の更新や版の競合があれば、後続の push または手動実行で新しい候補を検証します。
+- **発行後**は同じタグと検証済み成果物で未完了の工程だけを再開します。公開済みの配布物を上書きせず、最新の安定版を巻き戻しません。
+- **Docker** の所有元を示す参照は、公開と必要な Latest 更新が成功し、Release 本文に採番 SHA・固定タグとダイジェストの対応を保存して読み戻してから、SHA が一致するものだけ削除します。復元には記録と公開計画、全イメージの現在のダイジェストの一致が必要です。
 
 ## Rust・Tauri の配布対象
 
-- **Rust CLI** の通常 Release・Docker Release では Linux x64、Windows x64・ARM64、macOS ARM64 の全4種類を配布します。公開前に対象ランナーでアーカイブの展開・起動と SHA-256 を検証します。
-- **Tauri** は Linux x64、Windows x64・ARM64、macOS ARM64 の製品 ZIP 4本を同じ Release に添付します。GitHub が自動表示する Source code 2件は製品 ZIP に含めません。各ランナーが ZIP を展開してアプリを起動し、`tests/gui-smoke.sh` があれば続けて実行します。Linux の ZIP には AppImage が入ります。
-- **更新画面** からは、現在の OS とアーキテクチャに合う最新安定版の ZIP をOS 標準の「名前を付けて保存」ダイアログで指定した場所に保存できます。展開と導入は利用者が行います。旧版からの最初の移行では [手動更新の案内](usage.md#旧版で先に確認すること) を用意してください。
+[共通の4環境](copier-options.md#配布ターゲット)でビルドし、各ランナーで展開・起動を確認します。
+
+- **Rust CLI** は通常 Release・Docker Release で全アーカイブと SHA-256 を検証して配布します。
+- **Tauri** は製品 ZIP 4本を同じ Release に添付します。自動表示の Source code 2件は含めません。Linux では ZIP 内の AppImage を起動します。`tests/gui-smoke.sh` があれば標準検査後に実行します。
+- **更新画面** からは、現在の OS とアーキテクチャに合う最新安定版の ZIP を OS 標準の「名前を付けて保存」ダイアログで指定した場所に保存できます。展開と導入は利用者が行います。旧版からの最初の移行では [手動更新の案内](usage.md#旧版で先に確認すること) を用意してください。
 - **Homebrew Tap** への通知は `homebrew_tap_repository` に通知先を指定して追加します。安定版公開後に通知を受けた Tap が、アプリと同じ macOS ARM64 用 ZIP を検証して Cask を更新します。
 
 ## 生成先で読む文書
