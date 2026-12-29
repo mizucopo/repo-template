@@ -95,8 +95,9 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             expected[enabled] = [(project / path).read_text() for path in documents]
             for text in expected[enabled]:
                 self.assertEqual("外部からの貢献を歓迎します" in text, enabled)
-                self.assertEqual("外部からの実装 PR は募集していません" in text, not enabled)
-                self.assertIn("バグ報告や機能要望は Issue", text)
+                if not enabled:
+                    self.assertNotIn("外部からの", text)
+                    self.assertNotIn("募集", text)
             guide, prompt = expected[enabled]
             self.assertIn("docs/agents/codex-review.md", guide)
             self.assertIn("`release:minor`", guide)
@@ -111,13 +112,14 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         previous = yaml.safe_load(config.read_text())
         del previous["accept_contributions"]
         config.write_text(yaml.safe_dump(previous, sort_keys=False))
-        include = "{% include 'includes/contributions.md.jinja' %}\n"
+        include = "{% include 'includes/contributions.md.jinja' -%}\n"
         for path in documents:
             source = self.canonical / "template" / (path + ".jinja")
             source.write_text(source.read_text().replace(include, ""))
         record(self.canonical, "Before the contribution policy")
         base, _ = self.project("legacy", "release_type=standard")
         self.assertNotIn("accept_contributions", read_answers(base))
+        self.assertEqual([(base / path).read_text() for path in documents], expected[False])
         git(self.canonical, "restore", "--source=HEAD^", "copier.yml", "template")
         record(self.canonical, "Add the contribution policy")
 
@@ -138,7 +140,8 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 self.assertEqual([(head / path).read_text() for path in documents], expected[enabled])
                 record(head, f"Set contribution policy to {enabled}")
                 changed = git(head, "diff", "--name-only", "HEAD^").splitlines()
-                self.assertCountEqual(changed, [answers] if step == "retain" else [answers, *documents])
+                toggled = step in ("enable", "disable")
+                self.assertCountEqual(changed, [answers, *documents] if toggled else [answers])
                 self.verify(base, head)
                 base = head
 
