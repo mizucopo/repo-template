@@ -107,7 +107,7 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         previous = yaml.safe_load(config.read_text())
         del previous["accept_contributions"]
         config.write_text(yaml.safe_dump(previous, sort_keys=False))
-        include = "{% include 'includes/contributions.md.jinja' %}\n\n"
+        include = "{% include 'includes/contributions.md.jinja' %}\n"
         for path in documents:
             source = self.canonical / "template" / (path + ".jinja")
             source.write_text(source.read_text().replace(include, ""))
