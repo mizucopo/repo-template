@@ -27,12 +27,12 @@ COMMON_LABELS = {
 }
 
 
-def action_pins(*, include_template=False, include_trial=False):
+def action_pins(*, include_template=False):
     env = Environment(loader=FileSystemLoader(REPO_ROOT), undefined=StrictUndefined)
     pins = env.get_template("includes/action_pins.yml.jinja").module
     if include_template:
-        return pins.actions_with_trial | pins.template_only_action_pins
-    return pins.actions_with_trial if include_trial else pins.action_pins
+        return pins.action_pins | pins.template_only_action_pins
+    return pins.action_pins
 
 
 class ManagedStarter(NamedTuple):
@@ -4235,10 +4235,6 @@ rust_quality_ffmpeg:
                 ("use_python=true",),
                 {"pr-quality-checks.yml", "security-checks.yml"},
             ),
-            "python_trial": (
-                ("use_python=true", "linux_runner_trial=python"),
-                {"pr-quality-checks.yml", "security-checks.yml", "start-runner.yml"},
-            ),
             "rust_audit_release": (
                 ("use_rust=true", "release_type=standard"),
                 {"rust-quality-checks.yml", "security-checks.yml", "release.yml"},
@@ -4268,7 +4264,7 @@ rust_quality_ffmpeg:
             ),
         }
 
-        registry = action_pins(include_trial=True)
+        registry = action_pins()
 
         for name, (answers, expected_workflows) in configurations.items():
             with self.subTest(name=name):

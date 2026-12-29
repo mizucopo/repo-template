@@ -1,4 +1,4 @@
-{% from "includes/python_quality_steps.yml.jinja" import quality_steps -%}
+{% from "includes/action_pins.yml.jinja" import action -%}
 name: PR Quality Checks
 
 on:
@@ -12,4 +12,24 @@ jobs:
   quality-checks:
     runs-on: ubuntu-latest
     steps:
-{{ quality_steps() }}
+      - name: Checkout
+        uses: {{ action('actions/checkout') }}
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: setup-python
+        uses: {{ action('actions/setup-python') }}
+        with:
+          python-version-file: {{ '.python-version' | tojson }}
+
+      - uses: {{ action('astral-sh/setup-uv') }}
+        with:
+          enable-cache: false
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run quality gate
+        timeout-minutes: 15
+        run: uv run task check

@@ -97,22 +97,6 @@ Tauri では Cargo の直接依存とテスト登録から認証情報の保管�
 
 ## CI・セキュリティ・依存更新
 
-### Linux Runner の手動試験
-
-Python の通常の品質検査は常に `ubuntu-latest` で実行します。`use_python=true` で表示される `linux_runner_trial` は、GitHub Free の非公開リポジトリでも使える手動試験の設定です。Tailscale 参加用と Runner 起動用に別々の GitHub OIDC トークンを使い、両側で事前承認した main のコミット SHA だけを許可します。
-
-| 回答 | 生成内容 |
-| --- | --- |
-| `disabled`（既定） | 新規作成時も、回答がない旧版からの更新時も、試験用ファイルを追加しません。 |
-| `smoke` | `start-runner.yml` と `docs/linux-runner-trial.md` を追加します。起動・疎通・破棄を確認し、製品コードは取得しません。 |
-| `python` | 疎通・隔離の確認後に選びます。後続の1ジョブで疎通確認に続けて PR Quality Checks と同じ手順を実行します。 |
-
-初回は `copier update --trust --defaults --vcs-ref HEAD -d linux_runner_trial=smoke` で取り込みます。試験用 Action の更新も Copier で管理します。接続先、ラベル、鍵、リポジトリの識別子は回答に含めません。利用側の設定と停止方法は[試験手順](../../template/docs/%7B%25%20if%20use_python%20and%20linux_runner_trial%20%21%3D%20%27disabled%27%20%25%7Dlinux-runner-trial.md%7B%25%20endif%20%25%7D)を参照してください。
-
-旧 SSH 方式からの更新時は、先に試験を停止し、旧起動口と旧認証を無効化してから `smoke` で再開します。ブランチ保護や専用 Environment は不要です。SSH 秘密鍵は移行しません。
-
-停止時は Tailscale と起動先の承認を失効させ、リポジトリ変数 `LINUX_RUNNER_TRIAL_REPOSITORY_ID` を削除します。導入済みの共通ワークフローを回答だけで削除すると[共通ポリシー](../repo-template-policy-trust.md)に違反します。試験用ファイルの撤去はテンプレート側で廃止した版へ更新するときに行います。
-
 ### ネイティブ PR 検証
 
 Rust CLI と Tauri は公開の有無にかかわらず[全4環境](#配布ターゲット)で PR を検証します。併用時は Tauri の配布物を検証し、ルートの Rust 品質チェックも行います。`scripts/native-pr-hook.sh` があればネイティブ検証の前後と Linux の品質検査前に実行します。
