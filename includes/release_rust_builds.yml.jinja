@@ -25,21 +25,24 @@
         uses: {{ action('actions/setup-python') }}
         with:
           python-version: "3.14"
+      - name: Check current numbering and tag before rebuilding
+        id: numbering
+        run: python -I .github/scripts/release.py checkout-numbered
       - name: Install Rust toolchain
         run: rustup show
       - name: Build, archive and smoke Rust distribution
-        if: needs.prepare.outputs.finalized != 'true'
+        if: needs.prepare.outputs.finalized != 'true' && steps.numbering.outputs.tag_exists == 'false'
         env:
           RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: python -I .github/scripts/release.py rust-build
       - name: Verify packaged product behavior
-        if: needs.prepare.outputs.finalized != 'true' && hashFiles('tests/release_smoke.py') != ''
+        if: needs.prepare.outputs.finalized != 'true' && steps.numbering.outputs.tag_exists == 'false' && hashFiles('tests/release_smoke.py') != ''
         env:
           RUST_RELEASE_DIR: {{ '${{ runner.temp }}/rust-release' }}
         run: python -I tests/release_smoke.py --target "$RUST_RELEASE_TARGET" --output "$RUST_RELEASE_DIR" --verify-existing
       - name: Retain verified Rust distribution
-        if: needs.prepare.outputs.finalized != 'true'
+        if: needs.prepare.outputs.finalized != 'true' && steps.numbering.outputs.tag_exists == 'false'
         uses: {{ action('actions/upload-artifact') }}
         with:
           name: {{ "${{ format('rust-release-{0}', matrix.target) }}" }}

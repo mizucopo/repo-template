@@ -1047,7 +1047,7 @@ else:
                     for step in job["steps"]:
                         if step.get("uses", "").startswith("actions/checkout@"):
                             ref = step["with"]["ref"]
-                            if name == "tauri-build.yml":
+                            if name == "tauri-build.yml" or job_name == "cleanup-candidate":
                                 self.assertEqual(ref, "${{ github.sha }}")
                             else:
                                 self.assertIn("outputs.release_sha", ref)

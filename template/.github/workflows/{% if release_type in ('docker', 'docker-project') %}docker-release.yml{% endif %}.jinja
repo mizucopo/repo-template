@@ -46,6 +46,7 @@ jobs:
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     outputs:
+      tag_oid: {{ '${{ steps.finalize.outputs.tag_oid }}' }}
       is_prerelease: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
       has_latest_image: {{ '${{ steps.metadata.outputs.has_latest_image }}' }}
     env:
@@ -161,6 +162,7 @@ jobs:
             -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
             bash -- tests/docker_smoke.sh release-check
       - name: Finalize Git tag and publish verified image
+        id: finalize
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
           VERIFIED_IMAGE_DIGEST: {{ '${{ steps.verified-image.outputs.digest }}' }}
@@ -201,3 +203,5 @@ jobs:
 {% filter trim('\n') -%}
 {% include 'includes/docker_image_owner_cleanup.yml.jinja' %}
 {% endfilter %}
+
+{% include 'includes/release_candidate_cleanup.yml.jinja' -%}

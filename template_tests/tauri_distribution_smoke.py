@@ -257,7 +257,7 @@ fn fixture_destination(webview: &Webview, name: &str) -> Option<PathBuf> {{
 def run_build(root, job, runner_os, bash_path, scratch, env):
     run_id = env.get("GITHUB_RUN_ID", "1")
     git, release_sha = number_fixture(root, run_id)
-    env.update(GITHUB_REF="refs/heads/main", GITHUB_RUN_ID=run_id, RELEASE_SHA=release_sha)
+    env.update(GITHUB_REF="refs/heads/main", GITHUB_RUN_ID=run_id, GITHUB_JOB="build", RELEASE_SHA=release_sha)
     default_shell = "pwsh" if runner_os == "Windows" else "bash"
     outputs = {}
     for step in job["steps"]:

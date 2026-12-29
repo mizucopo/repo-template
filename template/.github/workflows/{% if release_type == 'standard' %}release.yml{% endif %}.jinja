@@ -25,6 +25,7 @@ jobs:
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     outputs:
+      tag_oid: {{ '${{ steps.finalize.outputs.tag_oid }}' }}
       is_prerelease: {{ '${{ steps.metadata.outputs.is_prerelease }}' }}
     env:
       RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
@@ -52,6 +53,7 @@ jobs:
 {% include 'includes/release_validate.yml.jinja' %}
 {% endfilter %}
 {% if use_rust %}{% include 'includes/release_rust_artifacts.yml.jinja' %}{% endif %}      - name: Finalize verified Git tag
+        id: finalize
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
 {% if use_rust %}          RELEASE_VERIFIED_DIR: {{ '${{ runner.temp }}/rust-release' }}
@@ -93,3 +95,5 @@ jobs:
 {% include 'includes/release_checkout.yml.jinja' %}
 {{ read_latest_state() }}
 {{ mark_github_release_latest() }}
+
+{% include 'includes/release_candidate_cleanup.yml.jinja' -%}

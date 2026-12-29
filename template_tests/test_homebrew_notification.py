@@ -86,7 +86,8 @@ class HomebrewNotificationTest(unittest.TestCase):
         text = (project / ".github/workflows/tauri-build.yml").read_text()
         self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
         expected_permissions = {
-            "prepare": {"contents": "write", "pull-requests": "read"},
+            "prepare": {"contents": "write", "pull-requests": "read", "actions": "read"},
+            "cleanup-candidate": {"contents": "write", "actions": "read"},
             "preflight": {"contents": "write", "pull-requests": "read"},
             "quality": {"contents": "read"},
             "build": {"contents": "read"},
@@ -306,6 +307,17 @@ raise SystemExit(0 if len(calls) >= int(os.environ["MOCK_SUCCESS_AT"]) else 1)
                 existing_jobs = {
                     name: job for name, job in workflow["jobs"].items() if name != "notify-homebrew"
                 }
+                if enabled:
+                    cleanup = existing_jobs["cleanup-candidate"]
+                    self.assertIn("notify-homebrew", cleanup["needs"])
+                    self.assertIn("needs.notify-homebrew.result", cleanup["if"])
+                    self.assertEqual(
+                        cleanup["env"].pop("NOTIFICATION_RESULT"), "${{ needs.notify-homebrew.result }}"
+                    )
+                    original = customized_workflow["jobs"]["cleanup-candidate"]
+                    existing_jobs["cleanup-candidate"] = {
+                        **cleanup, "needs": original["needs"], "if": original["if"],
+                    }
                 self.assertEqual({**workflow, "jobs": existing_jobs}, customized_workflow)
                 self.assertEqual((project / "src/main.ts").read_text(), "// Existing project implementation\n")
                 saved_answers = yaml.safe_load((project / ".copier-answers.yml").read_text())
