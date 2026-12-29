@@ -102,6 +102,10 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
             self.assertIn("`release:minor`", guide)
             self.assertIn("CONTRIBUTING.md#リリース分類", prompt)
 
+        default, _ = self.project("default", "release_type=standard")
+        self.assertIs(read_answers(default)["accept_contributions"], False)
+        self.assertEqual([(default / path).read_text() for path in documents], expected[False])
+
         # Recreate a revision with neither the question nor the guidance.
         config = self.canonical / "copier.yml"
         previous = yaml.safe_load(config.read_text())
@@ -120,17 +124,21 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         for step, enabled, options in (
             ("upgrade", False, ("--vcs-ref", "HEAD")),
             ("enable", True, ("--vcs-ref=:current:", "-d", "accept_contributions=true")),
+            ("retain", True, ("--vcs-ref", "HEAD")),
             ("disable", False, ("--vcs-ref=:current:", "-d", "accept_contributions=false")),
         ):
             with self.subTest(step=step):
+                if step == "retain":
+                    config.write_text(config.read_text() + "\n# Next template revision\n")
+                    record(self.canonical, "Advance the template without changing defaults")
                 head = self.root / step
                 git(self.root, "clone", "--quiet", str(base), str(head))
                 self.copier("update", "--trust", "--defaults", *options, cwd=head)
                 self.assertIs(read_answers(head)["accept_contributions"], enabled)
                 self.assertEqual([(head / path).read_text() for path in documents], expected[enabled])
                 record(head, f"Set contribution policy to {enabled}")
-                self.assertCountEqual(git(head, "diff", "--name-only", "HEAD^").splitlines(),
-                                      [answers, *documents])
+                changed = git(head, "diff", "--name-only", "HEAD^").splitlines()
+                self.assertCountEqual(changed, [answers] if step == "retain" else [answers, *documents])
                 self.verify(base, head)
                 base = head
 
