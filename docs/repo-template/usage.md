@@ -2,6 +2,8 @@
 
 [README](../../README.md) に新規作成と通常更新のコマンドがあります。サポート対象は最新版のテンプレートです。入力する値は [Copier 設定リファレンス](copier-options.md) で確認してください。
 
+導入・更新前に `docs/agents/readme.md` と同じパスに独自の文書がないか確認します。衝突する場合は、内容と参照を保って移す先を決め、強制上書きせずに解消してください。
+
 ## 既存プロジェクトへの初回導入
 
 1. 既存プロジェクトのルートで、未コミットの変更がない作業ブランチを用意します。
@@ -53,6 +55,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 ### 更新差分を確認する
 
+- 製品固有の README 本文・文書・画像が Copier 更新で失われていないことを確認します。[共通ガイドの初回適用](../../template/docs/agents/readme.md#このガイドを初めて定例更新で適用するとき)では、各採用先で既存の README と `docs/` 全体を確認し、必要な整理と検証を定例更新 Issue に紐づく同じ PR で行います。確認範囲・修正差分（変更不要なら根拠）・検証結果を PR で確認できることが完了条件です。
 - Python は `[tool.uv]` の `package = true` を使います。競合した場合は `package = true` と、`constraint-dependencies` などのプロジェクト固有の設定を両方残してください。`python-decouple-stubs` と `types-requests` は必要なプロジェクトだけ開発依存に追加し、`uv lock` で `uv.lock` を更新します。mypy で同じファイルを別名で検出する場合は、パッケージの `__init__.py` を確認してください。
 - Python は `tests/` 以下の `test_*.py` を収集し、`src` 全体のカバレッジを 80% 以上とします。`*_test.py` だけに一致するファイルは `test_*.py` に変更してください。`uv run --frozen task check` で検証します。標準 Python Release の採番先は [main の保護状態](releases.md#採番から公開まで) で決まります。
 - Docker の標準ビルドはルートの `Dockerfile` と `.` を使用します。公開イメージ名は `project_name` です。Docker Hub では名前空間とログインユーザー名を揃え、ECR ではアカウント ID とリージョンを確認します。

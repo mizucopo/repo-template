@@ -145,6 +145,47 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
                 self.verify(base, head)
                 base = head
 
+    def test_readme_guide_update_preserves_product_docs_and_contribution_policy(self):
+        guide = "docs/agents/readme.md"
+        skill = ".agents/skills/mzz-apply-copier-pr/SKILL.md"
+        source = self.canonical / "template"
+        for path in (source / "AGENTS.md.jinja", source / skill):
+            path.write_text("".join(
+                line for line in path.read_text().splitlines(keepends=True) if guide not in line
+            ))
+        (source / guide).unlink()
+        record(self.canonical, "Before the README guide")
+        projects = [
+            self.project("gui", "use_tauri=true"),
+            self.project("cli", "use_rust=true", "accept_contributions=true"),
+            self.project("docker", "use_docker=true"),
+        ]
+        git(self.canonical, "restore", "--source=HEAD^", "template")
+        record(self.canonical, "Add the README guide")
+
+        local = {
+            "README.md": b"# Product\n[Usage](docs/usage.md)\n",
+            "docs/usage.md": b"![Screen](screen.svg)\n",
+            "docs/screen.svg": b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>',
+        }
+        for base, head in projects:
+            with self.subTest(project=base.name):
+                for path, content in local.items():
+                    (head / path).write_bytes(content)
+                record(head, "Add product documentation")
+                self.copier("update", "--trust", "--defaults", "--vcs-ref", "HEAD", cwd=head)
+                self.assertIn(f"]({guide})", (head / "AGENTS.md").read_text())
+                for path in (guide, skill):
+                    self.assertEqual((head / path).read_bytes(), (source / path).read_bytes())
+                for path, content in local.items():
+                    self.assertEqual((head / path).read_bytes(), content)
+                answers = yaml.safe_load((head / ".copier-answers.yml").read_text())
+                self.assertIs(answers["accept_contributions"], base.name == "cli")
+                record(head, "Install the README guide")
+                self.assertCountEqual(git(head, "diff", "--name-only", "HEAD^").splitlines(),
+                                      [".copier-answers.yml", "AGENTS.md", guide, skill])
+                self.verify(base, head)
+
     def test_copier_installs_and_updates_only_the_shared_skill_files(self):
         skills = Path(".agents/skills")
         source = self.canonical / "template" / skills

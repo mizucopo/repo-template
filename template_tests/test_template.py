@@ -1812,6 +1812,8 @@ rust_release_verify_existing_script: tests/release_smoke.py
             self.assertTrue(common <= links[directory / name / "SKILL.md"])
         self.assertIn(directory / "mz-apply-copier-template/SKILL.md",
                       links[directory / "mzz-apply-copier-pr/SKILL.md"])
+        self.assertIn(root / "docs/agents/readme.md",
+                      links[directory / "mzz-apply-copier-pr/SKILL.md"])
         linked = set().union(*links.values())
         self.assertTrue(set(directory.rglob("references/*.md")) <= linked)
         for guide_name in ("commits", "create-pr", "codex-review", "issue-tracker"):
@@ -1970,6 +1972,12 @@ esac
             ),
         }
         task_docs = {
+            "docs/agents/readme.md": (
+                "GUI", "CLI", "Docker", "Exporter", "ブラウザー拡張", "インフラ構築",
+                "ワークフロー", "Web サイト", "配布リポジトリ", "テンプレート",
+                "accept_contributions", "募集・非募集", "Mermaid", "正本", "Git 履歴",
+                "定例更新 Issue", "同じ PR", "確認範囲", "修正差分", "検証した手順と結果",
+            ),
             "docs/agents/skills.md": (),
             "docs/agents/commits.md": ("git diff --cached", "git show"),
             "docs/agents/create-pr.md": ("index", "head", "base", "CONTRIBUTING.md"),
@@ -2010,6 +2018,7 @@ esac
                 self.assertEqual(result.returncode, 0, result.stdout)
 
                 self.assert_development_skills(destination)
+                self.assertFalse((destination / "README.md").exists())
                 agents_guidance = (destination / "AGENTS.md").read_text()
                 project_guidance = (destination / ".codex/project.md").read_text()
                 language_paths = sorted((destination / ".codex/languages").glob("*.md"))
