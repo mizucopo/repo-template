@@ -74,6 +74,8 @@ class TemplatePolicyWorkflowTests(unittest.TestCase):
         self.assertEqual(["trusted-base", "canonical-template"], [step["path"] for step in checkouts])
         self.assertTrue(all(step["persist-credentials"] == "false" for step in checkouts))
         resolver = standard["jobs"]["resolve-policy-prs"]
+        self.assertEqual("ubuntu-slim", resolver["runs-on"])
+        self.assertEqual("3", resolver["timeout-minutes"])
         self.assertEqual({"pull-requests": "read"}, resolver["permissions"])
         self.assertEqual("resolve-policy-prs", standard_job["needs"])
         self.assertEqual("needs.resolve-policy-prs.outputs.prs != ''", standard_job["if"])

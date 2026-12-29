@@ -3429,6 +3429,8 @@ class ClassificationTest(unittest.TestCase):
             {"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"},
         )
         job = workflow["jobs"]["release-classification"]
+        self.assertEqual(job["runs-on"], "ubuntu-slim")
+        self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertEqual(job["if"], "github.event.pull_request.state == 'open'")
         self.assertEqual(
             job["steps"][-1]["run"],
