@@ -1,6 +1,10 @@
-# 利用ガイド
+# テンプレートの導入・更新
 
-[README](../../README.md) に新規作成と通常更新のコマンドがあります。サポート対象は最新版のテンプレートです。入力する値は [Copier 設定リファレンス](copier-options.md) で確認してください。
+[README](../../README.md) に新規作成と通常更新のコマンドがあります。サポート対象は最新版のテンプレートです。導入前に回答の既定値を確認し、PR の検査や自動公開に必要な設定を選びます。
+
+- [Copier の回答と組み合わせ](copier-options.md)
+- [共通ポリシーの導入と検査](../repo-template-policy-trust.md)
+- [公開方式・採番・再試行](releases.md)
 
 初回導入・更新前に `docs/agents/readme.md` と `.agents/skills/` にある独自ファイルを確認します。同じパスを使う場合は内容と参照を保って移し、強制上書きしないでください。
 
@@ -75,7 +79,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 ### 更新差分を確認する
 
-- 製品固有の README・文書・画像の保持を確認します。[共通ガイドに沿った文書索引と役割の初回確認](../../template/docs/agents/readme.md#このガイドを初めて定例更新で適用するとき)は定例更新と同じ PR で行います。
+- 製品固有の設定・文書・画像の保持を確認します。段階的な文書索引を初めて取り込むときは、[共通ガイド](../../template/docs/agents/readme.md)に沿って README と親文書を定例更新と同じ PR で整理します。
 - 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。 旧公開方式が重複していた場合は一つ選びます。外部の必須チェックと自動化は `release-classification` に合わせます。
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 
@@ -195,7 +199,7 @@ Copier は CodeQL のワークフローや言語設定を生成せず、GitHub �
 
 ## 生成先で読む文書
 
-[README の文書索引](../../README.md#文書索引)から原本を開けます。生成後は、選択した機能に応じて次のファイルを参照します。
+[生成先で使う文書の原本](generated-docs.md)を、生成後は選択した機能に応じて次のファイルで読めます。
 
 | 知りたいこと | 生成されたプロジェクト内のファイル |
 | --- | --- |
