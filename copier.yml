@@ -36,6 +36,11 @@ project_description:
   default: "Test Project"
   help: "projectの説明"
 
+accept_contributions:
+  type: bool
+  default: false
+  help: "外部からの実装 PR を募集しますか？（バグ報告や機能要望の Issue は常に受け付けます）"
+
 use_python:
   type: bool
   default: false

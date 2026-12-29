@@ -18,6 +18,7 @@
 | --- | --- | --- |
 | `project_name` | `test-project` | パッケージや配布物の名前の基準。64 文字以内で、小文字の英字から始まる kebab-case を指定します。 |
 | `project_description` | `Test Project` | 生成するパッケージなどの説明文。 |
+| `accept_contributions` | `false` | `CONTRIBUTING.md` と PR テンプレートで、`true` は外部からの貢献を歓迎し、`false` は外部からの実装 PR を募集しないと案内します。どちらもバグ報告や機能要望の Issue を受け付けます。既存の回答にこの項目がない場合も `false` で更新します。 |
 | `author_name` | `みず` | パッケージの作者名、MIT ライセンスの著作権者名、採番コミットの名前に使います。 |
 | `author_email` | `mizu.copo@gmail.com` | Python パッケージの作者と採番コミットのメールアドレスに使います。 |
 | `use_mit_license` | `false` | `true` で MIT の `LICENSE` を生成します。 |

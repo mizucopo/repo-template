@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from template_tests.test_template_policy import CHECKER, create_canonical_template, git, record
 
 CANONICAL_SOURCE = "git@github.com:mizucopo/repo-template.git"
@@ -77,6 +79,60 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3 if failures else 0, output)
         for failure in failures:
             self.assertIn(failure, output)
+
+    def test_contribution_policy_on_copy_and_update(self):
+        documents = ("CONTRIBUTING.md", ".github/pull_request_template.md")
+        answers = ".copier-answers.yml"
+
+        def read_answers(project):
+            return yaml.safe_load((project / answers).read_text())
+
+        expected = {}
+        for enabled in (False, True):
+            value = str(enabled).lower()
+            project, _ = self.project(value, "release_type=standard", f"accept_contributions={value}")
+            self.assertIs(read_answers(project)["accept_contributions"], enabled)
+            expected[enabled] = [(project / path).read_text() for path in documents]
+            for text in expected[enabled]:
+                self.assertEqual("外部からの貢献を歓迎します" in text, enabled)
+                self.assertEqual("外部からの実装 PR は募集していません" in text, not enabled)
+                self.assertIn("バグ報告や機能要望は Issue", text)
+            guide, prompt = expected[enabled]
+            self.assertIn("docs/agents/codex-review.md", guide)
+            self.assertIn("`release:minor`", guide)
+            self.assertIn("CONTRIBUTING.md#リリース分類", prompt)
+
+        # Recreate a revision with neither the question nor the guidance.
+        config = self.canonical / "copier.yml"
+        previous = yaml.safe_load(config.read_text())
+        del previous["accept_contributions"]
+        config.write_text(yaml.safe_dump(previous, sort_keys=False))
+        include = "{% include 'includes/contributions.md.jinja' %}\n\n"
+        for path in documents:
+            source = self.canonical / "template" / (path + ".jinja")
+            source.write_text(source.read_text().replace(include, ""))
+        record(self.canonical, "Before the contribution policy")
+        base, _ = self.project("legacy", "release_type=standard")
+        self.assertNotIn("accept_contributions", read_answers(base))
+        git(self.canonical, "restore", "--source=HEAD^", "copier.yml", "template")
+        record(self.canonical, "Add the contribution policy")
+
+        for step, enabled, options in (
+            ("upgrade", False, ("--vcs-ref", "HEAD")),
+            ("enable", True, ("--vcs-ref=:current:", "-d", "accept_contributions=true")),
+            ("disable", False, ("--vcs-ref=:current:", "-d", "accept_contributions=false")),
+        ):
+            with self.subTest(step=step):
+                head = self.root / step
+                git(self.root, "clone", "--quiet", str(base), str(head))
+                self.copier("update", "--trust", "--defaults", *options, cwd=head)
+                self.assertIs(read_answers(head)["accept_contributions"], enabled)
+                self.assertEqual([(head / path).read_text() for path in documents], expected[enabled])
+                record(head, f"Set contribution policy to {enabled}")
+                self.assertCountEqual(git(head, "diff", "--name-only", "HEAD^").splitlines(),
+                                      [answers, *documents])
+                self.verify(base, head)
+                base = head
 
     def test_copier_installs_and_updates_only_the_shared_skill_files(self):
         skills = Path(".agents/skills")
