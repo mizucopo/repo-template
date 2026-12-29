@@ -13,7 +13,7 @@ git init -b main
 git status --short
 ```
 
-質問で `project_name` と必要な構成を選びます。生成先に回答と更新元を記録した `.copier-answers.yml`、`AGENTS.md`、`.github/workflows/` があることを確認し、[構成別の品質チェック](docs/repo-template/usage.md#使用ツールと実行コマンド)を実行して回答を含む生成ファイルをコミットします。
+質問で `project_name` と必要な構成を選びます。生成先に回答と更新元を記録した `.copier-answers.yml`、`AGENTS.md`、`.github/workflows/` があることを確認します。文書索引の「テンプレートの導入・更新」で構成別のコマンドを確認し、品質チェックを実行してから回答を含む生成ファイルをコミットします。
 
 | 構成 | 有効にする回答 | 主な生成物 |
 | --- | --- | --- |
@@ -23,11 +23,11 @@ git status --short
 | Tauri | `use_tauri` | 画面側と `src-tauri/` のアプリのひな形 |
 | Docker | `use_docker` | 共通の `.dockerignore` と AMD64・ARM64 のビルド検査。ルートの `Dockerfile` は自分で用意 |
 
-Chrome 拡張と Tauri は併用できません。[回答の既定値と組み合わせ](docs/repo-template/copier-options.md)を確認してください。既存のプロジェクトには[初回導入の手順](docs/repo-template/usage.md#既存プロジェクトへの初回導入)があります。
+Chrome 拡張と Tauri は併用できません。既定値は「Copier の回答と組み合わせ」で確認できます。既存プロジェクトでは「テンプレートの導入・更新」の初回導入手順に従ってください。
 
 ## 導入済みのプロジェクトを更新する
 
-[旧版で先に確認すること](docs/repo-template/usage.md#旧版で先に確認すること)と更新元を確認し、未コミットの変更がない作業ブランチでプロジェクトのルートから実行します。`--trust` は信頼できるテンプレートに限って使います。
+更新元を確かめ、「テンプレートの導入・更新」で旧版からの移行に必要な作業を確認します。未コミットの変更がない作業ブランチで、プロジェクトのルートから実行します。`--trust` は信頼できるテンプレートに限って使います。
 
 ```sh
 copier update --trust --defaults --vcs-ref HEAD
@@ -35,7 +35,7 @@ git status --short
 git diff
 ```
 
-[更新差分](docs/repo-template/usage.md#更新差分を確認する)を確認し、競合を解消して品質チェックと PR レビューに進みます。公開リポジトリでは導入・更新のマージ前に、`repo-template-policy-target.yml` で `pull_request_target` を実行できるよう[共通ポリシーの起動条件](docs/repo-template-policy-trust.md#導入更新後の確認)を確認してください。
+更新差分を確認し、競合を解消して品質チェックと PR レビューに進みます。公開リポジトリでは導入・更新のマージ前に、`repo-template-policy-target.yml` で `pull_request_target` を実行できるよう、「共通ポリシーの導入と検査」で起動条件を確認してください。
 
 ## 文書索引
 
