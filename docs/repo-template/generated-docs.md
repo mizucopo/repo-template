@@ -17,7 +17,6 @@ Copier がプロジェクトに配置する文書を目的別に探せます。�
   - [Docker のビルド入力と検査](../../template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
   - [Rust・Tauri の品質と配布設定](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
     - [ネイティブ PR 検証とフック](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
-  - [Python 用 Linux Runner の手動試験](../../template/docs/%7B%25%20if%20use_python%20and%20linux_runner_trial%20%21%3D%20%27disabled%27%20%25%7Dlinux-runner-trial.md%7B%25%20endif%20%25%7D)
 - 変更を管理する
   - [Issue の管理](../../template/docs/agents/issue-tracker.md)
     - [Issue と PR のラベル](../../template/docs/agents/triage-labels.md)

@@ -375,31 +375,6 @@ class TemplateLanguagePolicyTests(unittest.TestCase):
         record(head, "Retain a specific product-file exception")
         self.verify(base, head)
 
-    def test_linux_runner_trial_updates_need_no_local_exception(self):
-        base, head = self.project("trial", "use_python=true", "release_type=standard")
-        trial = head / WORKFLOWS / "start-runner.yml"
-        self.assertFalse(trial.exists())
-        answers = head / ".copier-answers.yml"
-        answers.write_text(answers.read_text().replace("linux_runner_trial: disabled\n", ""))
-        record(head, "Existing Python project without a trial setting")
-        for mode in ("disabled", "smoke", "python"):
-            arguments = [] if mode == "disabled" else ["-d", f"linux_runner_trial={mode}"]
-            self.copier("update", "--trust", "--skip-tasks", "--defaults", "--vcs-ref",
-                        "HEAD", *arguments, cwd=head)
-            self.assertEqual(trial.exists(), mode != "disabled")
-            self.assertEqual((head / "docs/linux-runner-trial.md").exists(), mode != "disabled")
-            dependabot = (head / ".github/dependabot.yml").read_text()
-            self.assertNotIn("tailscale/github-action", dependabot)
-            self.assertEqual("actions/github-script" in dependabot, mode != "disabled")
-            for workflow in (base / WORKFLOWS).glob("*.yml"):
-                self.assertEqual(workflow.read_bytes(), (head / WORKFLOWS / workflow.name).read_bytes())
-            record(head, f"Apply trial setting {mode}")
-            self.verify(base, head)
-
-        trial.write_text(trial.read_text().replace("workflow_dispatch:", "pull_request:"))
-        record(head, "Change the trial trigger downstream")
-        self.verify(base, head, "start-runner.yml")
-
     def test_canonical_copier_update_remains_accepted(self):
         python = self.project("python", "use_python=true")
         chrome = self.project(

@@ -204,7 +204,6 @@ Copier は CodeQL のワークフローや言語設定を生成せず、GitHub �
 | 知りたいこと | 生成されたプロジェクト内のファイル |
 | --- | --- |
 | Python の構成・品質チェック・更新 | `.codex/languages/python.md` |
-| Python 用 Linux Runner の手動試験 | `docs/linux-runner-trial.md` |
 | Rust のセットアップ・品質チェック | `.codex/languages/rust.md` |
 | Chrome 拡張・Tauri のセットアップと品質チェック | `.codex/languages/typescript.md` |
 | Rust・Node のツールとプロジェクト固有設定 | `docs/language-configuration.md` |
