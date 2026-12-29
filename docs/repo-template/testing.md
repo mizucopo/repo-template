@@ -77,6 +77,24 @@ actionlint .github/workflows/template-quality-checks.yml
 
 ダウンロードとビルドが成功すると、リポジトリ内の `.tools/bin` にバイナリを配置します。生成先では `bash .github/scripts/install-actionlint.sh` を実行します。
 
+### 共通 Action の参照を更新する
+
+生成ワークフローでは [includes/action_pins.yml.jinja](../../includes/action_pins.yml.jinja) から、公式タグに対応する完全なコミット SHA とバージョン注記を出力します。公式タグと互換性を確認して固定値を更新し、Copier で配布します。テンプレート自身の CI は SHA を直接指定し、共通の固定値との一致を次のコマンドで確認できます。
+
+```sh
+python3 -m unittest template_tests.test_template.TemplateTest.test_workflow_pins_have_one_source_of_truth
+```
+
+### GitHub API の読み取り再試行
+
+[共有クライアント](../../includes/github_api.py.jinja)の一時障害と打ち切り条件を、生成したリリース処理で検証します。
+
+```sh
+python3 -m unittest discover -s template_tests -p 'test_release.py' -k GitHubReadTest
+```
+
+共有の GitHub REST クライアントは、HTTP 502・503・504 や通信タイムアウト時に、1 回につき最大 30 秒、合計 3 回まで試行します。待機時間は 1 秒、2 秒です。一覧では失敗したページだけを再取得し、最初の失敗した試行の開始から 93 秒、または一時障害 12 回で打ち切ります。コミットと PR の GraphQL 照会には、別途バッチ縮小と全体の上限があります。公開や Issue 作成などの書き込みは、処理ごとの照合・再開手順に従います。
+
 ### Docker のビルド入力を検証する
 
 通常の回帰テストでは次の 2 件をスキップします。Docker が利用できる環境では、ビルド入力の除外と単一イメージの起動を確認できます。後者は実行ごとに一意なローカルタグを使い、終了時に削除します。
@@ -122,11 +140,3 @@ python3 template_tests/actions_timing.py 46374741783/1 46374741783/2
 ```
 
 レポートは、試行開始から最終ジョブ完了までの時間、各ジョブの待機時間、依存ジョブ完了から Rust 起動検証開始までの時間、各ステップの実行時間を表示します。起点は初回が `created_at`、再実行がその試行の `run_started_at` です。ワークフロー全体を再実行すれば同じ範囲を比較でき、キャッシュヒットは実行サマリーに出ます。
-
-## 共通 Action の参照を更新する
-
-生成ワークフローでは [includes/action_pins.yml.jinja](../../includes/action_pins.yml.jinja) から、公式タグに対応する完全なコミット SHA とバージョン注記を出力します。公式タグと互換性を確認して固定値を更新し、Copier で配布します。テンプレート自身の CI は SHA を直接指定し、共通の固定値と一致することをテストします。
-
-## GitHub API の読み取り再試行
-
-共有の GitHub REST クライアントは、HTTP 502・503・504 や通信タイムアウト時に、1 回につき最大 30 秒、合計 3 回まで試行します。待機時間は 1 秒、2 秒です。一覧では失敗したページだけを再取得し、最初の失敗した試行の開始から 93 秒、または一時障害 12 回で打ち切ります。コミットと PR の GraphQL 照会には、別途バッチ縮小と全体の上限があります。公開や Issue 作成などの書き込みは、処理ごとの照合・再開手順に従います。

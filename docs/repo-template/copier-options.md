@@ -185,7 +185,7 @@ Linux AppImage にも同梱できるよう、ライセンスは `bundle.resource
 { "bundle": { "resources": { "../licenses/NOTICE.txt": "licenses/NOTICE.txt" } } }
 ```
 
-配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。共通の更新画面と Tap 通知の手順は選択に応じて生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[リリースガイドの生成先文書一覧](releases.md#生成先で読む文書)
+配布物の検証と製品フックは生成先の `docs/native-distribution-configuration.md` にあります。共通の更新画面と Tap 通知の手順は選択に応じて生成されます。 [Rust・Tauri の共通品質・配布設定のテンプレート](../../template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)、[生成先の文書一覧](usage.md#生成先で読む文書)
 
 ## Docker
 
@@ -241,12 +241,7 @@ docker run --rm --network none "${1:?image}" app --version
 
 ### docker-project からの移行
 
-旧方式の検査とビルド引数を次の手順で移します。公開済みのタグ、`version`、`revision`、`docker_version_scheme` は変更しません。
-
-1. ルートの `Dockerfile` にビルド引数の既定値を用意し、ベースイメージとダウンロードする実行ファイルが両方のアーキテクチャに対応することを確認します。
-2. 版の整合性や静的検査は `tests/docker_release_checks.sh`、起動検査は `tests/docker_smoke.sh IMAGE` に移します。どちらも PR と公開前に実行します。独自の公開フックを使っている場合は標準の配布先、タグ、リリースノートで要件を満たすか確認します。
-3. 移行が済んだ `.github/docker-project-build.json` または `.github/scripts/docker-image-project.sh` を削除します。旧回答に `docker_project_build` や `docker_project_release_paths` があれば、ビルド定義と公開パスの移行を確認してから `.copier-answers.yml` の該当項目も削除し、変更をコミットします。
-4. `copier update --trust --defaults --vcs-ref HEAD -d release_type=docker` を実行します。生成されたワークフローへの参照、旧スクリプトを使うテスト、必須ジョブの名前を確認します。
+旧回答の整理と検査の移行は、利用ガイドの [docker-project からの移行](usage.md#docker-project-からの移行) に従ってください。
 
 ## この一覧の更新
 
