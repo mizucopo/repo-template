@@ -36,9 +36,18 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 #### Docker
 
-- [docker-project からの移行](copier-options.md#docker-project-からの移行)と [両アーキテクチャのビルド・起動検査](copier-options.md#pr-品質チェック)を確認します。旧起動コマンドは `tests/docker_smoke.sh` に移し、品質フックからの二重呼び出しを外します。
+- [docker-project からの移行](#docker-project-からの移行)と [両アーキテクチャのビルド・起動検査](copier-options.md#pr-品質チェック)を確認します。旧起動コマンドは `tests/docker_smoke.sh` に移し、品質フックからの二重呼び出しを外します。
 - 旧 `docker_release_unittest` のテストは `tests/docker_release_checks.sh` に移し、テストステージ名と旧回答 `docker_quality_test_target` を `test` に揃えます。品質フックを有効にしていた場合は `.github/scripts/docker-quality-hook.sh` を用意します。
 - ECR の `aws_account_id` が旧既定値の 10 桁なら、公開先の 12 桁の ID に直します。`aws_region` も従来のホスト名と照合します。
+
+##### docker-project からの移行
+
+旧方式の検査とビルド引数を次の手順で移します。公開済みのタグ、`version`、`revision`、`docker_version_scheme` は変更しません。
+
+1. ルートの `Dockerfile` にビルド引数の既定値を用意し、ベースイメージとダウンロードする実行ファイルが両方のアーキテクチャに対応することを確認します。
+2. 版の整合性や静的検査は `tests/docker_release_checks.sh`、起動検査は `tests/docker_smoke.sh IMAGE` に移します。どちらも PR と公開前に実行します。独自の公開フックを使っている場合は標準の配布先、タグ、リリースノートで要件を満たすか確認します。
+3. 移行が済んだ `.github/docker-project-build.json` または `.github/scripts/docker-image-project.sh` を削除します。旧回答に `docker_project_build` や `docker_project_release_paths` があれば、ビルド定義と公開パスの移行を確認してから `.copier-answers.yml` の該当項目も削除し、変更をコミットします。
+4. `copier update --trust --defaults --vcs-ref HEAD -d release_type=docker` を実行します。生成されたワークフローへの参照、旧スクリプトを使うテスト、必須ジョブの名前を確認します。
 
 #### Rust CLI と Tauri
 
@@ -66,7 +75,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 ### 更新差分を確認する
 
-- 製品固有の README・文書・画像の保持を確認します。[共通ガイドの初回適用](../../template/docs/agents/readme.md#このガイドを初めて定例更新で適用するとき)は定例更新と同じ PR で行います。
+- 製品固有の README・文書・画像の保持を確認します。[共通ガイドに沿った文書索引と役割の初回確認](../../template/docs/agents/readme.md#このガイドを初めて定例更新で適用するとき)は定例更新と同じ PR で行います。
 - 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。 旧公開方式が重複していた場合は一つ選びます。外部の必須チェックと自動化は `release-classification` に合わせます。
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。
 
@@ -186,15 +195,23 @@ Copier は CodeQL のワークフローや言語設定を生成せず、GitHub �
 
 ## 生成先で読む文書
 
-選択した機能に応じて、対応する文書が生成されます。
+[README の文書索引](../../README.md#文書索引)から原本を開けます。生成後は、選択した機能に応じて次のファイルを参照します。
 
 | 知りたいこと | 生成されたプロジェクト内のファイル |
 | --- | --- |
 | Python の構成・品質チェック・更新 | `.codex/languages/python.md` |
+| Python 用 Linux Runner の手動試験 | `docs/linux-runner-trial.md` |
+| Rust のセットアップ・品質チェック | `.codex/languages/rust.md` |
+| Chrome 拡張・Tauri のセットアップと品質チェック | `.codex/languages/typescript.md` |
 | Rust・Node のツールとプロジェクト固有設定 | `docs/language-configuration.md` |
 | Chrome 拡張のコンテンツスクリプトをまとめる例 | `docs/chrome-content-scripts.md` |
 | Docker ビルドコンテキストと品質チェック | `docs/docker-build-context.md` |
 | ネイティブ PR 検証の対象・フック・移行 | `docs/native-pr-checks.md` |
 | Rust・Tauri の品質チェックと配布 | `docs/native-distribution-configuration.md` |
+| Tauri の画面部品・操作見本 | `docs/tauri-gui.md` |
 | Tauri の認証情報保管テスト | `docs/tauri-credentials.md` |
 | Bandit・cargo-audit の設定と結果の確認 | `docs/security-checks.md` |
+| 公開条件、リリース分類とラベル、投稿者とメンテナーの手順 | `CONTRIBUTING.md` |
+| 公開設定、採番、再実行と復旧、配布フック、Copier 更新 | `docs/release.md` |
+| Tap の通知先、資格情報、失敗時の対応 | `docs/homebrew-tap-notification.md` |
+| 更新画面の組み込み、旧版からの移行、配布 ZIP の選択と保存の確認 | `docs/tauri-updater.md` |

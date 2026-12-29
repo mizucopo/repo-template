@@ -76,12 +76,4 @@ GitHub の Tags で採番コミットを、Releases の個別ページで成果�
 
 ## 生成先で読む文書
 
-選択した機能に応じて、対応する文書が生成されます。
-
-| 知りたいこと | 生成されたプロジェクト内のファイル |
-| --- | --- |
-| 公開条件、リリース分類とラベル、投稿者とメンテナーの手順 | `CONTRIBUTING.md` |
-| 公開設定、採番、再実行と復旧、配布フック、Copier 更新 | `docs/release.md` |
-| Docker のビルド入力と検査 | `docs/docker-build-context.md` |
-| Tap の通知先、資格情報、失敗時の対応 | `docs/homebrew-tap-notification.md` |
-| 更新画面の組み込み、旧版からの移行、配布 ZIP の選択と保存の確認 | `docs/tauri-updater.md` |
+Docker のビルド検査、Tauri の更新画面や Tap 通知など、構成ごとのファイル名は[利用ガイドの一覧](usage.md#生成先で読む文書)で確認できます。
