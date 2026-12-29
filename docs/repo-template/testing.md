@@ -109,7 +109,7 @@ CI では、Rust CLI を併用し、main への採番と配布 ZIP の起動検�
 
 CI 通知から `Template Quality Checks` の main 実行を開き、コミット SHA と失敗したジョブ・ステップを確認します。ビルド、展開、起動やテストで不具合が確認できた場合は、実行リンク・SHA・失敗ジョブ・原因を修正 Issue に記録します。同じ原因を追跡中の Issue があれば結果を追記し、なければ起票します。
 
-ランナー不足で検証ステップが始まらなかった場合は、同じ実行の失敗したジョブを再試行します。[GitHub Actions の再実行手順](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-failed-jobs)
+ランナー不足で検証ステップが始まらなかった場合は、同じ実行の失敗したジョブを再試行します。[GitHub Actions の再実行手順](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-failed-jobs-in-a-workflow)
 
 ## 実行時間を比較する
 
