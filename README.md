@@ -43,38 +43,52 @@ git diff
   - [Copier の回答と組み合わせ](docs/repo-template/copier-options.md)
   - [共通ポリシーの導入と検査](docs/repo-template-policy-trust.md)
   - [公開方式・採番・再試行](docs/repo-template/releases.md)
-- テンプレートの開発
-  - [作業の入口](AGENTS.md)・[用語と公開方針](CONTEXT.md)・[テストと CI](docs/repo-template/testing.md)
+- 生成先で使う文書の原本
+  - 開発環境を整える
+    - [Python のセットアップと検査](template/.codex/languages/%7B%25%20if%20use_python%20%25%7Dpython.md%7B%25%20endif%20%25%7D.jinja)
+    - [Rust・Node の共通設定と製品設定](template/docs/%7B%25%20if%20use_rust%20or%20use_chrome_extension%20or%20use_tauri%20%25%7Dlanguage-configuration.md%7B%25%20endif%20%25%7D.jinja)
+      - [Rust のセットアップと検査](template/.codex/languages/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Drust.md%7B%25%20endif%20%25%7D.jinja)
+      - [TypeScript のセットアップと検査](template/.codex/languages/%7B%25%20if%20use_chrome_extension%20or%20use_tauri%20%25%7Dtypescript.md%7B%25%20endif%20%25%7D.jinja)
+  - アプリを実装する
+    - [Chrome 拡張のコンテンツスクリプト](template/docs/%7B%25%20if%20use_chrome_extension%20%25%7Dchrome-content-scripts.md%7B%25%20endif%20%25%7D)
+    - Tauri
+      - [GUI 部品](template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-gui.md%7B%25%20endif%20%25%7D)
+      - [認証情報の保管](template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
+  - 品質を確認する
+    - [Bandit と cargo-audit](template/docs/%7B%25%20if%20use_python%20or%20use_rust%20or%20use_tauri%20%25%7Dsecurity-checks.md%7B%25%20endif%20%25%7D.jinja)
+    - [Docker のビルド入力と検査](template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
+    - [Rust・Tauri の品質と配布設定](template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
+      - [ネイティブ PR 検証とフック](template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
+    - [Python 用 Linux Runner の手動試験](template/docs/%7B%25%20if%20use_python%20and%20linux_runner_trial%20%21%3D%20%27disabled%27%20%25%7Dlinux-runner-trial.md%7B%25%20endif%20%25%7D)
+  - 変更を管理する
+    - [Issue の管理](template/docs/agents/issue-tracker.md)
+      - [Issue と PR のラベル](template/docs/agents/triage-labels.md)
+    - [用語と設計の参照先](template/docs/agents/domain.md)
+    - [README と詳細文書の書き方](template/docs/agents/readme.md)
+    - [コミット](template/docs/agents/commits.md)
+    - [PR の進め方と公開方針](template/CONTRIBUTING.md.jinja)
+      - [既存コミットからの PR 作成](template/docs/agents/create-pr.md)
+      - [PR 本文のひな形](template/.github/pull_request_template.md.jinja)
+      - [必須 CI と Codex レビュー](template/docs/agents/codex-review.md)
+  - [公開の設定と復旧](template/docs/%7B%25%20if%20release_type%20%21%3D%20%27none%27%20%25%7Drelease.md%7B%25%20endif%20%25%7D.jinja)
+    - [Tauri の更新画面と ZIP の保存](template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27tauri%27%20%25%7Dtauri-updater.md%7B%25%20endif%20%25%7D.jinja)
+    - [Homebrew Tap への通知](template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27tauri%27%20and%20homebrew_tap_repository%20%25%7Dhomebrew-tap-notification.md%7B%25%20endif%20%25%7D.jinja)
+  - [MIT ライセンス](template/%7B%25%20if%20use_mit_license%20%25%7DLICENSE%7B%25%20endif%20%25%7D.jinja)
+  - [エージェントの作業指針](template/AGENTS.md.jinja)
+  - [Codex スキルの選び方](template/docs/agents/skills.md)
+    - [Copier のローカル適用](template/.agents/skills/mz-apply-copier-template/SKILL.md)
+    - [コミットのみ](template/.agents/skills/mz-commit/SKILL.md)
+    - [PR 作成のみ](template/.agents/skills/mz-create-pr/SKILL.md)
+    - [PR のリリース分類と完了確認](template/.agents/skills/mz-create-pr/references/release-classification.md)
+    - [実装からレビューまで](template/.agents/skills/mzz-finish-pr/SKILL.md)
+      - [差分の確認](template/.agents/skills/mzz-finish-pr/references/candidate-review.md)
+      - [PR 情報の更新](template/.agents/skills/mzz-finish-pr/references/pr-metadata.md)
+      - [レビュー指摘への対応](template/.agents/skills/mzz-finish-pr/references/github-review-cycle.md)
+    - [Copier の定例更新](template/.agents/skills/mzz-apply-copier-pr/SKILL.md)
+      - [レビュー指摘の Issue 化](template/.agents/skills/mzz-apply-copier-pr/references/review-issue-cycle.md)
+- テンプレート自体を開発する
+  - [作業の入口](AGENTS.md)
+  - [用語と公開方針](CONTEXT.md)
+  - [テストと CI](docs/repo-template/testing.md)
 
-### 生成先で使う文書の原本
-
-回答に応じて生成される文書も含みます。原本内の相対リンクは生成後の配置に対応します。
-
-- [エージェントの作業指針](template/AGENTS.md.jinja)
-  - [用語と設計の参照先](template/docs/agents/domain.md)・[README と詳細文書の書き方](template/docs/agents/readme.md)
-  - [Issue の管理](template/docs/agents/issue-tracker.md)
-    - [Issue と PR のラベル](template/docs/agents/triage-labels.md)
-- [PR の進め方と公開方針](template/CONTRIBUTING.md.jinja)
-  - [コミット](template/docs/agents/commits.md)・[既存コミットからの PR 作成](template/docs/agents/create-pr.md)・[PR 本文のひな形](template/.github/pull_request_template.md.jinja)
-  - [必須 CI と Codex レビュー](template/docs/agents/codex-review.md)
-- [Codex スキルの選び方](template/docs/agents/skills.md)
-  - [コミットのみ](template/.agents/skills/mz-commit/SKILL.md)・[PR 作成のみ](template/.agents/skills/mz-create-pr/SKILL.md)・[Copier のローカル適用](template/.agents/skills/mz-apply-copier-template/SKILL.md)
-  - [実装からレビューまで](template/.agents/skills/mzz-finish-pr/SKILL.md)
-    - [差分の確認](template/.agents/skills/mzz-finish-pr/references/candidate-review.md)・[PR 情報の更新](template/.agents/skills/mzz-finish-pr/references/pr-metadata.md)・[レビュー指摘への対応](template/.agents/skills/mzz-finish-pr/references/github-review-cycle.md)
-  - [Copier の定例更新](template/.agents/skills/mzz-apply-copier-pr/SKILL.md)
-    - [レビュー指摘の Issue 化](template/.agents/skills/mzz-apply-copier-pr/references/review-issue-cycle.md)
-  - [各 PR に共通するリリース分類と完了確認](template/.agents/skills/mz-create-pr/references/release-classification.md)
-- 開発環境と品質チェック
-  - [Python](template/.codex/languages/%7B%25%20if%20use_python%20%25%7Dpython.md%7B%25%20endif%20%25%7D.jinja)
-    - [Linux Runner の手動試験](template/docs/%7B%25%20if%20use_python%20and%20linux_runner_trial%20%21%3D%20%27disabled%27%20%25%7Dlinux-runner-trial.md%7B%25%20endif%20%25%7D)
-  - [Rust・Node の共通設定と製品設定](template/docs/%7B%25%20if%20use_rust%20or%20use_chrome_extension%20or%20use_tauri%20%25%7Dlanguage-configuration.md%7B%25%20endif%20%25%7D.jinja)
-    - [Rust](template/.codex/languages/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Drust.md%7B%25%20endif%20%25%7D.jinja)・[TypeScript](template/.codex/languages/%7B%25%20if%20use_chrome_extension%20or%20use_tauri%20%25%7Dtypescript.md%7B%25%20endif%20%25%7D.jinja)
-  - [Bandit と cargo-audit](template/docs/%7B%25%20if%20use_python%20or%20use_rust%20or%20use_tauri%20%25%7Dsecurity-checks.md%7B%25%20endif%20%25%7D.jinja)・[Docker のビルド入力と検査](template/docs/%7B%25%20if%20use_docker%20%25%7Ddocker-build-context.md%7B%25%20endif%20%25%7D.jinja)
-  - [Rust・Tauri の品質と配布設定](template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-distribution-configuration.md%7B%25%20endif%20%25%7D.jinja)
-    - [ネイティブ PR 検証とフック](template/docs/%7B%25%20if%20use_rust%20or%20use_tauri%20%25%7Dnative-pr-checks.md%7B%25%20endif%20%25%7D.jinja)
-- アプリの実装
-  - [Chrome 拡張のコンテンツスクリプト](template/docs/%7B%25%20if%20use_chrome_extension%20%25%7Dchrome-content-scripts.md%7B%25%20endif%20%25%7D)
-  - Tauri の [GUI 部品](template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-gui.md%7B%25%20endif%20%25%7D)・[認証情報の保管](template/docs/%7B%25%20if%20use_tauri%20%25%7Dtauri-credentials.md%7B%25%20endif%20%25%7D.jinja)
-- [公開の設定と復旧](template/docs/%7B%25%20if%20release_type%20%21%3D%20%27none%27%20%25%7Drelease.md%7B%25%20endif%20%25%7D.jinja)
-  - [Tauri の更新画面と ZIP の保存](template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27tauri%27%20%25%7Dtauri-updater.md%7B%25%20endif%20%25%7D.jinja)・[Homebrew Tap への通知](template/docs/%7B%25%20if%20release_type%20%3D%3D%20%27tauri%27%20and%20homebrew_tap_repository%20%25%7Dhomebrew-tap-notification.md%7B%25%20endif%20%25%7D.jinja)
-- [MIT ライセンス](template/%7B%25%20if%20use_mit_license%20%25%7DLICENSE%7B%25%20endif%20%25%7D.jinja)
+生成先の文書は Copier の回答に応じて変わります。原本内の相対リンクは生成後の配置に対応します。
