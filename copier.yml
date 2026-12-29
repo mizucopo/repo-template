@@ -36,6 +36,11 @@ project_description:
   default: "Test Project"
   help: "projectの説明"
 
+accept_contributions:
+  type: bool
+  default: false
+  help: "外部からの貢献を歓迎する案内を表示しますか？"
+
 use_python:
   type: bool
   default: false

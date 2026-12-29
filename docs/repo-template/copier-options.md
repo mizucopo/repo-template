@@ -18,9 +18,12 @@
 | --- | --- | --- |
 | `project_name` | `test-project` | パッケージや配布物の名前の基準。64 文字以内で、小文字の英字から始まる kebab-case を指定します。 |
 | `project_description` | `Test Project` | 生成するパッケージなどの説明文。 |
+| `accept_contributions` | `false` | `true` で `CONTRIBUTING.md` と PR テンプレートに外部からの貢献を歓迎する案内を追加します。`false` では募集に関する記載を省略します。バグ報告や機能要望の Issue の受付や開発手順は変わりません。 |
 | `author_name` | `みず` | パッケージの作者名、MIT ライセンスの著作権者名、採番コミットの名前に使います。 |
 | `author_email` | `mizu.copo@gmail.com` | Python パッケージの作者と採番コミットのメールアドレスに使います。 |
 | `use_mit_license` | `false` | `true` で MIT の `LICENSE` を生成します。 |
+
+新規生成で既定値を使う場合と、`accept_contributions` の回答がない既存プロジェクトを通常更新する場合は、`.copier-answers.yml` に `accept_contributions: false` が記録されます。後から募集を始めるプロジェクトでは、`copier update --trust --defaults --vcs-ref=:current: -d accept_contributions=true` で切り替えます。以降の通常更新でも `true` が保持されます。
 
 ## Python
 
