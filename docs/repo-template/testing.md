@@ -1,5 +1,7 @@
 # テンプレートの検証
 
+Copier が展開するのは [template/](../../template/) 以下だけです。質問と入力検証は [copier.yml](../../copier.yml)、共有する Jinja 部品は [includes/](../../includes/)、テンプレート本体のテストは [template_tests/](../../template_tests/) を編集します。
+
 ## ローカルテスト
 
 リポジトリのルートで実行します。CI が使う Python、Copier、各種ツールのバージョンは [template-quality-checks.yml](../../.github/workflows/template-quality-checks.yml) に定義しています。
@@ -50,12 +52,14 @@ PR の検証では初期コミットを `main` とするローカルの bare リ
 
 生成先の共通部品を Vitest で検査します。Google Chrome がある環境では、[操作見本のブラウザテスト](../../template_tests/fixtures/tauri-gui.mjs) でもクリックとキー入力を行います。Chrome がない環境ではブラウザテストだけをスキップします。Playwright はテスト用の一時プロジェクトにのみインストールします。
 
-- 確認と通知は通常幅と幅 320px でボタンの位置・色・初期フォーカスを比較します。中止の明示的な実行だけが変換を止め、通知を「OK」や Esc で閉じても背後の設定が開いたままになることを確認します。
-- 変換開始の確認では、ブラウザと見本の言語を逆にして、日本語なら左「いいえ」・右「はい」、英語なら左「No」・右「Yes」と表示されること、右のボタンを選んだときだけ変換が始まることを確認します。
-- 更新画面も両方の幅で「あとで」「このバージョンはスキップ」「ダウンロード」の並びと色、「あとで」への初期フォーカス、Esc で更新画面だけが閉じることを確認します。
-- バージョン表示は長い設定の末尾と設定なしのメイン画面の右下で確認します。ホバー時だけ出る補足、クリック・Enter・Space、最新版・更新あり・確認失敗の表示、閉じた後のフォーカスを検査します。Vitest ではスキップした版の手動ダウンロードと、連打や起動時確認との重複も検査します。
-- 手動確認の応答を待つ間に作業が始まった場合は、3 通りの結果が作業終了後に一度だけ表示されることを検査します。Chrome では、変換開始の確認画面から通知がフォーカスを奪わないことも確認します。
-- プレビュー音量はスピーカーの中央揃え、ホバー時を含む背景の透明性、操作領域の端でのクリック、キーボードのフォーカス枠を検査します。ミュート前後と 0%・100% で各要素の位置と寸法を比較し、音量の復帰と再生・シーク用ショートカットとの干渉も確認します。
+| 対象 | 主な確認点 |
+| --- | --- |
+| 確認・通知 | 通常幅と 320px で配置・色・初期フォーカス、明示した中止だけが処理を止めること、OK・Esc で背後の設定が閉じないこと |
+| 変換開始 | ブラウザと異なる見本の言語で「いいえ」「はい」または「No」「Yes」の順になり、右だけで開始 |
+| 更新 | 両幅で「あとで」「このバージョンはスキップ」「ダウンロード」の順と色、初期フォーカスと Esc の作用範囲 |
+| バージョン表示 | 長い設定の末尾と設定なしの右下、ホバーとキー操作、フォーカス復帰、スキップした版の手動取得、連打・起動時確認との重複防止 |
+| 作業中の更新確認 | 最新版・更新あり・失敗の表示は作業後に一度だけ。変換開始の確認からフォーカスを奪わないこと |
+| プレビュー音量 | 中央揃えと背景の透明性、両端の操作、フォーカス枠、ミュートと 0%・100% での位置・寸法、復帰とショートカットの干渉 |
 
 ```sh
 python3 -m unittest template_tests.test_node_commonization
@@ -63,11 +67,12 @@ python3 -m unittest template_tests.test_node_commonization
 
 ### ワークフローの構文検査
 
-`concurrency.queue` と `cache-mode` に対応した actionlint を、固定した上流コミットからビルドします。Git と Go 1.25 以降を用意します。[actionlint PR #654](https://github.com/rhysd/actionlint/pull/654)・[actionlint PR #745](https://github.com/rhysd/actionlint/pull/745)
+Git と Go 1.25 以降を用意し、[インストーラー](../../template/.github/scripts/install-actionlint.sh)で `concurrency.queue` と `cache-mode` に対応した actionlint をビルドします。
 
 ```sh
 bash template/.github/scripts/install-actionlint.sh
 export PATH="$PWD/.tools/bin:$PATH"
+actionlint .github/workflows/template-quality-checks.yml
 ```
 
 ダウンロードとビルドが成功すると、リポジトリ内の `.tools/bin` にバイナリを配置します。生成先では `bash .github/scripts/install-actionlint.sh` を実行します。
@@ -88,20 +93,13 @@ REPO_TEMPLATE_DOCKER_ENGINE=1 python3 -m unittest discover -s template_tests -p 
 | PR | Ubuntu の 4 ジョブで回帰テストを分担し、各ジョブで 2 プロセスを使用。Actions 用 CodeQL、Docker の実ビルド、Linux x64・Windows x64・Windows ARM64 での Rust・Tauri 配布物の起動を検証。 |
 | main への push・手動実行 | macOS で回帰テスト全件を実行。配布確認では PR の対象 OS に macOS ARM64 を加え、Rust CLI と Tauri の配布物をそれぞれビルド、展開、起動する。 |
 
-PR と main は同じ `template_tests/test_*.py` を自動収集します。[実行スクリプト](../../template_tests/run_template_tests.py) が、共通の初期化や後処理を持つテストをまとめて件数の少ないプロセスに割り当てます。新しいテストを一覧に登録する作業は不要です。Docker の実ビルド 2 件は専用ジョブが担当します。
-
-repo-template 本体の PR では、`template-quality-checks` が Ubuntu の回帰テスト全 4 ジョブの成功を確認します。
+[実行スクリプト](../../template_tests/run_template_tests.py)が `template_tests/test_*.py` を自動収集し、共通の初期化・後処理を持つテストをまとめて分配します。PR の `template-quality-checks` は回帰テスト4ジョブを集約します。Docker 実ビルド2件や配布確認、CodeQL の結果は個別に確認します。
 
 Tauri の配布テストは各 OS で採番済みのテスト用アプリをビルドし、製品 ZIP を展開して WebView の起動とライセンスの同梱を確認します。Linux x64 では ZIP 内の AppImage を起動します。テスト用アプリは GitHub Releases に公開しません。
 
 Windows x64・ARM64 では生成した任意利用のヘルパーで固定版 FFmpeg を取得し、ffmpeg と ffprobe の起動、必須エンコーダー、次のステップの PATH、配布 ZIP にツールや取得した ZIP が含まれないことを確認します。ローカルでは `python3 -m unittest template_tests.test_native_ffmpeg` で、ネットワークを使わずに生成・移行と異常時の後処理を検証できます。
 
-更新画面のテストでは、ローカルサーバーが同じ安定版の4環境分のアセット情報を返します。テスト用アプリでは OS の「名前を付けて保存」ダイアログの応答を模擬し、実行環境に合う製品 ZIP 名が候補として渡されることを確認します。
-
-1. 最初は保存をキャンセルし、ZIP 本体の取得が始まらず、更新画面から再試行できることを確認します。
-2. 次に、テスト用フォルダへの別名保存を選びます。対応する ZIP が1回だけ取得され、保存完了の表示とファイルの内容が正しく、起動中のアプリが変わっていないことを確認します。
-
-実際の OS ダイアログと公開版での配布結果の確認手順は、生成先の `docs/tauri-updater.md` を参照してください。
+更新画面の検証では、ローカルサーバーから同じ安定版の4環境分の情報を返し、保存ダイアログの応答を模擬します。対象 ZIP 名、キャンセル時の未取得、再試行での1回だけの別名保存、完了表示・内容と起動中アプリの不変性を確認します。実際のダイアログと公開版の確認手順は生成先の `docs/tauri-updater.md` にあります。
 
 Tauri の macOS 配布テストでは、Ubuntu 上でテスト用の `zip` と `unzip` を使い、アプリの選択、ZIP 内の配置、実行権限、シンボリックリンクを検証します。macOS の回帰テストと実際の配布では `ditto` を使います。
 

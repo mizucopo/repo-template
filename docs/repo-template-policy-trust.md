@@ -9,11 +9,22 @@
 
 ## 同一リポジトリ内の PR を検査する
 
-`repo-template-policy-target.yml` は、同じリポジトリから既定ブランチに向けた PR の作成・再オープン・更新・ドラフト解除・編集で [`pull_request_target`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target) により起動します。既定ブランチの `repo-template-policy.yml` を呼び出し、イベントが示す PR 番号とヘッド SHA の検査を始めます。PR 内で検査ワークフローの定義が変更・削除されても、起動には既定ブランチの定義を使います。
+既定ブランチの `repo-template-policy-target.yml` は [`pull_request_target`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target) で起動します。同一リポジトリから既定ブランチへの PR の作成・再オープン・更新・ドラフト解除・編集が対象です。PR 側で検査定義を変更・削除しても起動元は変わりません。
 
-まとめて検査するには、既定ブランチで **Repository Template Policy** を手動実行（`workflow_dispatch`）します。同じリポジトリから既定ブランチに向けたオープン中の PR を GitHub API で列挙し、同じチェッカーで検査します。
+```mermaid
+flowchart TD
+    event["自動実行<br/>PR 番号・head SHA"] --> policy["既定ブランチの<br/>repo-template-policy.yml"]
+    manual["手動実行<br/>同じ条件の open PR を API で列挙"] --> policy
+    policy --> parents{"候補の親は順に<br/>base と head？"}
+    parents -->|確認不能| unknown["Not checked"]
+    parents -->|一致| read["base の検査コードで<br/>候補の内容を読む"]
+    canonical["正本 main の履歴から<br/>固定リビジョンで再生成"] --> read
+    read --> verify{"検査完了後も<br/>両 SHA は同じ？"}
+    verify -->|いいえ| unknown
+    verify -->|はい| result["Passed または<br/>Policy violation"]
+```
 
-検査は `github.sha` が指す既定ブランチの検査コードと正本テンプレートを使います。マージ候補の第1親を既定ブランチの SHA、第2親を選択した PR のヘッド SHA と照合します。両ブランチの SHA が変わっていなければ、候補の取得・照合に失敗したときに 1 秒、2 秒と待ち、合計 3 回まで試します。候補はチェックアウトせず、検査コードが Git からファイルの内容を読み取ります。API と Git には読み取り権限のトークンを使い、checkout 後の認証情報は保存しません。
+手動では既定ブランチで **Repository Template Policy** を実行します。base は `github.sha` に固定し、候補はチェックアウトしません。両 SHA が変わらない限り、候補の取得・照合は 1 秒、2 秒と待って計 3 回まで試します。API と Git は読み取り専用で、checkout 後に認証情報を残しません。
 
 ## PR ごとに検査結果を照合する
 
@@ -24,6 +35,7 @@
 | 表示 | 確認すること |
 | --- | --- |
 | `Passed` | 検査後も両方の SHA が一致しました。PR 番号、最新の head・base・マージ候補の SHA とその両親を照合します。 |
+| `Passed (batch failed)` | 対象 PR は通過しても一括検査は失敗しています。失敗原因を解消し、再検査します。 |
 | `Not checked` | マージ候補が古い、途中で SHA が変わった、取得や検査に失敗したなどの理由を確認し、最新の既定ブランチから再実行します。 |
 | `Policy violation` | ログにある管理対象の変更を確認し、必要な共通変更を上流で行ってから Copier で取り込みます。 |
 | `startup_failure` でジョブが 0 件 | 検査開始前の失敗です。実行の注記と、実際に起動したワークフローのパス・イベントに適用される Actions ポリシーを確認します。 |
@@ -49,7 +61,7 @@ python3 -I template/.github/scripts/check-template-policy.py \
 
 ## マージ条件
 
-対象 PR の照合が成功（終了コード 0）したことを確認します。結果を特定できない場合は不足している情報を報告し、レビュー依頼と完了判断を保留します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。[Issue #309](https://github.com/mizucopo/repo-template/issues/309)
+対象 PR の照合が成功（終了コード 0）したことを確認します。結果を特定できない場合は不足している情報を報告し、レビュー依頼と完了判断を保留します。既存の必須チェックは継続し、独立したレビュアーがいる場合はベース側の CODEOWNERS と必須レビューを組み合わせられます。
 
 ## 独立したレビューを必須にする構成例
 
