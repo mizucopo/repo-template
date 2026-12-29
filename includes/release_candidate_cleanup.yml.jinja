@@ -1,0 +1,52 @@
+{% from "includes/action_pins.yml.jinja" import action -%}
+{% set docker = release_type in ['docker', 'docker-project'] -%}
+{% set tauri = release_type == 'tauri' -%}
+{% set tap = tauri and homebrew_tap_repository -%}
+{% set publishing_job = 'publish' if tauri else 'release' -%}
+{% set jobs = ['prepare'] -%}
+{% if tauri -%}
+{% set jobs = jobs + ['preflight', 'quality', 'build', 'publish', 'promote-latest'] + (['notify-homebrew'] if tap else []) -%}
+{% else -%}
+{% set jobs = jobs + (['rust-builds'] if use_rust and release_type != 'chrome-extension' else []) + (['docker-release-checks'] if docker else []) + ['release', 'promote-latest'] + (['cleanup-image-owners'] if docker else []) -%}
+{% endif %}  cleanup-candidate:
+    name: cleanup-candidate {{ '${{ needs.prepare.outputs.release_sha }}' }} {{ '${{ needs.' ~ publishing_job ~ '.outputs.tag_oid }}' }}
+    needs: [{{ jobs | join(', ') }}]
+    if: >-
+      {{ '${{' }} !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.publish == 'true' &&
+{% if tauri %}      needs.preflight.result == 'success' && needs.publish.result == 'success' &&
+      ((needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success') ||
+      (needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped')) &&
+{% if tap %}      (needs.notify-homebrew.result == 'success' ||
+      (needs.notify-homebrew.result == 'skipped' && !({{ notify_when }}))) &&
+{% endif %}      ((needs.preflight.outputs.is_prerelease == 'false' && needs.promote-latest.result == 'success') ||
+      (needs.preflight.outputs.is_prerelease == 'true' && needs.promote-latest.result == 'skipped'))
+{% else %}      needs.release.result == 'success' &&
+{% if 'rust-builds' in jobs %}      needs.rust-builds.result == 'success' &&
+{% endif %}{% if docker %}      needs.docker-release-checks.result == 'success' && needs.cleanup-image-owners.result == 'success' &&
+      ((needs.release.outputs.is_prerelease == 'false' && needs.release.outputs.has_latest_image == 'true' && needs.promote-latest.result == 'success') ||
+      ((needs.release.outputs.is_prerelease == 'true' || needs.release.outputs.has_latest_image == 'false') && needs.promote-latest.result == 'skipped'))
+{% elif release_type == 'standard' %}      ((needs.release.outputs.is_prerelease == 'false' && needs.promote-latest.result == 'success') ||
+      (needs.release.outputs.is_prerelease == 'true' && needs.promote-latest.result == 'skipped'))
+{% else %}      needs.promote-latest.result == 'success'
+{% endif %}{% endif %}      {{ '}}' }}
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_SHA: {{ '${{ needs.prepare.outputs.release_sha }}' }}
+      RELEASE_TAG: {{ '${{ needs.prepare.outputs.release_tag }}' }}
+      RELEASE_VERSION: {{ '${{ needs.prepare.outputs.version }}' }}
+      RELEASE_TAG_OID: {{ '${{ needs.' ~ publishing_job ~ '.outputs.tag_oid }}' }}
+{% if not docker %}      RELEASE_PROMOTED: {{ '${{ needs.promote-latest.outputs.promoted }}' }}
+{% endif %}{% if tap %}      NOTIFICATION_RESULT: {{ '${{ needs.notify-homebrew.result }}' }}
+{% endif %}    steps:
+      - name: Checkout release control code
+        uses: {{ action('actions/checkout') }}
+        with:
+          ref: {{ '${{ github.sha }}' }}
+          fetch-depth: 0
+      - name: Verify publication and remove this run's candidate
+        env:
+          GH_TOKEN: {{ '${{ github.token }}' }}
+        run: python3 -I .github/scripts/release.py cleanup-candidate

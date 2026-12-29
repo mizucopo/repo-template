@@ -20,6 +20,8 @@ concurrency:
 jobs:
 {% include 'includes/release_prepare.yml.jinja' %}
   release:
+    outputs:
+      tag_oid: {{ '${{ steps.finalize.outputs.tag_oid }}' }}
     needs: prepare
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
@@ -108,6 +110,7 @@ jobs:
           name: chrome-release-{{ '${{ env.RELEASE_SHA }}' }}
           path: {{ '${{ runner.temp }}/chrome-release' }}
       - name: Finalize verified Git tag
+        id: finalize
         env:
           GH_TOKEN: {{ '${{ github.token }}' }}
           RELEASE_VERIFIED_DIR: {{ "${{ steps.release-state.outputs.release_asset_exists != 'true' && format('{0}/chrome-release', runner.temp) || '' }}" }}
@@ -203,3 +206,5 @@ jobs:
 {% include 'includes/release_checkout.yml.jinja' %}
 {{ read_latest_state() }}
 {{ mark_github_release_latest() }}
+
+{% include 'includes/release_candidate_cleanup.yml.jinja' -%}

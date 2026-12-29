@@ -4,6 +4,7 @@
     permissions:
       contents: write
       pull-requests: read
+      actions: read
 {% if use_aws_ecr %}      id-token: write
 {% endif %}    outputs:
       publish: {{ "${{ steps.prepare.outputs.publish || 'false' }}" }}

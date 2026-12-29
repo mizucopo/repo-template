@@ -19,6 +19,7 @@
         with:
           python-version: "3.14"
       - name: Verify and checkout numbering commit
+        id: numbering
         run: python -I .github/scripts/release.py checkout-numbered
 {% endmacro -%}
 name: Tauri Distribution Release
@@ -218,6 +219,7 @@ jobs:
 {% set native_project_phase = 'after' -%}
 {% include 'includes/native_project_hook.yml.jinja' %}
 {% include 'includes/tauri_distribution.yml.jinja' %}      - name: Upload distribution ZIP
+        if: steps.numbering.outputs.tag_exists == 'false'
         uses: {{ action('actions/upload-artifact') }}
         with:
           name: {{ '${{ env.ZIP_PREFIX }}-${{ matrix.platform }}.zip' }}
@@ -226,7 +228,9 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  publish:
+{% set release_outputs = 'preflight' %}  publish:
+    outputs:
+      tag_oid: {{ '${{ steps.finalize.outputs.tag_oid }}' }}
     env:
       RELEASE_SHA: {{ '${{ needs.preflight.outputs.release_sha }}' }}
     permissions:
@@ -266,6 +270,7 @@ jobs:
           done
 
       - name: Finalize verified Git tag
+        id: finalize
         env:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
           RELEASE_VERIFIED_DIR: {{ "${{ needs.preflight.outputs.needs_artifacts == 'true' && format('{0}/release-assets', runner.temp) || '' }}" }}
@@ -407,11 +412,12 @@ jobs:
           GH_TOKEN: {{ '${{ secrets.GITHUB_TOKEN }}' }}
         run: python3 -I .github/scripts/release.py tauri-promote
 
+{%- set notify_when = "needs.promote-latest.outputs.promoted == 'true' && !contains(needs.preflight.outputs.version, '-') && !contains(needs.preflight.outputs.version, '+') && vars.HOMEBREW_TAP_NOTIFY_ENABLED == 'true'" -%}
 {%- if homebrew_tap_repository %}
 
   notify-homebrew:
     needs: [preflight, promote-latest]
-    if: {{ "${{ !cancelled() && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.promote-latest.result == 'success' && needs.promote-latest.outputs.promoted == 'true' && !contains(needs.preflight.outputs.version, '-') && !contains(needs.preflight.outputs.version, '+') && vars.HOMEBREW_TAP_NOTIFY_ENABLED == 'true' }}" }}
+    if: {{ "${{ !cancelled() && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && needs.promote-latest.result == 'success' && " ~ notify_when ~ " }}" }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -454,3 +460,5 @@ jobs:
           echo '::error::Tap notification failed. Rerun this failed job or run the Tap workflow manually.'
           exit 1
 {%- endif %}
+
+{% include 'includes/release_candidate_cleanup.yml.jinja' -%}

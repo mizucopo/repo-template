@@ -1,5 +1,7 @@
       - name: Verify numbering commit and read publication data
         env:
+{% set source = release_outputs | default('prepare') %}          RELEASE_TAG: {{ '${{ needs.' ~ source ~ '.outputs.release_tag }}' }}
+          RELEASE_VERSION: {{ '${{ needs.' ~ source ~ '.outputs.version }}' }}
           GH_TOKEN: {{ '${{ github.token }}' }}
         run: |
           export RELEASE_PLAN_OUTPUT="$RUNNER_TEMP/release-plan.json"

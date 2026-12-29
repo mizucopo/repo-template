@@ -3109,9 +3109,9 @@ except m.PreparationError as exc:
             "permissions:\n  contents: read\n  pull-requests: read", workflow
         )
         parsed = yaml.safe_load(workflow)
-        for name in ('prepare', 'preflight', 'publish', 'promote-latest'):
+        for name in ('prepare', 'preflight', 'publish', 'promote-latest', 'cleanup-candidate'):
             self.assertEqual(parsed['jobs'][name]['permissions']['contents'], 'write')
-        self.assertEqual(workflow.count("contents: write"), 4)
+        self.assertEqual(workflow.count("contents: write"), 5)
         self.assertIn("Verify numbering commit", workflow)
         self.assertIn("Run quality gate\n        run: npm run check", workflow)
         self.assertIn("fail-fast: false", workflow)

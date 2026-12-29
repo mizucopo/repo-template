@@ -83,15 +83,22 @@ def completed_image_run(git, gh, plan):
     jobs = gh.pages(
         f"/actions/runs/{run_id}/attempts/{state['run_attempt']}/jobs", key="jobs"
     )
-    for name in ("release", "promote-latest"):
-        matches = [j for j in jobs if j["name"] == name]
+    results = release_job_results(
+        gh,
+        run_id,
+        state["run_attempt"],
+        jobs,
+        {"release", "promote-latest"},
+        retained=not historical_run,
+    )
+    for name, result in results.items():
         allowed = {"success"}
         if name == "promote-latest" and (
             plan["is_prerelease"] or not plan["latest_image"]
         ):
             allowed.add("skipped")
         require(
-            len(matches) == 1 and matches[0]["conclusion"] in allowed,
+            result in allowed,
             f"Release job is incomplete: {name}",
         )
 
@@ -208,7 +215,7 @@ def publish_verified_images(git, gh, commit, run_id, images=None):
     verification = {"images": images}
     if directory := os.environ.get("RELEASE_VERIFIED_DIR"):
         verification["files"] = verified_files(directory)
-    finalize(git, gh, commit, run_id, verification=verification)
+    oid = finalize(git, gh, commit, run_id, verification=verification)
 
     owner = Path(__file__).with_name("manage-docker-image-owner.sh")
     published = existing_tag and any(
@@ -239,3 +246,4 @@ def publish_verified_images(git, gh, commit, run_id, images=None):
         require(
             verify_published_image(image) == digest, f"Published image differs: {tag}"
         )
+    return oid
