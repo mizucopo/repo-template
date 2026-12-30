@@ -115,7 +115,10 @@ class CandidateTest(test_release.NumberingRepository):
             "head_sha": self.head,
             "head_branch": "main",
         }
-        self.runs = {"total_count": 0, "workflow_runs": []}
+        self.branch_query = "/actions/runs?branch=automation%2Frelease-candidates%2F42&per_page=100"
+        self.sha_query = f"/actions/runs?head_sha={self.sha}&per_page=100"
+        self.search = mock.Mock(return_value=self.run_list())
+        self.sleep = self.enterContext(mock.patch.object(release.time, "sleep"))
         self.name = f"cleanup-candidate {self.sha} {self.oid}"
         self.jobs = [{"name": self.name, "status": "in_progress", "conclusion": None, "run_attempt": 1}]
         jobs = ["prepare", "promote-latest"]
@@ -139,18 +142,21 @@ class CandidateTest(test_release.NumberingRepository):
         self.enterContext(mock.patch.object(self.gh, "repo", side_effect=self.repo))
         self.enterContext(mock.patch.object(self.gh, "pages", side_effect=self.pages))
 
-    def repo(self, path=""):
+    @staticmethod
+    def run_list(*statuses):
+        runs = [{"name": "CodeQL", "status": status} for status in statuses]
+        return {"total_count": len(runs), "workflow_runs": runs}, False
+
+    def repo(self, path="", *, budget=None):
         if path == "/actions/runs/42":
             return self.state
         if path == "/releases/latest":
             return self.latest
         if path == "/releases/tags/" + self.tag:
             return self.public
-        if path in (
-            "/actions/runs?branch=automation%2Frelease-candidates%2F42&per_page=100",
-            f"/actions/runs?head_sha={self.sha}&per_page=100",
-        ):
-            return self.runs
+        if path in (self.branch_query, self.sha_query):
+            self.assertIsInstance(budget, self.release.GitHubReadBudget)
+            return self.search(path)
         self.assertEqual(path, "")
         return {"default_branch": "main"}
 
@@ -273,8 +279,6 @@ class CandidateTest(test_release.NumberingRepository):
             (self.jobs[2], {"conclusion": "skipped"}),
             (self.jobs[3], {"status": "in_progress"}),
             (self.jobs[3], {"conclusion": "cancelled"}),
-            (self.runs, {"total_count": 1}),
-            (self.runs, {"total_count": 1, "workflow_runs": [{"status": "queued"}]}),
             (os.environ, {"RELEASE_VERSION": "0.0.1"}),
             (os.environ, {"RELEASE_TAG_OID": self.sha}),
             (os.environ, {"RELEASE_SHA": self.head}),
@@ -295,8 +299,110 @@ class CandidateTest(test_release.NumberingRepository):
             self.cli("cleanup-candidate")
         self.assertEqual(self.refs()[self.ref], self.sha)
 
+    def test_cleanup_waits_for_codeql_and_rechecks_both_searches(self):
+        self.start("release_type=docker", "use_docker=true")
+        expected = self.refs()
+        done = self.run_list("completed")
+        with mock.patch.dict(self.public):
+            self.search.side_effect = [done, self.run_list("in_progress"), done, done]
+            self.sleep.side_effect = lambda seconds: self.public.update(body="")
+            with self.assertRaisesRegex(self.release.PreparationError, "image ownership receipt"):
+                self.cli("cleanup-candidate")
+            self.assertEqual(self.refs(), expected)
+        self.search.reset_mock()
+        self.sleep.reset_mock()
+        self.search.side_effect = [
+            done, self.run_list("in_progress"),
+            self.run_list("queued"), done,
+            done, done,
+        ]
+        self.sleep.side_effect = lambda seconds: self.assertEqual(self.refs(), expected)
+        self.cli("cleanup-candidate")
+        self.assertEqual(self.sleep.call_args_list, [mock.call(5)] * 2)
+        self.assertEqual(
+            self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 3
+        )
+        expected.pop(self.ref)
+        self.assertEqual(self.refs(), expected)
+
+    def test_cleanup_times_out_with_candidate_intact(self):
+        self.start()
+        expected = self.refs()
+        self.search.return_value = self.run_list("completed", "in_progress")
+        with self.assertRaisesRegex(m.PreparationError, "still in use after 6 retries"):
+            self.cli("cleanup-candidate")
+        self.assertEqual(self.sleep.call_args_list, [mock.call(5)] * 6)
+        self.assertEqual(
+            self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 7
+        )
+        self.assertEqual(self.refs(), expected)
+
+    def test_active_run_never_masks_incomplete_or_invalid_search(self):
+        self.start()
+        expected = self.refs()
+        active = self.run_list("in_progress")
+        for bad in (
+            m.PreparationError("unavailable"),
+            ({"total_count": 2, "workflow_runs": [{"status": "completed"}]}, False),
+            ({"total_count": True, "workflow_runs": [{"status": "completed"}]}, False),
+            ({"total_count": 1, "workflow_runs": [{}]}, False),
+            ({"total_count": 1, "workflow_runs": [None]}, False),
+            (self.run_list("completed")[0], True),
+            self.run_list(*(["completed"] * 100)),
+            self.run_list("queued", "unknown"),
+        ):
+            with self.subTest(bad=bad):
+                self.search.side_effect = [active, bad]
+                with self.assertRaises(m.PreparationError):
+                    self.cli("cleanup-candidate")
+                self.sleep.assert_not_called()
+                self.assertEqual(self.refs(), expected)
+
+    def test_cleanup_rechecks_evidence_after_waiting(self):
+        self.start()
+        expected = self.refs()
+        for target, change in (
+            (self.public, {"draft": True}),
+            (self.latest, {"id": 8}),
+            (self.state, {"run_attempt": 2}),
+            (self.jobs[1], {"conclusion": "failure"}),
+        ):
+            with self.subTest(change=change), mock.patch.dict(target):
+                self.search.side_effect = [self.run_list("queued")] + [self.run_list()] * 3
+                self.sleep.reset_mock()
+                self.sleep.side_effect = lambda seconds: target.update(change)
+                with self.assertRaises(m.PreparationError):
+                    self.cli("cleanup-candidate")
+                self.sleep.assert_called_once_with(5)
+                self.assertEqual(self.refs(), expected)
+
+        def replace_release(seconds):
+            self.public.update(id=8)
+            self.latest.update(id=8)
+
+        self.search.side_effect = [self.run_list("in_progress")] + [self.run_list()] * 3
+        self.sleep.side_effect = replace_release
+        with self.assertRaisesRegex(m.PreparationError, "Published release changed"):
+            self.cli("cleanup-candidate")
+        self.assertEqual(self.refs(), expected)
+
+    def test_cleanup_rechecks_remote_refs_after_waiting(self):
+        self.start()
+        for ref, replacement in (("refs/tags/" + self.tag, self.sha), (self.ref, self.head)):
+            with self.subTest(ref=ref):
+                expected = self.refs()
+                original = expected[ref]
+                expected[ref] = replacement
+                self.search.side_effect = [self.run_list("in_progress")] + [self.run_list()] * 3
+                self.sleep.side_effect = lambda seconds: command(self.remote, "update-ref", ref, replacement)
+                with self.assertRaisesRegex(m.PreparationError, "changed before cleanup"):
+                    self.cli("cleanup-candidate")
+                self.assertEqual(self.refs(), expected)
+                command(self.remote, "update-ref", ref, original)
+
     def test_deletion_lease_rejects_last_moment_change(self):
         self.start()
+        self.search.side_effect = [self.run_list("in_progress")] + [self.run_list()] * 3
         original = m.Git.command
         pushes = []
 
@@ -308,6 +414,7 @@ class CandidateTest(test_release.NumberingRepository):
 
         with mock.patch.object(m.Git, "command", race), self.assertRaises(m.PreparationError):
             self.cli("cleanup-candidate")
+        self.sleep.assert_called_once_with(5)
         self.assertEqual(
             pushes, [("push", f"--force-with-lease={self.ref}:{self.sha}", "origin", ":" + self.ref)]
         )
