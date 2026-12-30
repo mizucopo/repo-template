@@ -299,10 +299,21 @@ async function checkPreview(page, example) {
   async function selectVideo(name) {
     await file.setInputFiles({ name, mimeType: "video/webm", buffer });
     await page.waitForFunction(() => document.querySelector("video").readyState >= 2);
+    const url = await video.getAttribute("src");
+    assert.match(url, /^blob:/);
+    return url;
+  }
+  async function checkDisabled() {
+    for (const control of [
+      speed, seek, page.locator("#play"),
+      page.locator(".gui-volume button"), page.locator(".gui-volume input"),
+    ]) {
+      assert.ok(await control.isDisabled());
+    }
   }
 
   await page.goto(example + "?preview");
-  assert.ok(await speed.isDisabled());
+  await checkDisabled();
   assert.equal(await speed.inputValue(), "1");
   assert.deepEqual(await speed.locator("option").allTextContents(), [
     "0.25×", "0.5×", "0.75×", "1.0×", "1.25×", "1.5×", "1.75×", "2.0×", "3.0×", "4.0×",
@@ -312,7 +323,7 @@ async function checkPreview(page, example) {
   const volume = await page.locator(".gui-volume").boundingBox();
   assert.ok(time.x + time.width <= box.x && box.x + box.width <= volume.x);
   assert.ok(await page.locator(".speed svg").isVisible());
-  await selectVideo("first.webm");
+  const first = await selectVideo("first.webm");
   assert.equal(await video.evaluate((v) => v.playbackRate), 1);
   await seek.press("ArrowRight");
   await page.waitForFunction(() => document.querySelector("video").currentTime > 0);
@@ -334,9 +345,27 @@ async function checkPreview(page, example) {
   assert.equal(rate, 1.5);
   assert.ok(current > position && !paused);
   await page.getByRole("button", { name: "一時停止" }).click();
-  await selectVideo("second.webm");
+  // Cleanup must still release our URL if the DOM source has changed.
+  await video.evaluate((v) => v.removeAttribute("src"));
+  const second = await selectVideo("second.webm");
+  await assert.rejects(page.evaluate((url) => fetch(url), first), /Failed to fetch/);
   assert.equal(await speed.inputValue(), "1.5");
   assert.equal(await video.evaluate((v) => v.playbackRate), 1.5);
+  await file.setInputFiles([]);
+  assert.equal(await video.getAttribute("src"), null);
+  await assert.rejects(page.evaluate((url) => fetch(url), second), /Failed to fetch/);
+  await checkDisabled();
+  await file.setInputFiles({ name: "broken.webm", mimeType: "video/webm", buffer: Buffer.alloc(0) });
+  await page.getByText("動画を再生できません").waitFor();
+  await checkDisabled();
+  await selectVideo("recovered.webm");
+  assert.equal(await video.evaluate((v) => v.playbackRate), 1.5);
+  await page.evaluate(() => {
+    URL.createObjectURL = () => "data:video/webm,unexpected";
+  });
+  await file.setInputFiles({ name: "unexpected.webm", mimeType: "video/webm", buffer });
+  assert.equal(await video.getAttribute("src"), null);
+  await checkDisabled();
   await page.reload();
   assert.ok(await speed.isDisabled());
   assert.equal(await speed.inputValue(), "1");
