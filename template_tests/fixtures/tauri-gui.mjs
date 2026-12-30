@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
@@ -288,6 +289,61 @@ async function checkDialogs(page) {
   assert.equal(await state.textContent(), "変換を中止しました");
 }
 
+async function checkPreview(page, example) {
+  const speed = page.getByRole("combobox", { name: "再生速度" });
+  const file = page.getByLabel("動画を選択");
+  const video = page.locator("video");
+  const seek = page.getByRole("slider", { name: "再生位置" });
+  // Silent VP8 fixture: ffmpeg -f lavfi -i color=c=blue:s=32x24:r=1:d=30 -c:v libvpx -an preview.webm
+  const buffer = await readFile("preview.webm");
+  async function selectVideo(name) {
+    await file.setInputFiles({ name, mimeType: "video/webm", buffer });
+    await page.waitForFunction(() => document.querySelector("video").readyState >= 2);
+  }
+
+  await page.goto(example + "?preview");
+  assert.ok(await speed.isDisabled());
+  assert.equal(await speed.inputValue(), "1");
+  assert.deepEqual(await speed.locator("option").allTextContents(), [
+    "0.25×", "0.5×", "0.75×", "1.0×", "1.25×", "1.5×", "1.75×", "2.0×", "3.0×", "4.0×",
+  ]);
+  const time = await page.locator("#time").boundingBox();
+  const box = await speed.boundingBox();
+  const volume = await page.locator(".gui-volume").boundingBox();
+  assert.ok(time.x + time.width <= box.x && box.x + box.width <= volume.x);
+  assert.ok(await page.locator(".speed svg").isVisible());
+  await selectVideo("first.webm");
+  assert.equal(await video.evaluate((v) => v.playbackRate), 1);
+  await seek.press("ArrowRight");
+  await page.waitForFunction(() => document.querySelector("video").currentTime > 0);
+  const position = await video.evaluate((v) => v.currentTime);
+  await page.keyboard.press("Tab");
+  assert.ok(await speed.evaluate((el) => el.matches(":focus-visible")));
+  // Type-ahead works even where arrow keys open the native picker.
+  await page.keyboard.press("4");
+  assert.deepEqual(await video.evaluate((v) => [v.playbackRate, v.currentTime, v.paused]), [
+    4, position, true,
+  ]);
+
+  await page.getByRole("button", { name: "再生", exact: true }).click();
+  await page.waitForFunction((t) => document.querySelector("video").currentTime > t, position);
+  await speed.selectOption({ label: "1.5×" });
+  const [rate, current, paused] = await video.evaluate((v) => [
+    v.playbackRate, v.currentTime, v.paused,
+  ]);
+  assert.equal(rate, 1.5);
+  assert.ok(current > position && !paused);
+  await page.getByRole("button", { name: "一時停止" }).click();
+  await selectVideo("second.webm");
+  assert.equal(await speed.inputValue(), "1.5");
+  assert.equal(await video.evaluate((v) => v.playbackRate), 1.5);
+  await page.reload();
+  assert.ok(await speed.isDisabled());
+  assert.equal(await speed.inputValue(), "1");
+  await selectVideo("third.webm");
+  assert.equal(await video.evaluate((v) => v.playbackRate), 1);
+}
+
 const server = await createServer({
   configFile: false,
   server: { host: "127.0.0.1", port: 0, hmr: false },
@@ -307,6 +363,7 @@ try {
   await page.goto(example);
   await page.getByRole("button", { name: "設定", exact: true }).waitFor();
   assert.equal(await volume.count(), 0);
+  assert.equal(await page.getByRole("combobox", { name: "再生速度" }).count(), 0);
   // Browsers can group dialogs opened without intervening user activation.
   await page.evaluate(() => {
     document.querySelector("#start").click();
@@ -331,7 +388,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await checkManualUpdates(page, example);
   await checkDeferredNotice(page, example);
-  await page.goto(example + "?preview");
+  await checkPreview(page, example);
   await slider.waitFor();
 
   // jsdom cannot measure real boxes or perform native keyboard activation.
