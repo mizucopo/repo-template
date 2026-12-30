@@ -79,6 +79,7 @@ copier update --trust --defaults --vcs-ref=:current: -d python_version=3.14
 
 ### 更新差分を確認する
 
+- `resolve-policy-prs`（PR 選択）、`release-classification`、`bandit` は [ubuntu-slim](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#single-cpu-runners) で実行します。テンプレートのマージ後、構成の異なる少数のプロジェクトから Copier で更新し、検査結果とジョブごとの所要時間を確認してから展開します。上限は順に 3 分、15 分、10 分です。問題があれば展開を止め、共通テンプレートで該当ジョブの `runs-on` だけを `ubuntu-latest` に戻し、適用済みのプロジェクトを再度更新します。
 - 製品固有の設定・文書・画像の保持を確認します。段階的な文書索引を初めて取り込むときは、[共通ガイド](../../template/docs/agents/readme.md)に沿って README と親文書を定例更新と同じ PR で整理します。
 - 最初の更新で旧公開フラグから `release_type` を引き継ぎます。旧設定で採番なしの場合は `project_version` が空欄になります。旧 `tauri_version` と初期版が異なる場合は `-d project_version=<従来のTauri初期版>` を指定し、現行マニフェストのバージョンを維持します。 旧公開方式が重複していた場合は一つ選びます。外部の必須チェックと自動化は `release-classification` に合わせます。
 - ルートの `compose.yaml`、`compose.yml`、`docker-compose.yaml`、`docker-compose.yml` を追加・削除したら Copier を更新します。`repo_template_compose_detected` は独立した検査環境で設定を再現するための自動記録です。

@@ -290,7 +290,8 @@ echo create >> "$TEST_CALLS"
                 self.assertNotIn("secrets.", text)
                 self.assertNotIn("continue-on-error", text)
                 for job_id, job in workflow["jobs"].items():
-                    self.assertEqual(job["runs-on"], "ubuntu-latest")
+                    runner = "ubuntu-slim" if job_id == "bandit" else "ubuntu-latest"
+                    self.assertEqual(job["runs-on"], runner, job_id)
                     self.assertGreater(job["timeout-minutes"], 0)
                     if job_id != "notify-rust-audit":
                         self.assertNotIn("permissions", job)
@@ -302,6 +303,7 @@ echo create >> "$TEST_CALLS"
                                     step["with"]["persist-credentials"], False
                                 )
                 if "bandit" in expected:
+                    self.assertEqual(workflow["jobs"]["bandit"]["timeout-minutes"], 10)
                     self.assertIn(
                         "uv run --isolated --no-project --with bandit==1.9.4", text
                     )
