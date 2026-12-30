@@ -6,6 +6,7 @@ _external_data:
 
 _exclude:
   - ".DS_Store"
+  - "{% if not use_tauri %}docs/video-playback-speed-reference.png{% endif %}"
   - >-
     {% if not (use_python or use_rust or use_chrome_extension or use_tauri
       or use_docker or release_type == 'standard') %}.github/scripts/install-actionlint.sh{% endif %}

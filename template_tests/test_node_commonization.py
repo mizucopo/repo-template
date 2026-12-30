@@ -68,6 +68,7 @@ class NodeCommonizationTest(unittest.TestCase):
         self.assertFalse((tauri / ".github/scripts/check-content-scripts.mjs").exists())
         self.assertNotIn("content_scripts", (tauri / ".codex/languages/typescript.md").read_text())
         for path in ("src/lib/tauri-gui.ts", "src/lib/tauri-gui.css", "docs/tauri-gui.md",
+                     "docs/video-playback-speed-reference.png",
                      "src/examples/tauri-gui.html", "src/examples/tauri-gui.ts"):
             self.assertTrue((tauri / path).is_file(), path)
             self.assertFalse((chrome / path).exists(), path)
@@ -140,7 +141,8 @@ class NodeCommonizationTest(unittest.TestCase):
         # Use the runner's Chrome. Keep browser tooling out of generated dependencies.
         self.npm(project, "install", "--no-save", "--no-audit", "--no-fund", "--ignore-scripts",
                  "playwright-core@1.63.0")
-        shutil.copyfile(ROOT / "template_tests/fixtures/tauri-gui.mjs", project / "tauri-gui.mjs")
+        for fixture in ("tauri-gui.mjs", "preview.webm"):
+            shutil.copyfile(ROOT / "template_tests/fixtures" / fixture, project / fixture)
         subprocess.run(["node", "tauri-gui.mjs", chrome], cwd=project, check=True, timeout=60)
 
     def test_chrome_check_validates_only_content_scripts_after_postbuild(self):
