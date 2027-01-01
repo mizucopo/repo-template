@@ -225,6 +225,7 @@ class CandidateTest(test_release.NumberingRepository):
         self.start(version="1.2.3-rc.1")
         self.assertTrue(self.plan["is_prerelease"])
         self.cli("cleanup-candidate")
+        self.sleep.assert_not_called()
         self.assertNotIn(self.ref, self.refs())
 
     def test_protected_python_recovers_from_tag_only(self):
@@ -318,9 +319,23 @@ class CandidateTest(test_release.NumberingRepository):
         ]
         self.sleep.side_effect = lambda seconds: self.assertEqual(self.refs(), expected)
         self.cli("cleanup-candidate")
-        self.assertEqual(self.sleep.call_args_list, [mock.call(5)] * 2)
+        self.assertEqual(self.sleep.call_args_list, [mock.call(15)] * 2)
         self.assertEqual(
             self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 3
+        )
+        expected.pop(self.ref)
+        self.assertEqual(self.refs(), expected)
+
+    def test_tauri_cleanup_waits_for_long_running_sha_check(self):
+        self.start("release_type=tauri", "use_tauri=true", "homebrew_tap_repository=owner/homebrew-app")
+        expected = self.refs()
+        done = self.run_list("completed")
+        # A Rust analysis lasting 8m08s finishes between polls 32 and 33.
+        self.search.side_effect = [done, self.run_list("in_progress")] * 33 + [done, done]
+        self.cli("cleanup-candidate")
+        self.assertEqual(self.sleep.call_args_list, [mock.call(15)] * 33)
+        self.assertEqual(
+            self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 34
         )
         expected.pop(self.ref)
         self.assertEqual(self.refs(), expected)
@@ -329,13 +344,35 @@ class CandidateTest(test_release.NumberingRepository):
         self.start()
         expected = self.refs()
         self.search.return_value = self.run_list("completed", "in_progress")
-        with self.assertRaisesRegex(m.PreparationError, "still in use after 6 retries"):
+        with self.assertRaisesRegex(m.PreparationError, f"still in use.*600s.*keeping {self.ref}"):
             self.cli("cleanup-candidate")
-        self.assertEqual(self.sleep.call_args_list, [mock.call(5)] * 6)
+        self.assertEqual(self.sleep.call_args_list, [mock.call(15)] * 40)
         self.assertEqual(
-            self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 7
+            self.search.call_args_list, [mock.call(self.branch_query), mock.call(self.sha_query)] * 41
         )
         self.assertEqual(self.refs(), expected)
+
+    def test_cleanup_counts_slow_checks_against_deadline(self):
+        self.start()
+        expected = self.refs()
+        done = self.run_list("completed")
+        active = self.run_list("in_progress")
+        for status, elapsed in ((active, 590), (done, 601)):
+            with self.subTest(elapsed=elapsed), mock.patch.object(m, "time", sleep=self.sleep) as clock:
+                clock.monotonic.return_value = 0
+                self.sleep.reset_mock()
+
+                def search(path):
+                    if self.sleep.called and path == self.sha_query:
+                        clock.monotonic.return_value = elapsed
+                        return status
+                    return active if path == self.sha_query else done
+
+                self.search.side_effect = search
+                with self.assertRaisesRegex(m.PreparationError, f"600s.*keeping {self.ref}"):
+                    self.cli("cleanup-candidate")
+                self.sleep.assert_called_once_with(15)
+                self.assertEqual(self.refs(), expected)
 
     def test_active_run_never_masks_incomplete_or_invalid_search(self):
         self.start()
@@ -358,6 +395,20 @@ class CandidateTest(test_release.NumberingRepository):
                 self.sleep.assert_not_called()
                 self.assertEqual(self.refs(), expected)
 
+    def test_cleanup_stops_on_failed_or_incomplete_refresh(self):
+        self.start()
+        expected = self.refs()
+        active = self.run_list("pending")
+        done = self.run_list("completed")
+        for refresh in ([m.PreparationError("unavailable")], [active, (done[0], True)]):
+            with self.subTest(refresh=refresh):
+                self.sleep.reset_mock()
+                self.search.side_effect = [done, active] + refresh
+                with self.assertRaises(m.PreparationError):
+                    self.cli("cleanup-candidate")
+                self.sleep.assert_called_once_with(15)
+                self.assertEqual(self.refs(), expected)
+
     def test_cleanup_rechecks_evidence_after_waiting(self):
         self.start()
         expected = self.refs()
@@ -373,7 +424,7 @@ class CandidateTest(test_release.NumberingRepository):
                 self.sleep.side_effect = lambda seconds: target.update(change)
                 with self.assertRaises(m.PreparationError):
                     self.cli("cleanup-candidate")
-                self.sleep.assert_called_once_with(5)
+                self.sleep.assert_called_once_with(15)
                 self.assertEqual(self.refs(), expected)
 
         def replace_release(seconds):
@@ -414,7 +465,7 @@ class CandidateTest(test_release.NumberingRepository):
 
         with mock.patch.object(m.Git, "command", race), self.assertRaises(m.PreparationError):
             self.cli("cleanup-candidate")
-        self.sleep.assert_called_once_with(5)
+        self.sleep.assert_called_once_with(15)
         self.assertEqual(
             pushes, [("push", f"--force-with-lease={self.ref}:{self.sha}", "origin", ":" + self.ref)]
         )
