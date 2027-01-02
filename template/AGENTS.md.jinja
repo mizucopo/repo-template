@@ -50,6 +50,12 @@ Consult the guides relevant to the task.
 - Issue investigation and triage alone do not require a PR.
 - For authorized implementation work on ordinary PRs and Copier updates, follow the [required Codex review procedure](docs/agents/codex-review.md). Only the required `@codex review` request on the target PR needs no separate confirmation. Other external messages and third-party agent requests require authorization.
 
+## Code Review Rules
+
+- Keep checking for bugs, regressions and security risks. Ask whether each change is necessary and whether an existing mechanism or simpler design would meet the same requirements safely.
+- Flag scope creep, unintended side effects, needless abstractions, splits or dependencies, duplicate logic, settings, variables or tests, and speculative compatibility code, fallbacks or future features. Show the concrete impact and a simpler alternative. Style preferences and line counts alone are insufficient.
+- Review problems caused or worsened by the change, or essential to the request, in this PR. Keep independent improvements spotted in surrounding code separate as non-blocking Issue candidates under the review procedure above.
+
 ## Delegation
 
 When subagent tools are available and parallel work would help, delegate independent tasks with clear scope and acceptance criteria. Continue local work and verify results before integrating them.
